@@ -57,11 +57,11 @@ const svgIcon = (d) => {
 const TEES = ['Black', 'Blue', 'White', 'Gold', 'Red'];
 const TEE_COLOR = { Black: '#1B1B1B', Blue: '#2B5FAA', White: '#FFFFFF', Gold: '#C9A227', Red: '#B3261E' };
 const S = {
-  user: null, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], signups: {}, guests: {},
+  user: null, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], signups: {}, guests: {}, gate: {}, requests: [], myRequest: undefined,
   screen: 'rounds', params: {}, history: [], pick: null, installPrompt: null
 };
 let unsubs = [], signupUnsubs = {};
-const FORM_SCREENS = new Set(['profile', 'editRound', 'editCourse', 'setup', 'organizers', 'guest']);
+const FORM_SCREENS = new Set(['profile', 'editRound', 'editCourse', 'setup', 'organizers', 'guest', 'pending']);
 
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.installPrompt = e; });
 
@@ -120,19 +120,49 @@ function back() {
 function tab(screen) { S.history = []; S.screen = screen; S.params = {}; S.pick = null; render(true); window.scrollTo(0, 0); }
 
 // ---------- Data subscriptions ----------
+// New accounts can't see the group (members, phone numbers, rounds) until an organizer approves them.
+// Approved = an organizer, or has an access/{uid} doc (approved by an organizer), or already had a
+// member profile before invites existed. The Firestore rules enforce the same thing.
+const denied = (e) => String(e?.code).includes('permission-denied');
 onAuthStateChanged(auth, (user) => {
   unsubs.forEach((u) => u()); unsubs = [];
   Object.values(signupUnsubs).forEach((u) => u()); signupUnsubs = {};
-  Object.assign(S, { user, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], signups: {}, guests: {}, history: [], screen: 'rounds', params: {} });
+  Object.assign(S, { user, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], signups: {}, guests: {}, history: [], screen: 'rounds', params: {},
+    gate: { access: undefined, self: undefined, settingsDenied: false, started: false }, requests: [], myRequest: undefined });
   if (!user) { render(true); return; }
   render(true);
-  unsubs.push(onSnapshot(doc(db, 'settings', 'app'), (snap) => { S.settings = snap.exists() ? snap.data() : null; render(); }, onErr));
+  watchSettings();
+  unsubs.push(onSnapshot(doc(db, 'access', user.uid), (snap) => { S.gate.access = snap.exists(); checkGate(); }, () => { S.gate.access = false; checkGate(); }));
+  unsubs.push(onSnapshot(doc(db, 'members', user.uid), (snap) => { S.gate.self = snap.exists(); checkGate(); }, () => { S.gate.self = false; checkGate(); }));
+  unsubs.push(onSnapshot(doc(db, 'requests', user.uid), (snap) => { S.myRequest = snap.exists() ? snap.data() : null; render(); }, () => { S.myRequest = null; render(); }));
+});
+function watchSettings() {
+  S.gate.settingsDenied = false;
+  unsubs.push(onSnapshot(doc(db, 'settings', 'app'), (snap) => { S.settings = snap.exists() ? snap.data() : null; checkGate(); },
+    (e) => { if (denied(e)) { S.gate.settingsDenied = true; checkGate(); } else onErr(e); }));
+}
+function checkGate() {
+  const g = S.gate;
+  if (g.started) { render(); return; }
+  if (g.access === undefined || g.self === undefined || (S.settings === undefined && !g.settingsDenied)) { render(); return; }
+  if (!(g.access || g.self || S.settings === null || isOrganizer())) { render(true); return; }
+  g.started = true;
+  if (S.screen === 'pending') S.screen = 'rounds';
+  if (g.settingsDenied) watchSettings(); // just approved: settings are readable now
+  startData();
+  render(true);
+}
+function startData() {
   unsubs.push(onSnapshot(collection(db, 'members'), (snap) => {
     S.members = {}; snap.forEach((d) => { S.members[d.id] = d.data(); }); S.membersLoaded = true; render();
   }, onErr));
   unsubs.push(onSnapshot(collection(db, 'courses'), (snap) => {
     S.courses = {}; snap.forEach((d) => { S.courses[d.id] = { id: d.id, ...d.data() }; }); render();
   }, onErr));
+  // Only organizers can read join requests; for everyone else this listener is refused and ignored.
+  unsubs.push(onSnapshot(query(collection(db, 'requests'), orderBy('createdAt')), (snap) => {
+    S.requests = snap.docs.map((d) => ({ uid: d.id, ...d.data() })); render();
+  }, () => { S.requests = []; }));
   unsubs.push(onSnapshot(query(collection(db, 'rounds'), where('date', '>=', todayStr()), orderBy('date')), (snap) => {
     S.rounds = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     const ids = new Set(S.rounds.map((r) => r.id));
@@ -150,7 +180,7 @@ onAuthStateChanged(auth, (user) => {
     }
     render();
   }, onErr));
-});
+}
 function onErr(e) { console.error(e); if (String(e.code).includes('permission-denied')) toast('Check that the Firestore rules from the setup guide are published.'); }
 
 function roundState(r) {
@@ -169,6 +199,11 @@ function render(force) {
 
 function route() {
   if (!S.user) return screenAuth();
+  if (!S.gate.started) {
+    const g = S.gate;
+    if (g.access === undefined || g.self === undefined || (S.settings === undefined && !g.settingsDenied) || S.myRequest === undefined) return [h('div', { class: 'center' }, 'Loading…')];
+    S.screen = 'pending'; return screenPending();
+  }
   if (S.settings === undefined || !S.membersLoaded) return [h('div', { class: 'center' }, 'Loading…')];
   if (S.settings === null) { S.screen = 'setup'; return screenSetup(); }
   if (!me() && S.screen !== 'install') { S.screen = 'profile'; return screenProfile(true); }
@@ -181,6 +216,7 @@ function route() {
     case 'profile': return screenProfile(false);
     case 'organizers': return screenOrganizers();
     case 'guest': return screenGuest();
+    case 'pending': return screenRounds();
     case 'install': return screenInstall();
     default: return screenRounds();
   }
@@ -246,6 +282,51 @@ function screenSetup() {
       }) }, 'Create group')))];
 }
 
+// ---------- Waiting to join ----------
+function screenPending() {
+  if (S.myRequest) return [header('Almost there', 'Waiting for approval'), h('main', null,
+    h('div', { class: 'card' },
+      h('div', null, 'Thanks, ' + (S.myRequest.name || 'golfer') + '! An organizer needs to approve you before you can see the group. This page opens up by itself once they do.'),
+      h('div', { class: 'muted small' }, 'Signed in as ' + (S.user.email || ''))),
+    h('button', { class: 'btn quiet', onClick: () => signOut(auth) }, 'Sign out'))];
+  const name = h('input', { autocomplete: 'name', placeholder: 'First and last name' });
+  return [header('Welcome', 'Ask to join the group'), h('main', null,
+    h('div', { class: 'card' },
+      h('div', null, "To keep everyone's phone numbers private, an organizer approves each new golfer. Tell them who you are."),
+      h('label', null, 'Your name', name),
+      h('button', { class: 'btn', onClick: () => {
+        const n = name.value.trim();
+        if (!n) { toast('Type your name so the organizer knows who you are.'); return; }
+        safely(async () => {
+          await setDoc(doc(db, 'requests', S.user.uid), { name: n, email: (S.user.email || '').toLowerCase(), createdAt: serverTimestamp() });
+          render(true);
+        }, 'Sent. An organizer will approve you soon.');
+      } }, 'Ask to join'),
+      h('div', { class: 'muted small' }, 'Signed in as ' + (S.user.email || ''))),
+    h('button', { class: 'btn quiet', onClick: () => signOut(auth) }, 'Sign out'))];
+}
+async function approveRequest(rq) {
+  await safely(async () => {
+    const b = writeBatch(db);
+    b.set(doc(db, 'access', rq.uid), { approvedBy: S.user.uid, approvedAt: serverTimestamp() });
+    b.delete(doc(db, 'requests', rq.uid));
+    await b.commit();
+    render(true);
+  }, (rq.name || 'They') + ' can now sign in and see the group.');
+}
+async function declineRequest(rq) {
+  if (!confirm('Decline ' + (rq.name || 'this request') + '? They won\'t see anything in the app.')) return;
+  await safely(async () => { await deleteDoc(doc(db, 'requests', rq.uid)); render(true); }, 'Request declined.');
+}
+function requestsSection() {
+  if (!isOrganizer() || !S.requests.length) return null;
+  return [h('h2', null, 'Waiting to join'),
+    h('div', { class: 'list' }, S.requests.map((rq) => h('div', { class: 'row' },
+      h('div', { class: 'grow' }, h('div', { style: 'font-weight:600' }, rq.name || 'Someone'), h('div', { class: 'muted small' }, rq.email || '')),
+      h('button', { class: 'linkbtn', onClick: () => approveRequest(rq) }, 'Approve'),
+      h('button', { class: 'linkbtn', style: 'color:#B3261E', onClick: () => declineRequest(rq) }, 'Decline'))))];
+}
+
 // ---------- Rounds ----------
 function screenRounds() {
   const banner = (!isStandalone() && localStorage.getItem('hideInstall') !== '1')
@@ -273,6 +354,7 @@ function screenRounds() {
   });
   return [header('Upcoming rounds', S.settings.groupName || 'Our golf group'), h('main', null,
     banner,
+    requestsSection(),
     cards.length ? cards : h('div', { class: 'card' }, h('div', { class: 'muted' }, isOrganizer() ? 'No rounds yet. Add one below once you have tee times booked.' : 'No rounds posted yet. Your organizer will add them here.')),
     isOrganizer() ? h('button', { class: 'btn dashed', onClick: () => go('editRound', {}) }, '+ New round') : null), navBar('rounds')];
 }
@@ -612,6 +694,7 @@ function screenOrganizers() {
     h('div', { class: 'card' },
       h('label', null, 'Group name', groupName),
       h('button', { class: 'btn ghost', onClick: () => safely(() => updateDoc(doc(db, 'settings', 'app'), { groupName: groupName.value.trim() || 'Our golf group' }), 'Saved.') }, 'Save name')),
+    requestsSection(),
     h('h2', null, 'Who can manage rounds'),
     h('div', { class: 'list' }, orgs.map((e) => h('div', { class: 'row' },
       h('div', { class: 'grow' }, h('div', { style: 'font-weight:600' }, who(e) || e), who(e) ? h('div', { class: 'muted small' }, e) : null),
