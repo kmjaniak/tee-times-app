@@ -6,6 +6,8 @@ rules_version = '2';
 //    They can only send a join request with their name and email, which only organizers can read.
 //  - Approved golfers can see rounds, courses, members and sign-ups. Golfers who already had a
 //    profile before invites existed count as approved.
+//  - Organizers can invite emails ahead of time; someone who signs up with an invited email
+//    and confirms it (email_verified) approves themselves.
 //  - Each golfer edits only their own profile and their own sign-up (until the deadline),
 //    and can add or remove guests they bring (until the deadline).
 //  - Organizers (listed in the app's Organizer tools) manage rounds, courses, pairings and anyone's sign-up.
@@ -66,9 +68,21 @@ service cloud.firestore {
       }
     }
 
-    // Approvals: written only by organizers.
+    // Approvals: written by organizers, or by an invited golfer once they've confirmed their email.
     match /access/{uid} {
       allow read: if signedIn() && (request.auth.uid == uid || isOrganizer());
+      allow create: if isOrganizer()
+        || (signedIn() && request.auth.uid == uid
+            && request.auth.token.email_verified == true
+            && exists(/databases/$(database)/documents/invites/$(request.auth.token.email.lower()))
+            && request.resource.data.keys().hasOnly(['via', 'at']));
+      allow update, delete: if isOrganizer();
+    }
+
+    // Invites: emails an organizer added ahead of time, keyed by lower-case email.
+    match /invites/{email} {
+      allow read: if isOrganizer()
+        || (signedIn() && request.auth.token.email != null && request.auth.token.email.lower() == email);
       allow write: if isOrganizer();
     }
 
