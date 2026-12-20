@@ -840,12 +840,12 @@ function screenCourse() {
 function screenEditCourse() {
   const c = S.params.id ? S.courses[S.params.id] : null;
   const f = (ph, v, type) => h('input', { placeholder: ph, value: v || '', type: type || 'text' });
-  const name = f('Oak Ridge Country Club', c?.name), address = f('Street, city', c?.address), phone = f('Pro shop phone', c?.phone, 'tel'), website = f('Website', c?.website, 'url');
+  const name = f(S.settings?.placesKey ? 'Start typing to search Google' : 'Oak Ridge Country Club', c?.name), address = f('Street, city', c?.address), phone = f('Pro shop phone', c?.phone, 'tel'), website = f('Website', c?.website, 'url');
   const notes = h('textarea', { placeholder: 'Green fees, cart rules, dress code' }, c?.notes || '');
   const err = h('div', { class: 'err' });
   return [header(c ? 'Edit course' : 'New course', c ? c.name : 'Add a course', true), h('main', null,
     h('div', { class: 'card' },
-      h('label', null, 'Name', name), h('label', null, 'Address', address), h('label', null, 'Phone', phone), h('label', null, 'Website', website), h('label', null, 'Notes', notes),
+      h('label', null, 'Name', name), S.settings?.placesKey ? courseSearch(name, { name, address, phone, website }) : null, h('label', null, 'Address', address), h('label', null, 'Phone', phone), h('label', null, 'Website', website), h('label', null, 'Notes', notes),
       err,
       h('button', { class: 'btn', onClick: () => {
         if (!name.value.trim()) { err.textContent = 'Give the course a name.'; return; }
@@ -853,6 +853,62 @@ function screenEditCourse() {
         safely(async () => { if (c) await updateDoc(doc(db, 'courses', c.id), data); else await addDoc(collection(db, 'courses'), data); back(); }, 'Course saved.');
       } }, 'Save course'),
       c ? h('button', { class: 'btn danger', onClick: () => { if (confirm('Delete ' + c.name + '?')) safely(async () => { await deleteDoc(doc(db, 'courses', c.id)); tab('courses'); }, 'Course deleted.'); } }, 'Delete course') : null))];
+}
+
+// Course search: suggestions from Google Places as you type a name; picking one fills in the details.
+// The key is pasted by an organizer in Organizer tools (kept in the database, not in the code), and only
+// works from this site. Google bills per request, so searches wait for a pause in typing and need 3+ letters.
+const PLACES = 'https://places.googleapis.com/v1/';
+function courseSearch(input, fields) {
+  const box = h('div', { class: 'list', style: 'margin-top:-6px' });
+  box.hidden = true;
+  let timer = 0, seq = 0, session = newCode(), picked = false;
+  const placesFetch = async (path, opts = {}) => {
+    const r = await fetch(PLACES + path, { ...opts, headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': S.settings.placesKey, ...(opts.headers || {}) } });
+    if (!r.ok) throw new Error('places ' + r.status);
+    return r.json();
+  };
+  const show = (rows) => { box.replaceChildren(...rows); box.hidden = !rows.length; };
+  const pick = async (p) => {
+    show([]); picked = true; input.value = p.structuredFormat?.mainText?.text || p.text?.text || input.value;
+    try {
+      const d = await placesFetch('places/' + encodeURIComponent(p.placeId) + '?sessionToken=' + session, { headers: { 'X-Goog-FieldMask': 'displayName,formattedAddress,nationalPhoneNumber,websiteUri' } });
+      if (d.displayName?.text) fields.name.value = d.displayName.text;
+      if (d.formattedAddress) fields.address.value = d.formattedAddress.replace(/, (USA|United States)$/, '');
+      if (d.nationalPhoneNumber) fields.phone.value = d.nationalPhoneNumber;
+      if (d.websiteUri) fields.website.value = d.websiteUri;
+      toast('Filled in from Google. Check it over, then tap Save course.');
+    } catch (e) { console.error(e); toast("Couldn't get that course's details. You can type them in."); }
+    session = newCode(); // a new search session after each pick
+  };
+  input.addEventListener('input', () => {
+    clearTimeout(timer); picked = false;
+    const q = input.value.trim();
+    if (q.length < 3) { show([]); return; }
+    timer = setTimeout(async () => {
+      const mine = ++seq;
+      try {
+        const res = await placesFetch('places:autocomplete', { method: 'POST', body: JSON.stringify({ input: q, includedPrimaryTypes: ['golf_course'], includedRegionCodes: ['us'], sessionToken: session }) });
+        if (mine !== seq || picked) return;
+        const list = (res.suggestions || []).map((x) => x.placePrediction).filter(Boolean).slice(0, 5);
+        show(list.map((p) => h('button', { type: 'button', class: 'row', style: 'width:100%;background:none;border-left:0;border-right:0;border-bottom:0;text-align:left', onClick: () => pick(p) },
+          h('div', { class: 'grow' }, h('div', { style: 'font-weight:600' }, p.structuredFormat?.mainText?.text || p.text?.text || ''),
+            p.structuredFormat?.secondaryText?.text ? h('div', { class: 'muted small' }, p.structuredFormat.secondaryText.text) : null))));
+      } catch (e) {
+        console.error(e);
+        if (mine === seq) show([h('div', { class: 'row muted small' }, "Course search isn't working right now (it may have hit today's limit). Type the details in instead.")]);
+      }
+    }, 400);
+  });
+  return box;
+}
+function placesKeyCard() {
+  const key = h('input', { autocomplete: 'off', placeholder: 'Paste the Google API key', value: S.settings.placesKey || '' });
+  return [h('h2', null, 'Course search'),
+    h('div', { class: 'card' },
+      h('div', { class: 'muted small' }, 'With a Google Places API key, typing a course name when adding a course suggests matches and fills in the address, phone and website.'),
+      h('label', null, 'Google API key', key),
+      h('button', { class: 'btn ghost', onClick: () => safely(() => updateDoc(doc(db, 'settings', 'app'), { placesKey: key.value.trim() }), key.value.trim() ? 'Saved. Try it under Courses › Add a course.' : 'Course search turned off.') }, 'Save key'))];
 }
 
 // ---------- Profile ----------
@@ -928,6 +984,7 @@ function screenOrganizers() {
     requestsSection(),
     invitesSection(),
     golfersSection(orgs),
+    placesKeyCard(),
     h('h2', null, 'Who can manage rounds'),
     h('div', { class: 'list' }, orgs.map((e) => h('div', { class: 'row' },
       h('div', { class: 'grow' }, h('div', { style: 'font-weight:600' }, who(e) || e), who(e) ? h('div', { class: 'muted small' }, e) : null),
