@@ -1,0 +1,28 @@
+# Publishes firestore.rules to Firebase whenever it changes on main,
+# so nobody has to paste rules into the Firebase console by hand.
+# Needs a repo secret FIREBASE_SERVICE_ACCOUNT holding a Google service account
+# key (JSON) with the "Firebase Rules Admin" role on the golf-group-d0f21 project.
+name: Publish Firestore rules
+
+on:
+  push:
+    branches: [main]
+    paths: [firestore.rules, firebase.json]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Write service account key
+        run: echo "$SA" > "$RUNNER_TEMP/sa.json"
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+      - name: Publish rules
+        run: npx --yes firebase-tools@14 deploy --only firestore:rules --non-interactive --project golf-group-d0f21
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/sa.json
