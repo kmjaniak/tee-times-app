@@ -18,4 +18,4 @@ When a change edits cached files, bump `CACHE` in `sw.js` so phones pick it up.
 
 ## Database rules
 
-`firestore.rules` publishes itself: when a change to it lands on `main`, the "Publish Firestore rules" GitHub Action deploys it to Firebase. It uses the repo secret `FIREBASE_SERVICE_ACCOUNT`, a Google service account key with the Firebase Rules Admin role. You can also run it by hand from the Actions tab.
+`firestore.rules` publishes itself: when a change to it lands on `main`, the "Publish Firestore rules" GitHub Action publishes it through the Firebase Rules API. It uses the repo secret `FIREBASE_SERVICE_ACCOUNT`, a Google service account key with the Firebase Rules Admin role. You can also run it by hand from the Actions tab.

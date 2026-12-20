@@ -2,27 +2,42 @@
 # so nobody has to paste rules into the Firebase console by hand.
 # Needs a repo secret FIREBASE_SERVICE_ACCOUNT holding a Google service account
 # key (JSON) with the "Firebase Rules Admin" role on the golf-group-d0f21 project.
+# Talks to the Firebase Rules API directly, so that role is the only one needed.
 name: Publish Firestore rules
 
 on:
   push:
     branches: [main]
-    paths: [firestore.rules, firebase.json]
+    paths: [firestore.rules, .github/workflows/firestore-rules.yml]
   workflow_dispatch:
+
+env:
+  PROJECT: golf-group-d0f21
 
 jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: google-github-actions/auth@v2
         with:
-          node-version: 22
-      - name: Write service account key
-        run: echo "$SA" > "$RUNNER_TEMP/sa.json"
-        env:
-          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+      - uses: google-github-actions/setup-gcloud@v2
       - name: Publish rules
-        run: npx --yes firebase-tools@14 deploy --only firestore:rules --non-interactive --project golf-group-d0f21
-        env:
-          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/sa.json
+        run: |
+          set -euo pipefail
+          TOKEN=$(gcloud auth print-access-token)
+          api="https://firebaserules.googleapis.com/v1/projects/$PROJECT"
+          jq -n --rawfile src firestore.rules '{source: {files: [{name: "firestore.rules", content: $src}]}}' > ruleset.json
+          # Creating the ruleset also checks it compiles; a bad file stops here with Firebase's error.
+          curl -sS --fail-with-body -o created.json -X POST "$api/rulesets" \
+            -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+            --data @ruleset.json || { cat created.json; exit 1; }
+          ruleset=$(jq -r .name created.json)
+          echo "Created $ruleset"
+          jq -n --arg n "projects/$PROJECT/releases/cloud.firestore" --arg r "$ruleset" \
+            '{release: {name: $n, rulesetName: $r}}' > release.json
+          curl -sS --fail-with-body -X PATCH "$api/releases/cloud.firestore" \
+            -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+            --data @release.json
+          echo "Published $ruleset to Cloud Firestore"
