@@ -477,8 +477,7 @@ function invitesSection() {
           safely(async () => {
             await setDoc(doc(db, 'invites', e), { name: n, invitedBy: S.user.uid, at: serverTimestamp() });
             render(true);
-            if (confirm("Invite saved. The app doesn't email them, so let them know: tap OK, then pick Messages or Mail to send them the link.")) shareInvite(e);
-          }, 'Invited. They get in when they sign up with ' + e + '.');
+          }, "Invite saved. The app doesn't email them: tap Send next to their name to text or email them the link.");
           return;
         }
         if (v.replace(/\D/g, '').length < 7) { toast('Type their email or cell number.'); return; }
@@ -487,8 +486,7 @@ function invitesSection() {
         safely(async () => {
           await setDoc(doc(db, 'linkInvites', iv.code), { name: n, phone: v, invitedBy: S.user.uid, at: serverTimestamp() });
           render(true);
-          if (confirm('Invite saved. Tap OK to open a text to ' + v + ' with their one-time link, then tap Send.')) textInvite(iv);
-        });
+        }, 'Invite saved. Tap Text next to their name to send them their one-time link.');
       } }, 'Add invite')),
     rows.length ? h('div', { class: 'list' }, rows.map((r) => h('div', { class: 'row' },
       h('div', { class: 'grow' }, h('div', { style: 'font-weight:600' }, r.name || r.sub), h('div', { class: 'muted small' }, (r.name ? r.sub + ' · ' : '') + (r.done ? 'Joined' : 'Not signed up yet'))),
