@@ -932,9 +932,12 @@ function courseSearch(input, fields) {
     timer = setTimeout(async () => {
       const mine = ++seq;
       try {
-        const res = await placesFetch('places:autocomplete', { method: 'POST', body: JSON.stringify({ input: q, includedPrimaryTypes: ['golf_course'], includedRegionCodes: ['us'], sessionToken: session }) });
+        const res = await placesFetch('places:autocomplete', { method: 'POST', body: JSON.stringify({ input: q, includedRegionCodes: ['us'], sessionToken: session }) });
         if (mine !== seq || picked) return;
-        const list = (res.suggestions || []).map((x) => x.placePrediction).filter(Boolean).slice(0, 5);
+        // Any matching place (many country clubs aren't filed as golf courses), golf-related ones first.
+        const golfy = (p) => (p.types || []).some((t) => /golf|country_club|sports_club/.test(t)) || /golf|country club|\bcc\b|links/i.test(p.text?.text || '');
+        const list = (res.suggestions || []).map((x) => x.placePrediction).filter(Boolean)
+          .sort((a, b) => golfy(b) - golfy(a)).slice(0, 5);
         show(list.map((p) => h('button', { type: 'button', class: 'row', style: 'width:100%;background:none;border-left:0;border-right:0;border-bottom:0;text-align:left', onClick: () => pick(p) },
           h('div', { class: 'grow' }, h('div', { style: 'font-weight:600' }, p.structuredFormat?.mainText?.text || p.text?.text || ''),
             p.structuredFormat?.secondaryText?.text ? h('div', { class: 'muted small' }, p.structuredFormat.secondaryText.text) : null))));
