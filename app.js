@@ -69,7 +69,7 @@ const S = {
   screen: 'rounds', params: {}, history: [], pick: null, installPrompt: null
 };
 let unsubs = [], signupUnsubs = {};
-const FORM_SCREENS = new Set(['profile', 'editRound', 'editCourse', 'setup', 'organizers', 'guest', 'pending']);
+const FORM_SCREENS = new Set(['editGolfer', 'profile', 'editRound', 'editCourse', 'setup', 'organizers', 'guest', 'pending']);
 
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.installPrompt = e; });
 
@@ -80,6 +80,8 @@ const me = () => S.members[S.user?.uid];
 const isOrganizer = () => !!(S.user && S.settings && (S.settings.organizers || []).includes((S.user.email || '').toLowerCase()));
 // Guests are sign-ups whose id starts with "guest_"; their name and handicap live on the sign-up itself.
 const isGuest = (uid) => String(uid).startsWith('guest_');
+// Golfers an organizer added by hand (no login yet) have ids starting with "m_".
+const isRoster = (uid) => String(uid).startsWith('m_');
 const nameOf = (uid) => S.members[uid]?.name || S.guests[uid]?.name || 'Someone';
 const firstOf = (uid) => nameOf(uid).split(' ')[0];
 const hcpRaw = (uid) => (isGuest(uid) ? S.guests[uid]?.handicap : S.members[uid]?.handicap) ?? '';
@@ -158,12 +160,13 @@ const denied = (e) => String(e?.code).includes('permission-denied');
 onAuthStateChanged(auth, (user) => {
   unsubs.forEach((u) => u()); unsubs = [];
   Object.values(signupUnsubs).forEach((u) => u()); signupUnsubs = {};
-  Object.assign(S, { user, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], signups: {}, guests: {}, history: [], screen: 'rounds', params: {},
+  Object.assign(S, { user, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], roundsLoaded: false, signups: {}, guests: {}, history: [], screen: 'rounds', params: {},
     gate: { access: undefined, self: undefined, settingsDenied: false, started: false }, requests: [], myRequest: undefined, invites: [], linkInvites: [], myInvite: undefined, claiming: false });
   if (!user) { render(true); return; }
   render(true);
   watchSettings();
-  unsubs.push(onSnapshot(doc(db, 'access', user.uid), (snap) => { S.gate.access = snap.exists(); checkGate(); }, () => { S.gate.access = false; checkGate(); }));
+  // Wait for the server to confirm a new approval before loading the group, or those reads get refused.
+  unsubs.push(onSnapshot(doc(db, 'access', user.uid), { includeMetadataChanges: true }, (snap) => { if (snap.metadata.hasPendingWrites) return; S.gate.access = snap.exists(); checkGate(); }, () => { S.gate.access = false; checkGate(); }));
   unsubs.push(onSnapshot(doc(db, 'members', user.uid), (snap) => { S.gate.self = snap.exists(); checkGate(); }, () => { S.gate.self = false; checkGate(); }));
   unsubs.push(onSnapshot(doc(db, 'requests', user.uid), (snap) => { S.myRequest = snap.exists() ? snap.data() : null; render(); }, () => { S.myRequest = null; render(); }));
   if (user.email) unsubs.push(onSnapshot(doc(db, 'invites', user.email.toLowerCase()), (snap) => { S.myInvite = snap.exists() ? snap.data() : null; checkGate(); }, () => { S.myInvite = null; checkGate(); }));
@@ -210,7 +213,8 @@ async function recheckVerified() {
 }
 function watchSettings() {
   S.gate.settingsDenied = false;
-  unsubs.push(onSnapshot(doc(db, 'settings', 'app'), (snap) => { S.settings = snap.exists() ? snap.data() : null; checkGate(); },
+  // Skip the gate check while our own first save is still on its way, so data loads only once the server has it.
+  unsubs.push(onSnapshot(doc(db, 'settings', 'app'), (snap) => { S.settings = snap.exists() ? snap.data() : null; if (!snap.metadata.hasPendingWrites) checkGate(); else render(); },
     (e) => { if (denied(e)) { S.gate.settingsDenied = true; checkGate(); } else onErr(e); }));
 }
 function checkGate() {
@@ -221,7 +225,8 @@ function checkGate() {
     render(); return;
   }
   if (g.access === undefined || g.self === undefined || (S.settings === undefined && !g.settingsDenied)) { render(); return; }
-  if (!(g.access || g.self || S.settings === null || isOrganizer())) { if (inviteCode()) claimLinkInvite(); else if (S.myInvite) claimInvite(); render(true); return; }
+  if (S.settings === null) { render(true); return; } // brand-new group: set it up first, then load data
+  if (!(g.access || g.self || isOrganizer())) { if (inviteCode()) claimLinkInvite(); else if (S.myInvite) claimInvite(); render(true); return; }
   g.started = true;
   localStorage.removeItem('inviteCode'); // already in the group, so a leftover invite link isn't needed
   if (S.screen === 'pending') S.screen = 'rounds';
@@ -231,7 +236,8 @@ function checkGate() {
 }
 function startData() {
   unsubs.push(onSnapshot(collection(db, 'members'), (snap) => {
-    S.members = {}; snap.forEach((d) => { S.members[d.id] = d.data(); }); S.membersLoaded = true; render();
+    const first = !S.membersLoaded; // the first load replaces the "Loading…" screen, even on a form screen
+    S.members = {}; snap.forEach((d) => { S.members[d.id] = d.data(); }); S.membersLoaded = true; render(first);
   }, onErr));
   unsubs.push(onSnapshot(collection(db, 'courses'), (snap) => {
     S.courses = {}; snap.forEach((d) => { S.courses[d.id] = { id: d.id, ...d.data() }; }); render();
@@ -247,7 +253,7 @@ function startData() {
     S.requests = snap.docs.map((d) => ({ uid: d.id, ...d.data() })); render();
   }, () => { S.requests = []; }));
   unsubs.push(onSnapshot(query(collection(db, 'rounds'), where('date', '>=', todayStr()), orderBy('date')), (snap) => {
-    S.rounds = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    S.rounds = snap.docs.map((d) => ({ id: d.id, ...d.data() })); S.roundsLoaded = true;
     const ids = new Set(S.rounds.map((r) => r.id));
     for (const id of Object.keys(signupUnsubs)) if (!ids.has(id)) { signupUnsubs[id](); delete signupUnsubs[id]; delete S.signups[id]; }
     for (const r of S.rounds) if (!signupUnsubs[r.id]) {
@@ -278,6 +284,7 @@ function render(force) {
   if (!force && FORM_SCREENS.has(S.screen)) return; // don't wipe what someone is typing
   const view = route();
   app.replaceChildren(...view);
+  setTimeout(autoMergeRoster, 0);
 }
 
 function route() {
@@ -285,6 +292,7 @@ function route() {
   if (!S.gate.started) {
     const g = S.gate;
     if (g.access === undefined || g.self === undefined || (S.settings === undefined && !g.settingsDenied) || S.myRequest === undefined || S.myInvite === undefined) return [h('div', { class: 'center' }, 'Loading…')];
+    if (S.settings === null) { S.screen = 'setup'; return screenSetup(); }
     S.screen = 'pending'; return screenPending();
   }
   if (S.settings === undefined || !S.membersLoaded) return [h('div', { class: 'center' }, 'Loading…')];
@@ -299,6 +307,7 @@ function route() {
     case 'profile': return screenProfile(false);
     case 'organizers': return screenOrganizers();
     case 'guest': return screenGuest();
+    case 'editGolfer': return screenEditGolfer();
     case 'pending': return screenRounds();
     case 'install': return screenInstall();
     default: return screenRounds();
@@ -364,7 +373,7 @@ function screenSetup() {
       h('label', null, 'Group name', name),
       h('button', { class: 'btn', onClick: () => safely(async () => {
         await setDoc(doc(db, 'settings', 'app'), { groupName: name.value.trim() || 'Our golf group', organizers: [S.user.email.toLowerCase()] });
-        S.screen = 'profile'; render(true);
+        S.screen = 'profile'; checkGate(); render(true);
       }) }, 'Create group')))];
 }
 
@@ -848,7 +857,10 @@ function screenEditCourse() {
 
 // ---------- Profile ----------
 function screenProfile(firstTime) {
-  const m = me() || {};
+  // First time in: if an organizer already added this person by hand with this email, start from that.
+  const myEmail = (S.user.email || '').toLowerCase();
+  const seed = !me() && myEmail ? Object.entries(S.members).find(([u, r]) => isRoster(u) && r.email === myEmail)?.[1] : null;
+  const m = me() || seed || {};
   const name = h('input', { autocomplete: 'name', placeholder: 'First and last name', value: m.name || '' });
   const phone = h('input', { type: 'tel', autocomplete: 'tel', placeholder: '(555) 555-1234', value: m.phone || '' });
   const hcp = h('input', { type: 'number', inputmode: 'decimal', step: '0.1', placeholder: 'e.g. 14.2', value: m.handicap ?? '' });
@@ -929,16 +941,62 @@ function screenOrganizers() {
       } }, 'Add organizer')))];
 }
 
-// Remove someone from the group: they lose access, their profile and upcoming sign-ups go,
-// and any invite for them is deleted so they can't get straight back in. Their login stays,
-// but it only shows "Ask to join".
+// A hand-added golfer who has since joined with their own login: same email, or they used an invite made from their entry.
+function rosterTwin(rid) {
+  const rm = S.members[rid]; if (!rm) return null;
+  if (rm.email) { const u = Object.keys(S.members).find((u) => !isRoster(u) && S.members[u].email === rm.email); if (u) return u; }
+  const iv = S.linkInvites.find((x) => x.memberId === rid && x.usedBy && S.members[x.usedBy]);
+  return iv ? iv.usedBy : null;
+}
+// Move a hand-added golfer's upcoming rounds and details onto their real login, then drop the hand-added entry.
+async function mergeRoster(rid, uid, quiet) {
+  const rm = S.members[rid], real = S.members[uid];
+  if (!rm || !real) return;
+  const b = writeBatch(db);
+  for (const r of S.rounds) {
+    const ids = (S.signups[r.id] || []).map((x) => x.uid);
+    if (!ids.includes(rid)) continue;
+    if (!ids.includes(uid)) b.set(doc(db, 'rounds', r.id, 'signups', uid), { createdAt: serverTimestamp() });
+    b.delete(doc(db, 'rounds', r.id, 'signups', rid));
+    if (r.pairings?.groups?.some((g) => g.players.includes(rid))) {
+      b.update(doc(db, 'rounds', r.id), { pairings: { ...r.pairings, groups: r.pairings.groups.map((g) => ({ ...g, players: g.players.map((p) => (p === rid ? uid : p)) })) } });
+    }
+  }
+  for (const [u, m] of Object.entries(S.members)) if (m.partner === rid && u !== rid) b.update(doc(db, 'members', u), { partner: uid });
+  const fill = {};
+  for (const k of ['phone', 'handicap', 'tee', 'partner']) if ((real[k] == null || real[k] === '') && rm[k] != null && rm[k] !== '') fill[k] = rm[k];
+  if (Object.keys(fill).length) b.update(doc(db, 'members', uid), fill);
+  b.delete(doc(db, 'members', rid));
+  try { await b.commit(); toast((real.name || rm.name || 'A golfer') + ' joined the app, so their hand-added entry was linked to their login.'); }
+  catch (e) { console.error(e); if (!quiet) toast(friendlyError(e)); }
+}
+// Runs in an organizer's app: links hand-added golfers to their real login automatically once everything has loaded.
+const autoMerged = new Set();
+function autoMergeRoster() {
+  if (!S.gate.started || !isOrganizer() || !S.membersLoaded) return;
+  if (!S.roundsLoaded || S.rounds.some((r) => !S.signups[r.id])) return; // wait until every round's sign-ups have loaded
+  for (const rid of Object.keys(S.members)) {
+    if (!isRoster(rid) || autoMerged.has(rid)) continue;
+    const uid = rosterTwin(rid);
+    if (uid) { autoMerged.add(rid); mergeRoster(rid, uid, true); }
+  }
+}
+
+// Golfers list in Organizer tools.
+//  - "Add a golfer" puts someone on the roster without them needing the app. Organizers can then
+//    add them to rounds and they're included in pairings like anyone else.
+//  - Invite turns a hand-added golfer into an invite (by email or cell) when the organizer is ready.
+//  - Merge: once that person joins with their own login, move their upcoming rounds over and drop the hand-added entry.
+//  - Remove: they lose access, their profile and upcoming sign-ups go, and any invite for them is
+//    deleted so they can't get straight back in. Their login stays, but only shows "Ask to join".
 function golfersSection(orgs) {
   const list = Object.entries(S.members)
     .filter(([uid, m]) => uid !== S.user.uid && !orgs.includes(m.email || ''))
     .sort((a, b) => (a[1].name || '').localeCompare(b[1].name || ''));
-  if (!list.length) return null;
+  const twinOf = (rid) => rosterTwin(rid);
+  const invited = (m) => (m.email && S.invites.some((iv) => iv.email === m.email)) || S.linkInvites.some((iv) => iv.memberId && S.members[iv.memberId] === m);
   const remove = (uid, m) => {
-    if (!confirm('Remove ' + (m.name || 'this golfer') + ' from the group? They won\'t be able to see anything until you invite or approve them again.')) return;
+    if (!confirm('Remove ' + (m.name || 'this golfer') + ' from the group?' + (isRoster(uid) ? '' : " They won't be able to see anything until you invite or approve them again."))) return;
     safely(async () => {
       const b = writeBatch(db);
       b.delete(doc(db, 'members', uid));
@@ -952,11 +1010,66 @@ function golfersSection(orgs) {
       render(true);
     }, (m.name || 'They') + ' was removed from the group.');
   };
+  const invite = (uid, m) => {
+    if (m.email) {
+      safely(async () => { await setDoc(doc(db, 'invites', m.email), { name: m.name || '', invitedBy: S.user.uid, at: serverTimestamp() }); render(true); },
+        'Invited. Tap Send next to ' + (m.name || 'them') + ' in the invite list to let them know.');
+    } else if (m.phone) {
+      const iv = { code: newCode(), name: m.name || '', phone: m.phone };
+      safely(async () => { await setDoc(doc(db, 'linkInvites', iv.code), { name: iv.name, phone: iv.phone, memberId: uid, invitedBy: S.user.uid, at: serverTimestamp() }); render(true); },
+        'Invited. Tap Text next to ' + (m.name || 'them') + ' in the invite list to send their link.');
+    } else toast('Add their email or cell number first (tap Edit).');
+  };
   return [h('h2', null, 'Golfers'),
-    h('div', { class: 'list' }, list.map(([uid, m]) => h('div', { class: 'row' },
-      avatar(uid, 'sm'),
-      h('div', { class: 'grow' }, h('div', { style: 'font-weight:600' }, m.name || 'Golfer'), m.email ? h('div', { class: 'muted small' }, m.email) : null),
-      h('button', { class: 'linkbtn', style: 'color:#B3261E', 'aria-label': 'Remove ' + (m.name || 'golfer') + ' from the group', onClick: () => remove(uid, m) }, 'Remove'))))];
+    h('button', { class: 'btn ghost', onClick: () => go('editGolfer', {}) }, '+ Add a golfer'),
+    list.length ? h('div', { class: 'list' }, list.map(([uid, m]) => {
+      const roster = isRoster(uid);
+      const twin = roster ? twinOf(uid) : null;
+      const sub = roster
+        ? (twin ? 'Joined the app. Tap Merge to combine.' : (invited(m) ? 'Invited' : 'Added by you, not on the app yet'))
+        : (m.email || '');
+      return h('div', { class: 'row' },
+        avatar(uid, 'sm'),
+        h('div', { class: 'grow' }, h('div', { style: 'font-weight:600' }, m.name || 'Golfer'), sub ? h('div', { class: 'muted small' }, sub) : null),
+        roster && twin ? h('button', { class: 'linkbtn', onClick: () => { if (confirm('Move ' + (m.name || 'this golfer') + "'s upcoming rounds to their new login and remove the hand-added entry?")) mergeRoster(uid, twin); } }, 'Merge') : null,
+        roster && !twin && !invited(m) ? h('button', { class: 'linkbtn', onClick: () => invite(uid, m) }, 'Invite') : null,
+        roster ? h('button', { class: 'linkbtn', onClick: () => go('editGolfer', { id: uid }) }, 'Edit') : null,
+        h('button', { class: 'linkbtn', style: 'color:#B3261E', 'aria-label': 'Remove ' + (m.name || 'golfer') + ' from the group', onClick: () => remove(uid, m) }, 'Remove'));
+    })) : h('div', { class: 'muted small' }, 'No other golfers yet. Add them here, even before they use the app.')];
+}
+
+// Add or edit a golfer by hand. They don't need the app; organizers sign them up for rounds.
+function screenEditGolfer() {
+  const id = S.params.id;
+  const m = (id && S.members[id]) || {};
+  const name = h('input', { autocomplete: 'off', placeholder: 'First and last name', value: m.name || '' });
+  const hcp = h('input', { type: 'number', inputmode: 'decimal', step: '0.1', placeholder: 'Optional', value: m.handicap ?? '' });
+  const tee = h('select', { 'aria-label': 'Tees' }, TEES.map((t) => h('option', { value: t, selected: t === (m.tee || 'White') ? true : null }, t)));
+  const phone = h('input', { type: 'tel', autocomplete: 'off', placeholder: 'Optional', value: m.phone || '' });
+  const email = h('input', { type: 'email', inputmode: 'email', autocomplete: 'off', placeholder: 'Optional', value: m.email || '' });
+  return [header('Organizer tools', id ? 'Edit golfer' : 'Add a golfer', true), h('main', null,
+    h('div', { class: 'card' },
+      h('div', { class: 'muted small' }, "They don't need the app. You can add them to rounds and they'll be in the pairings. Invite them later if you like."),
+      h('label', null, 'Name', name),
+      h('label', null, 'Handicap', hcp),
+      h('label', null, 'Tees', tee),
+      h('label', null, 'Mobile number', phone),
+      h('div', { class: 'muted small', style: 'margin-top:-2px' }, 'Used for "Text everyone playing".'),
+      h('label', null, 'Email', email),
+      h('div', { class: 'muted small', style: 'margin-top:-2px' }, 'Only needed if you invite them later.'),
+      h('button', { class: 'btn', onClick: () => {
+        const n = name.value.trim();
+        if (!n) { toast('Type their name.'); return; }
+        const v = hcp.value.trim();
+        if (v && isNaN(parseFloat(v))) { toast('Handicap should be a number, or leave it blank.'); return; }
+        const e = email.value.trim().toLowerCase();
+        if (e && !/^[^\s@\/]+@[^\s@\/]+\.[^\s@\/]+$/.test(e)) { toast("That email doesn't look right."); return; }
+        const docId = id || 'm_' + newCode().slice(0, 16);
+        safely(async () => {
+          await setDoc(doc(db, 'members', docId), { name: n, handicap: v === '' ? null : Math.round(parseFloat(v) * 10) / 10, tee: tee.value, phone: phone.value.trim(), email: e, addedBy: S.user.uid }, { merge: true });
+          back();
+        }, id ? 'Saved.' : n + ' added. You can now add them to rounds.');
+      } }, id ? 'Save' : 'Add golfer')))];
 }
 
 // ---------- Add to Home Screen ----------
