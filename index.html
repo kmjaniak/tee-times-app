@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tee Times</title>
+<meta name="theme-color" content="#1F5A3E">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Tee Times">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="icon" href="icons/icon-192.png">
+<style>
+  :root {
+    --bg: #F5F3EC; --card: #FFFFFF; --ink: #1B2620; --muted: #5B6660; --line: #E4E1D8;
+    --green: #1F5A3E; --green-dark: #15402C; --tint: #E3EEE6; --warn-bg: #FBEBD3; --warn: #7A4800; --red: #B3261E;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; background: var(--bg); color: var(--ink);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; -webkit-text-size-adjust: 100%; }
+  body { min-height: 100vh; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  a { color: var(--green); }
+  #app { max-width: 560px; margin: 0 auto; min-height: 100vh; display: flex; flex-direction: column; }
+  header { padding: calc(env(safe-area-inset-top) + 20px) 20px 12px; display: flex; gap: 12px; align-items: center; }
+  header .titles { flex: 1; min-width: 0; }
+  .kicker { font-size: 13px; font-weight: 600; color: var(--green); letter-spacing: .04em; text-transform: uppercase; }
+  h1 { margin: 2px 0 0; font-size: 26px; font-weight: 700; letter-spacing: -.02em; }
+  h2 { margin: 8px 0 0; font-size: 13px; font-weight: 600; color: var(--muted); letter-spacing: .04em; text-transform: uppercase; }
+  main { flex: 1; padding: 4px 20px 120px; display: flex; flex-direction: column; gap: 12px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 8px; }
+  .list { background: var(--card); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; }
+  .row { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border-top: 1px solid #F0EDE5; min-height: 48px; }
+  .row:first-child { border-top: 0; }
+  .row .grow { flex: 1; min-width: 0; }
+  .muted { color: var(--muted); font-size: 14px; }
+  .small { font-size: 13px; }
+  .btn { min-height: 50px; border-radius: 14px; border: none; background: var(--green); color: #fff; font-size: 16px; font-weight: 600; padding: 0 16px; width: 100%; }
+  .btn:active { background: var(--green-dark); }
+  .btn.ghost { background: #fff; color: var(--green); border: 1.5px solid var(--green); }
+  .btn.quiet { background: #EDEAE2; color: var(--ink); }
+  .btn.danger { background: #fff; color: var(--red); border: 1.5px solid #E7B7B2; }
+  .btn.dashed { background: transparent; color: var(--green); border: 1.5px dashed var(--green); }
+  .btn:disabled { opacity: .5; }
+  .btns { display: flex; gap: 10px; } .btns > * { flex: 1; }
+  .iconbtn { width: 44px; height: 44px; flex-shrink: 0; border-radius: 22px; border: 1px solid #D9D6CC; background: #fff; display: flex; align-items: center; justify-content: center; }
+  .linkbtn { background: none; border: none; color: var(--green); font-weight: 600; padding: 10px 0; min-height: 44px; text-align: left; }
+  label { font-size: 14px; font-weight: 600; display: flex; flex-direction: column; gap: 6px; }
+  input, select, textarea { min-height: 48px; border-radius: 12px; border: 1px solid #D9D6CC; background: #fff; padding: 10px 12px; font-size: 16px; font-weight: 400; width: 100%; }
+  textarea { min-height: 80px; resize: vertical; }
+  input:focus, select:focus, textarea:focus, button:focus-visible { outline: 2px solid var(--green); outline-offset: 1px; }
+  .round { text-align: left; width: 100%; background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; display: flex; gap: 14px; align-items: flex-start; }
+  .datebox { width: 54px; flex-shrink: 0; text-align: center; background: var(--tint); border-radius: 12px; padding: 8px 0; color: var(--green); }
+  .datebox .d { font-size: 12px; font-weight: 600; } .datebox .n { font-size: 21px; font-weight: 700; }
+  .title { font-size: 16px; font-weight: 600; }
+  .badge { display: inline-block; font-size: 12px; font-weight: 600; padding: 4px 8px; border-radius: 8px; background: var(--tint); color: var(--green); }
+  .badge.in { background: var(--green); color: #fff; } .badge.warn { background: var(--warn-bg); color: var(--warn); } .badge.closed { background: #EDEAE2; color: var(--muted); }
+  .bar { height: 8px; background: #EDEAE2; border-radius: 4px; overflow: hidden; } .bar > div { height: 8px; background: var(--green); }
+  .dot { width: 12px; height: 12px; border-radius: 6px; border: 1px solid #8A918C; flex-shrink: 0; display: inline-block; }
+  .pills { display: flex; flex-wrap: wrap; gap: 8px; }
+  .pill { min-height: 44px; padding: 0 14px; border-radius: 22px; display: inline-flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; background: #fff; border: 1.5px solid #D9D6CC; }
+  .pill.on { background: var(--tint); border-color: var(--green); }
+  .group { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
+  .grid2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .chip { background: var(--bg); border: 1.5px solid transparent; border-radius: 10px; padding: 8px 10px; min-height: 44px; display: flex; align-items: center; gap: 8px; text-align: left; font-size: 14px; font-weight: 500; }
+  .chip.sel { border-color: var(--green); background: var(--tint); }
+  .chip.slot { border: 1.5px dashed #C9C5B8; background: transparent; color: var(--muted); justify-content: center; }
+  .chip .hcp { margin-left: auto; font-size: 12px; color: var(--muted); }
+  .notice { background: var(--warn-bg); color: var(--warn); border-radius: 12px; padding: 12px 14px; font-size: 14px; }
+  .install { background: var(--green); color: #fff; border-radius: 16px; padding: 14px 16px; display: flex; align-items: center; gap: 12px; }
+  .install .grow { flex: 1; } .install button { background: #fff; color: var(--green); border: none; border-radius: 10px; min-height: 44px; padding: 0 14px; font-weight: 700; }
+  .install .x { background: transparent; color: #fff; width: 44px; padding: 0; font-size: 20px; }
+  .step { display: flex; gap: 12px; align-items: flex-start; }
+  .step .num { width: 32px; height: 32px; flex-shrink: 0; border-radius: 16px; background: var(--green); color: #fff; font-weight: 700; display: flex; align-items: center; justify-content: center; }
+  .step .txt { font-size: 16px; line-height: 1.45; padding-top: 4px; }
+  .glyph { display: inline-flex; vertical-align: middle; background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 2px 4px; margin: 0 2px; }
+  nav { position: fixed; left: 0; right: 0; bottom: 0; background: #fff; border-top: 1px solid var(--line); padding: 6px 8px calc(env(safe-area-inset-bottom) + 8px); }
+  nav .inner { max-width: 560px; margin: 0 auto; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  nav button { min-height: 52px; border: none; background: transparent; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-size: 12px; font-weight: 600; color: var(--muted); }
+  nav button .ind { width: 28px; height: 4px; border-radius: 2px; background: transparent; }
+  nav button.on { color: var(--green); } nav button.on .ind { background: var(--green); }
+  #toast { position: fixed; left: 20px; right: 20px; bottom: calc(env(safe-area-inset-bottom) + 90px); max-width: 520px; margin: 0 auto; background: var(--ink); color: #fff; border-radius: 12px; padding: 12px 16px; font-size: 14px; display: none; z-index: 10; }
+  .center { min-height: 60vh; display: flex; align-items: center; justify-content: center; color: var(--muted); }
+  .brand { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 24px 0 8px; text-align: center; }
+  .brand img { width: 72px; height: 72px; border-radius: 18px; }
+  .err { color: var(--red); font-size: 14px; }
+</style>
+</head>
+<body>
+<div id="app"><div class="center">Loading…</div></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<script type="module" src="app.js"></script>
+</body>
+</html>

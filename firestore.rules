@@ -1,0 +1,65 @@
+rules_version = '2';
+
+// STEP 2 of the setup guide: copy ALL of this into Firestore > Rules, then press Publish.
+// Who can do what:
+//  - Anyone signed in can see rounds, courses, members and sign-ups.
+//  - Each golfer edits only their own profile and their own sign-up (until the deadline).
+//  - Organizers (listed in the app's Organizer tools) manage rounds, courses, pairings and anyone's sign-up.
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function settingsPath() {
+      return /databases/$(database)/documents/settings/app;
+    }
+
+    function isOrganizer() {
+      return signedIn()
+        && request.auth.token.email != null
+        && exists(settingsPath())
+        && request.auth.token.email.lower() in get(settingsPath()).data.organizers;
+    }
+
+    // Group settings: name and organizer emails.
+    // The very first person to set up the group becomes its first organizer.
+    match /settings/app {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && !exists(settingsPath())
+        && request.resource.data.organizers == [request.auth.token.email.lower()];
+      allow update: if isOrganizer()
+        && request.resource.data.organizers.size() > 0;
+    }
+
+    match /members/{uid} {
+      allow read: if signedIn();
+      allow create, update: if signedIn() && (request.auth.uid == uid || isOrganizer());
+      allow delete: if isOrganizer();
+    }
+
+    match /courses/{courseId} {
+      allow read: if signedIn();
+      allow write: if isOrganizer();
+    }
+
+    match /rounds/{roundId} {
+      allow read: if signedIn();
+      allow write: if isOrganizer();
+
+      match /signups/{uid} {
+        allow read: if signedIn();
+        allow create: if request.resource.data.createdAt == request.time
+          && (isOrganizer()
+              || (signedIn() && request.auth.uid == uid
+                  && request.time < get(/databases/$(database)/documents/rounds/$(roundId)).data.deadline));
+        allow delete: if isOrganizer()
+          || (signedIn() && request.auth.uid == uid
+              && request.time < get(/databases/$(database)/documents/rounds/$(roundId)).data.deadline);
+      }
+    }
+  }
+}

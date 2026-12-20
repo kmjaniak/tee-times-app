@@ -1,0 +1,607 @@
+// Tee Times: a golf group app. Plain JavaScript, no build step.
+import { firebaseConfig } from './config.js';
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js';
+import {
+  getAuth, onAuthStateChanged, createUserWithEmailAndPassword, signInWithEmailAndPassword,
+  sendPasswordResetEmail, signOut
+} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
+import {
+  getFirestore, collection, doc, onSnapshot, setDoc, updateDoc, deleteDoc, addDoc, getDocs,
+  serverTimestamp, query, where, orderBy, Timestamp, writeBatch
+} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
+import { balancedGroups, splitSignups, groupSizes } from './logic.js';
+
+// ---------- Setup check ----------
+const app = document.getElementById('app');
+if (!firebaseConfig.apiKey || firebaseConfig.apiKey.includes('PASTE')) {
+  app.replaceChildren(h('main', null,
+    h('div', { class: 'brand' }, h('img', { src: 'icons/icon-192.png', alt: '' }), h('h1', null, 'Almost there')),
+    h('div', { class: 'card' }, h('div', null, 'This app is not connected to Firebase yet. Open config.js and paste your Firebase settings (Step 3 in the setup guide).'))));
+  throw new Error('Firebase config missing');
+}
+
+const fb = initializeApp(firebaseConfig);
+const auth = getAuth(fb);
+const db = getFirestore(fb);
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+// ---------- Tiny DOM helper (never uses innerHTML, so names can't inject code) ----------
+function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  if (props) for (const [k, v] of Object.entries(props)) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'style') el.style.cssText = v;
+    else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
+    else if (k === 'value') el.value = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat(Infinity)) {
+    if (kid == null || kid === false) continue;
+    el.append(kid instanceof Node ? kid : String(kid));
+  }
+  return el;
+}
+const svgIcon = (d) => {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  s.setAttribute('width', '18'); s.setAttribute('height', '18'); s.setAttribute('viewBox', '0 0 24 24');
+  s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor'); s.setAttribute('stroke-width', '2');
+  s.setAttribute('stroke-linecap', 'round'); s.setAttribute('stroke-linejoin', 'round');
+  s.setAttribute('aria-hidden', 'true');
+  const p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); p.setAttribute('d', d); s.append(p);
+  return s;
+};
+
+// ---------- State ----------
+const TEES = ['Black', 'Blue', 'White', 'Gold', 'Red'];
+const TEE_COLOR = { Black: '#1B1B1B', Blue: '#2B5FAA', White: '#FFFFFF', Gold: '#C9A227', Red: '#B3261E' };
+const S = {
+  user: null, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], signups: {},
+  screen: 'rounds', params: {}, history: [], pick: null, installPrompt: null
+};
+let unsubs = [], signupUnsubs = {};
+const FORM_SCREENS = new Set(['profile', 'editRound', 'editCourse', 'setup', 'organizers']);
+
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.installPrompt = e; });
+
+// ---------- Helpers ----------
+const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const me = () => S.members[S.user?.uid];
+const isOrganizer = () => !!(S.user && S.settings && (S.settings.organizers || []).includes((S.user.email || '').toLowerCase()));
+const nameOf = (uid) => S.members[uid]?.name || 'Someone';
+const firstOf = (uid) => nameOf(uid).split(' ')[0];
+const hcpOf = (uid) => { const v = parseFloat(S.members[uid]?.handicap); return isNaN(v) ? 20 : v; };
+const teeOf = (uid) => S.members[uid]?.tee || 'White';
+const todayStr = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+const parseDay = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const fmtDay = (s, opts) => parseDay(s).toLocaleDateString('en-US', opts || { weekday: 'short', month: 'short', day: 'numeric' });
+const fmtTime = (t) => { const [hh, mm] = t.split(':').map(Number); const ap = hh >= 12 ? 'pm' : 'am'; return ((hh + 11) % 12 + 1) + ':' + String(mm).padStart(2, '0') + ' ' + ap; };
+const fmtDeadline = (ts) => ts ? ts.toDate().toLocaleString('en-US', { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+const isClosed = (r) => r.deadline && r.deadline.toDate() <= new Date();
+const courseName = (id) => S.courses[id]?.name || 'Course TBD';
+const digits = (p) => (p || '').replace(/[^\d+]/g, '');
+
+function toast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg; t.style.display = 'block';
+  clearTimeout(toast._t); toast._t = setTimeout(() => { t.style.display = 'none'; }, 2600);
+}
+async function safely(fn, okMsg) {
+  try { await fn(); if (okMsg) toast(okMsg); }
+  catch (e) { console.error(e); toast(friendlyError(e)); }
+}
+function friendlyError(e) {
+  const c = e?.code || '';
+  if (c.includes('permission-denied')) return "That isn't allowed. Sign-ups may be closed, or only organizers can do this.";
+  if (c.includes('wrong-password') || c.includes('invalid-credential')) return 'That email and password don\'t match.';
+  if (c.includes('user-not-found')) return 'No account with that email. Tap "Create account".';
+  if (c.includes('email-already-in-use')) return 'That email already has an account. Tap "Sign in" instead.';
+  if (c.includes('weak-password')) return 'Use a password with at least 6 characters.';
+  if (c.includes('invalid-email')) return 'That email doesn\'t look right.';
+  if (c.includes('network')) return 'No connection. Try again in a moment.';
+  return 'Something went wrong. Please try again.';
+}
+
+function go(screen, params = {}) {
+  S.history.push({ screen: S.screen, params: S.params });
+  S.screen = screen; S.params = params; S.pick = null;
+  render(true); window.scrollTo(0, 0);
+}
+function back() {
+  const prev = S.history.pop() || { screen: 'rounds', params: {} };
+  S.screen = prev.screen; S.params = prev.params; S.pick = null;
+  render(true); window.scrollTo(0, 0);
+}
+function tab(screen) { S.history = []; S.screen = screen; S.params = {}; S.pick = null; render(true); window.scrollTo(0, 0); }
+
+// ---------- Data subscriptions ----------
+onAuthStateChanged(auth, (user) => {
+  unsubs.forEach((u) => u()); unsubs = [];
+  Object.values(signupUnsubs).forEach((u) => u()); signupUnsubs = {};
+  Object.assign(S, { user, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], signups: {}, history: [], screen: 'rounds', params: {} });
+  if (!user) { render(true); return; }
+  render(true);
+  unsubs.push(onSnapshot(doc(db, 'settings', 'app'), (snap) => { S.settings = snap.exists() ? snap.data() : null; render(); }, onErr));
+  unsubs.push(onSnapshot(collection(db, 'members'), (snap) => {
+    S.members = {}; snap.forEach((d) => { S.members[d.id] = d.data(); }); S.membersLoaded = true; render();
+  }, onErr));
+  unsubs.push(onSnapshot(collection(db, 'courses'), (snap) => {
+    S.courses = {}; snap.forEach((d) => { S.courses[d.id] = { id: d.id, ...d.data() }; }); render();
+  }, onErr));
+  unsubs.push(onSnapshot(query(collection(db, 'rounds'), where('date', '>=', todayStr()), orderBy('date')), (snap) => {
+    S.rounds = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    const ids = new Set(S.rounds.map((r) => r.id));
+    for (const id of Object.keys(signupUnsubs)) if (!ids.has(id)) { signupUnsubs[id](); delete signupUnsubs[id]; delete S.signups[id]; }
+    for (const r of S.rounds) if (!signupUnsubs[r.id]) {
+      signupUnsubs[r.id] = onSnapshot(query(collection(db, 'rounds', r.id, 'signups'), orderBy('createdAt')), (s2) => {
+        S.signups[r.id] = s2.docs.map((d) => {
+          const t = d.data({ serverTimestamps: 'estimate' }).createdAt;
+          return { uid: d.id, at: t ? t.toMillis() : Date.now() };
+        });
+        render();
+      }, onErr);
+    }
+    render();
+  }, onErr));
+});
+function onErr(e) { console.error(e); if (String(e.code).includes('permission-denied')) toast('Check that the Firestore rules from the setup guide are published.'); }
+
+function roundState(r) {
+  const spots = (r.teeTimes || []).length * 4;
+  const { playing, waiting } = splitSignups(S.signups[r.id] || [], spots);
+  const uid = S.user.uid;
+  return { spots, playing, waiting, inRound: playing.includes(uid), onWait: waiting.includes(uid), full: playing.length >= spots };
+}
+
+// ---------- Render ----------
+function render(force) {
+  if (!force && FORM_SCREENS.has(S.screen)) return; // don't wipe what someone is typing
+  const view = route();
+  app.replaceChildren(...view);
+}
+
+function route() {
+  if (!S.user) return screenAuth();
+  if (S.settings === undefined || !S.membersLoaded) return [h('div', { class: 'center' }, 'Loading…')];
+  if (S.settings === null) { S.screen = 'setup'; return screenSetup(); }
+  if (!me() && S.screen !== 'install') { S.screen = 'profile'; return screenProfile(true); }
+  switch (S.screen) {
+    case 'round': return screenRound();
+    case 'editRound': return screenEditRound();
+    case 'courses': return screenCourses();
+    case 'course': return screenCourse();
+    case 'editCourse': return screenEditCourse();
+    case 'profile': return screenProfile(false);
+    case 'organizers': return screenOrganizers();
+    case 'install': return screenInstall();
+    default: return screenRounds();
+  }
+}
+
+function header(kicker, title, withBack) {
+  return h('header', null,
+    withBack ? h('button', { class: 'iconbtn', 'aria-label': 'Back', onClick: back }, svgIcon('M15 6l-6 6 6 6')) : null,
+    h('div', { class: 'titles' }, h('div', { class: 'kicker' }, kicker), h('h1', null, title)));
+}
+function navBar(active) {
+  const item = (key, label) => h('button', { class: active === key ? 'on' : '', onClick: () => tab(key), 'aria-current': active === key ? 'page' : null },
+    h('span', { class: 'ind' }), label);
+  return h('nav', null, h('div', { class: 'inner' }, item('rounds', 'Rounds'), item('courses', 'Courses'), item('profile', 'Profile')));
+}
+
+// ---------- Sign in ----------
+function screenAuth() {
+  let mode = 'signin';
+  const email = h('input', { type: 'email', autocomplete: 'email', inputmode: 'email', placeholder: 'you@example.com' });
+  const pass = h('input', { type: 'password', autocomplete: 'current-password', placeholder: 'At least 6 characters' });
+  const err = h('div', { class: 'err' });
+  const submit = h('button', { class: 'btn', type: 'submit' }, 'Sign in');
+  const swap = h('button', { class: 'linkbtn', type: 'button' }, 'New here? Create account');
+  const forgot = h('button', { class: 'linkbtn', type: 'button' }, 'Forgot password?');
+  swap.addEventListener('click', () => {
+    mode = mode === 'signin' ? 'signup' : 'signin';
+    submit.textContent = mode === 'signin' ? 'Sign in' : 'Create account';
+    swap.textContent = mode === 'signin' ? 'New here? Create account' : 'Already have an account? Sign in';
+    pass.autocomplete = mode === 'signin' ? 'current-password' : 'new-password';
+    err.textContent = '';
+  });
+  forgot.addEventListener('click', async () => {
+    if (!email.value) { err.textContent = 'Type your email first, then tap "Forgot password?"'; return; }
+    try { await sendPasswordResetEmail(auth, email.value.trim()); toast('Check your email for a link to reset your password.'); }
+    catch (e) { err.textContent = friendlyError(e); }
+  });
+  const form = h('form', { class: 'card', onSubmit: async (e) => {
+    e.preventDefault(); err.textContent = ''; submit.disabled = true;
+    try {
+      if (mode === 'signin') await signInWithEmailAndPassword(auth, email.value.trim(), pass.value);
+      else await createUserWithEmailAndPassword(auth, email.value.trim(), pass.value);
+    } catch (e2) { err.textContent = friendlyError(e2); submit.disabled = false; }
+  } },
+    h('label', null, 'Email', email), h('label', null, 'Password', pass), err, submit, swap, forgot);
+  return [h('main', { style: 'padding-top: calc(env(safe-area-inset-top) + 24px)' },
+    h('div', { class: 'brand' }, h('img', { src: 'icons/icon-192.png', alt: '' }), h('h1', null, 'Tee Times'),
+      h('div', { class: 'muted' }, "See who's playing, sign up in one tap, and get your foursome.")),
+    form,
+    !isStandalone() ? h('button', { class: 'btn ghost', onClick: () => { S.screen = 'install'; app.replaceChildren(...screenInstall(true)); } }, 'How to add this app to your Home Screen') : null)];
+}
+
+// ---------- First-time group setup ----------
+function screenSetup() {
+  const name = h('input', { placeholder: 'The Saturday Group', value: '' });
+  return [header('Welcome', 'Set up your group'), h('main', null,
+    h('div', { class: 'card' },
+      h('div', null, "You're the first one here, so you'll be the group's organizer. You can add more organizers later."),
+      h('label', null, 'Group name', name),
+      h('button', { class: 'btn', onClick: () => safely(async () => {
+        await setDoc(doc(db, 'settings', 'app'), { groupName: name.value.trim() || 'Our golf group', organizers: [S.user.email.toLowerCase()] });
+        S.screen = 'profile'; render(true);
+      }) }, 'Create group')))];
+}
+
+// ---------- Rounds ----------
+function screenRounds() {
+  const banner = (!isStandalone() && localStorage.getItem('hideInstall') !== '1')
+    ? h('div', { class: 'install' },
+        h('div', { class: 'grow' }, h('div', { style: 'font-weight:700' }, 'Put this app on your phone'), h('div', { class: 'small' }, 'Two taps, then it opens like any app.')),
+        h('button', { onClick: () => go('install') }, 'Show me'),
+        h('button', { class: 'x', 'aria-label': 'Hide', onClick: () => { localStorage.setItem('hideInstall', '1'); render(true); } }, '×'))
+    : null;
+  const cards = S.rounds.map((r) => {
+    const st = roundState(r);
+    let badge;
+    if (st.inRound) badge = h('span', { class: 'badge in' }, "You're in");
+    else if (st.onWait) badge = h('span', { class: 'badge warn' }, 'You: waitlist #' + (st.waiting.indexOf(S.user.uid) + 1));
+    else if (isClosed(r)) badge = h('span', { class: 'badge closed' }, 'Sign-ups closed');
+    else if (st.full) badge = h('span', { class: 'badge warn' }, 'Full · ' + st.waiting.length + ' waiting');
+    else badge = h('span', { class: 'badge' }, (st.spots - st.playing.length) + ' spots left');
+    const d = parseDay(r.date);
+    const times = r.teeTimes || [];
+    return h('button', { class: 'round', onClick: () => go('round', { id: r.id }) },
+      h('div', { class: 'datebox' }, h('div', { class: 'd' }, d.toLocaleDateString('en-US', { weekday: 'short' }).toUpperCase()), h('div', { class: 'n' }, d.getDate())),
+      h('div', { style: 'flex:1;min-width:0;display:flex;flex-direction:column;gap:4px' },
+        h('div', { class: 'title' }, courseName(r.courseId)),
+        h('div', { class: 'muted small' }, d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ' · ' + times.length + ' tee time' + (times.length === 1 ? '' : 's') + (times.length ? ' from ' + fmtTime(times[0]) : '')),
+        h('div', { style: 'display:flex;gap:8px;align-items:center;margin-top:4px' }, badge, h('span', { class: 'muted small' }, st.playing.length + ' of ' + st.spots + ' playing'))));
+  });
+  return [header('Upcoming rounds', S.settings.groupName || 'Our golf group'), h('main', null,
+    banner,
+    cards.length ? cards : h('div', { class: 'card' }, h('div', { class: 'muted' }, isOrganizer() ? 'No rounds yet. Add one below once you have tee times booked.' : 'No rounds posted yet. Your organizer will add them here.')),
+    isOrganizer() ? h('button', { class: 'btn dashed', onClick: () => go('editRound', {}) }, '+ New round') : null), navBar('rounds')];
+}
+
+function screenRound() {
+  const r = S.rounds.find((x) => x.id === S.params.id);
+  if (!r) return [header('Round', 'Not found', true), h('main', null, h('div', { class: 'card' }, 'This round was removed or is in the past.'))];
+  const st = roundState(r);
+  const closed = isClosed(r);
+  const org = isOrganizer();
+  const uid = S.user.uid;
+  const pct = st.spots ? Math.round(st.playing.length / st.spots * 100) : 0;
+
+  let action;
+  if (st.inRound || st.onWait) action = h('button', { class: 'btn quiet', disabled: closed && !org, onClick: () => leave(r, uid) }, st.inRound ? 'Drop out' : 'Leave the waitlist');
+  else action = h('button', { class: 'btn', disabled: closed, onClick: () => join(r, uid) }, closed ? 'Sign-ups are closed' : (st.full ? 'Join the waitlist' : "I'm in"));
+
+  const personRow = (u, extra) => h('div', { class: 'row' },
+    h('span', { class: 'dot', style: 'background:' + TEE_COLOR[teeOf(u)] }),
+    h('span', { class: 'grow', style: u === uid ? 'font-weight:700' : '' }, extra ? extra + ' ' : '', nameOf(u)),
+    h('span', { class: 'muted small' }, 'Hcp ' + (S.members[u]?.handicap ?? '–') + ' · ' + teeOf(u)),
+    org ? h('button', { class: 'iconbtn', 'aria-label': 'Remove ' + nameOf(u), onClick: () => { if (confirm('Remove ' + nameOf(u) + ' from this round?')) leave(r, u); } }, svgIcon('M6 6l12 12M18 6L6 18')) : null);
+
+  const c = S.courses[r.courseId];
+  return [header(fmtDay(r.date, { weekday: 'long', month: 'short', day: 'numeric' }), courseName(r.courseId), true), h('main', null,
+    h('div', { class: 'card' },
+      h('div', { class: 'muted' }, 'Tee times: ' + (r.teeTimes || []).map(fmtTime).join(', ')),
+      h('div', { class: 'muted' }, (closed ? 'Sign-ups closed ' : 'Sign-ups close ') + fmtDeadline(r.deadline)),
+      r.notes ? h('div', null, r.notes) : null,
+      h('div', { class: 'bar', style: 'margin-top:6px' }, h('div', { style: 'width:' + pct + '%' })),
+      h('div', { style: 'font-weight:600;font-size:14px' }, st.playing.length + ' of ' + st.spots + ' playing' + (st.waiting.length ? ' · ' + st.waiting.length + ' waiting' : '')),
+      c ? h('button', { class: 'linkbtn', onClick: () => go('course', { id: c.id }) }, 'Course info and directions') : null),
+    action,
+    pairingsSection(r, st),
+    h('h2', null, 'Playing'),
+    st.playing.length ? h('div', { class: 'list' }, st.playing.map((u) => personRow(u))) : h('div', { class: 'muted' }, 'Nobody yet. Be the first!'),
+    st.waiting.length ? [h('h2', null, 'Waitlist (moves up automatically)'), h('div', { class: 'list' }, st.waiting.map((u, i) => personRow(u, '#' + (i + 1))))] : null,
+    org ? organizerRoundTools(r, st) : null)];
+}
+
+async function join(r, uid) {
+  await safely(() => setDoc(doc(db, 'rounds', r.id, 'signups', uid), { createdAt: serverTimestamp() }),
+    roundState(r).full ? "You're on the waitlist. You'll move up if someone drops." : "You're in!");
+}
+async function leave(r, uid) {
+  await safely(() => deleteDoc(doc(db, 'rounds', r.id, 'signups', uid)), uid === S.user.uid ? 'Removed. The next person on the waitlist moves up.' : 'Removed from the round.');
+}
+
+// ---------- Pairings ----------
+function pairingsSection(r, st) {
+  const org = isOrganizer();
+  const p = r.pairings;
+  if (!org && !(p && p.published)) return h('div', { class: 'muted small' }, 'Foursomes will show here once the organizer posts them.');
+  const out = [h('h2', null, p && p.published ? 'Foursomes' : 'Foursomes (draft, only organizers see this)')];
+  if (org) {
+    out.push(h('div', { class: 'btns' },
+      h('button', { class: 'btn', onClick: () => shuffle(r, st) }, p ? 'Shuffle again' : 'Make foursomes'),
+      p ? h('button', { class: 'btn ghost', onClick: () => safely(() => updateDoc(doc(db, 'rounds', r.id), { 'pairings.published': !p.published }), p.published ? 'Foursomes hidden from golfers.' : 'Foursomes posted for everyone.') }, p.published ? 'Unpost' : 'Post') : null));
+    if (p) out.push(h('div', { class: 'muted small' }, 'Shuffle balances handicaps. To adjust, tap a name, then tap another name to swap, or an open spot to move.'));
+  }
+  if (!p) return out;
+  const inPairings = new Set(p.groups.flatMap((g) => g.players));
+  const missing = st.playing.filter((u) => !inPairings.has(u));
+  const gone = [...inPairings].filter((u) => !st.playing.includes(u));
+  if (org && (missing.length || gone.length)) {
+    out.push(h('div', { class: 'notice' }, 'Sign-ups changed since these were made' +
+      (missing.length ? '. Not placed yet: ' + missing.map(nameOf).join(', ') : '') +
+      (gone.length ? '. No longer playing: ' + gone.map(nameOf).join(', ') : '') + '. Tap "Shuffle again" or move people by hand.'));
+  }
+  p.groups.forEach((g, gi) => {
+    const hc = g.players.map(hcpOf);
+    const avg = hc.length ? Math.round(hc.reduce((a, b) => a + b, 0) / hc.length) : 0;
+    const chips = g.players.map((u, pi) => {
+      const sel = S.pick && S.pick.g === gi && S.pick.p === pi;
+      return h(org ? 'button' : 'div', { class: 'chip' + (sel ? ' sel' : ''), onClick: org ? () => tapChip(r, gi, pi) : null },
+        h('span', { class: 'dot', style: 'background:' + TEE_COLOR[teeOf(u)] }),
+        h('span', { style: u === S.user.uid ? 'font-weight:700' : '' }, nameOf(u) + (st.playing.includes(u) ? '' : ' (out)')),
+        h('span', { class: 'hcp' }, S.members[u]?.handicap ?? ''));
+    });
+    if (org && g.players.length < 4) chips.push(h('button', { class: 'chip slot', onClick: () => tapSlot(r, gi) }, S.pick ? 'Move here' : 'Open spot'));
+    out.push(h('div', { class: 'group' },
+      h('div', { style: 'display:flex;justify-content:space-between;align-items:baseline' },
+        h('span', { style: 'font-size:17px;font-weight:700' }, fmtTime(g.time)),
+        h('span', { class: 'muted small' }, g.players.length + ' players · avg hcp ' + avg)),
+      h('div', { class: 'grid2' }, chips)));
+  });
+  out.push(h('div', { class: 'btns' },
+    h('button', { class: 'btn ghost', onClick: () => copyPairings(r) }, 'Copy foursomes'),
+    org ? h('button', { class: 'btn ghost', onClick: () => textPlayers(r, st) }, 'Text players') : null));
+  return out;
+}
+
+async function savePairings(r, groups, published) {
+  await safely(() => updateDoc(doc(db, 'rounds', r.id), { pairings: { groups, published: !!published, updatedAt: serverTimestamp() } }));
+}
+function shuffle(r, st) {
+  if (!st.playing.length) { toast('Nobody has signed up yet.'); return; }
+  const groups = balancedGroups(st.playing, r.teeTimes, hcpOf);
+  savePairings(r, groups, r.pairings?.published);
+}
+function tapChip(r, gi, pi) {
+  if (!S.pick) { S.pick = { g: gi, p: pi }; render(true); return; }
+  const a = S.pick; S.pick = null;
+  if (a.g === gi && a.p === pi) { render(true); return; }
+  const groups = r.pairings.groups.map((g) => ({ time: g.time, players: g.players.slice() }));
+  const tmp = groups[a.g].players[a.p]; groups[a.g].players[a.p] = groups[gi].players[pi]; groups[gi].players[pi] = tmp;
+  savePairings(r, groups, r.pairings.published);
+}
+function tapSlot(r, gi) {
+  if (!S.pick) { toast('Tap a name first, then tap here to move them.'); return; }
+  const a = S.pick; S.pick = null;
+  const groups = r.pairings.groups.map((g) => ({ time: g.time, players: g.players.slice() }));
+  const [u] = groups[a.g].players.splice(a.p, 1);
+  groups[gi].players.push(u);
+  savePairings(r, groups, r.pairings.published);
+}
+function pairingsText(r) {
+  const lines = [fmtDay(r.date, { weekday: 'long', month: 'short', day: 'numeric' }) + ' at ' + courseName(r.courseId)];
+  for (const g of r.pairings.groups) lines.push(fmtTime(g.time) + ': ' + g.players.map(nameOf).join(', '));
+  lines.push('', 'Details: ' + location.origin + location.pathname);
+  return lines.join('\n');
+}
+async function copyPairings(r) {
+  try { await navigator.clipboard.writeText(pairingsText(r)); toast('Copied. Paste it into your group text.'); }
+  catch { toast("Couldn't copy on this phone. Try Text players instead."); }
+}
+function textPlayers(r, st) {
+  const nums = st.playing.map((u) => digits(S.members[u]?.phone)).filter(Boolean);
+  if (!nums.length) { toast('No phone numbers saved yet. Golfers add theirs on the Profile tab.'); return; }
+  const body = encodeURIComponent(r.pairings ? pairingsText(r) : 'Golf ' + fmtDay(r.date) + ' at ' + courseName(r.courseId));
+  location.href = isIOS() ? 'sms:/open?addresses=' + nums.join(',') + '&body=' + body : 'sms:' + nums.join(',') + '?body=' + body;
+}
+
+function organizerRoundTools(r, st) {
+  const others = Object.entries(S.members).filter(([u]) => !st.playing.includes(u) && !st.waiting.includes(u))
+    .sort((a, b) => (a[1].name || '').localeCompare(b[1].name || ''));
+  const pick = h('select', { 'aria-label': 'Add a golfer' }, h('option', { value: '' }, 'Add a golfer to this round…'),
+    others.map(([u, m]) => h('option', { value: u }, m.name || 'Someone')));
+  pick.addEventListener('change', () => { if (pick.value) join(r, pick.value); });
+  return [h('h2', null, 'Organizer tools'),
+    h('div', { class: 'card' },
+      pick,
+      h('button', { class: 'btn ghost', onClick: () => textPlayers(r, st) }, 'Text everyone playing'),
+      h('button', { class: 'btn ghost', onClick: () => go('editRound', { id: r.id }) }, 'Edit round'),
+      h('button', { class: 'btn danger', onClick: async () => {
+        if (!confirm('Delete this round and all its sign-ups? This cannot be undone.')) return;
+        await safely(async () => {
+          const ss = await getDocs(collection(db, 'rounds', r.id, 'signups'));
+          const b = writeBatch(db); ss.forEach((d) => b.delete(d.ref)); b.delete(doc(db, 'rounds', r.id)); await b.commit();
+          tab('rounds');
+        }, 'Round deleted.');
+      } }, 'Delete round'))];
+}
+
+function screenEditRound() {
+  const r = S.params.id ? S.rounds.find((x) => x.id === S.params.id) : null;
+  const courses = Object.values(S.courses).sort((a, b) => a.name.localeCompare(b.name));
+  const date = h('input', { type: 'date', value: r?.date || '' });
+  const course = h('select', null, h('option', { value: '' }, courses.length ? 'Choose a course' : 'Add a course on the Courses tab first'),
+    courses.map((c) => h('option', { value: c.id, selected: r?.courseId === c.id ? true : null }, c.name)));
+  const timesBox = h('div', { style: 'display:flex;flex-direction:column;gap:8px' });
+  const addTime = (v) => {
+    const inp = h('input', { type: 'time', value: v || '', 'aria-label': 'Tee time' });
+    const rowEl = h('div', { style: 'display:flex;gap:8px' }, inp,
+      h('button', { class: 'iconbtn', type: 'button', 'aria-label': 'Remove tee time', onClick: () => rowEl.remove() }, svgIcon('M6 6l12 12M18 6L6 18')));
+    timesBox.append(rowEl);
+  };
+  (r?.teeTimes?.length ? r.teeTimes : ['']).forEach(addTime);
+  const toLocalInput = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  const deadline = h('input', { type: 'datetime-local', value: r?.deadline ? toLocalInput(r.deadline.toDate()) : '' });
+  let deadlineTouched = !!r;
+  deadline.addEventListener('input', () => { deadlineTouched = true; });
+  date.addEventListener('change', () => {
+    if (deadlineTouched || !date.value) return;
+    const d = parseDay(date.value); d.setDate(d.getDate() - 2); d.setHours(18, 0, 0, 0);
+    deadline.value = toLocalInput(d);
+  });
+  const notes = h('textarea', { placeholder: 'Optional: cart fee, meeting spot, anything else' }, r?.notes || '');
+  const err = h('div', { class: 'err' });
+  const save = async () => {
+    const teeTimes = [...timesBox.querySelectorAll('input')].map((i) => i.value).filter(Boolean).sort();
+    if (!date.value || !course.value || !teeTimes.length || !deadline.value) { err.textContent = 'Fill in the date, course, at least one tee time, and the deadline.'; return; }
+    const data = { date: date.value, courseId: course.value, teeTimes, deadline: Timestamp.fromDate(new Date(deadline.value)), notes: notes.value.trim() };
+    await safely(async () => {
+      if (r) await updateDoc(doc(db, 'rounds', r.id), data);
+      else { const ref = await addDoc(collection(db, 'rounds'), { ...data, createdBy: S.user.uid, createdAt: serverTimestamp() }); S.history = [{ screen: 'rounds', params: {} }]; S.screen = 'round'; S.params = { id: ref.id }; render(true); return; }
+      back();
+    }, r ? 'Round updated.' : 'Round posted. Everyone can sign up now.');
+  };
+  return [header(r ? 'Edit round' : 'New round', r ? courseName(r.courseId) : 'Post a round', true), h('main', null,
+    h('div', { class: 'card' },
+      h('label', null, 'Date', date),
+      h('label', null, 'Course', course),
+      h('div', { style: 'font-size:14px;font-weight:600' }, 'Tee times you booked'),
+      timesBox,
+      h('button', { class: 'btn dashed', type: 'button', onClick: () => addTime('') }, '+ Add a tee time'),
+      h('div', { class: 'muted small' }, 'Each tee time holds 4 players. Extra sign-ups go on the waitlist.'),
+      h('label', null, 'Sign-ups close', deadline),
+      h('div', { class: 'muted small' }, 'Defaults to 6 pm two days before. Change it if you like.'),
+      h('label', null, 'Notes', notes),
+      err,
+      h('button', { class: 'btn', onClick: save }, r ? 'Save changes' : 'Post round')))];
+}
+
+// ---------- Courses ----------
+function screenCourses() {
+  const list = Object.values(S.courses).sort((a, b) => a.name.localeCompare(b.name));
+  return [header('Where we play', 'Courses'), h('main', null,
+    list.length ? h('div', { class: 'list' }, list.map((c) => h('button', { class: 'row', style: 'width:100%;background:none;border-left:0;border-right:0;border-bottom:0;text-align:left', onClick: () => go('course', { id: c.id }) },
+      h('div', { class: 'grow' }, h('div', { class: 'title' }, c.name), c.address ? h('div', { class: 'muted small' }, c.address) : null),
+      svgIcon('M9 6l6 6-6 6'))))
+      : h('div', { class: 'card' }, h('div', { class: 'muted' }, isOrganizer() ? 'Add the courses your group plays.' : 'No courses added yet.')),
+    isOrganizer() ? h('button', { class: 'btn dashed', onClick: () => go('editCourse', {}) }, '+ Add a course') : null), navBar('courses')];
+}
+function screenCourse() {
+  const c = S.courses[S.params.id];
+  if (!c) return [header('Course', 'Not found', true), h('main', null)];
+  const mapUrl = (isIOS() ? 'https://maps.apple.com/?q=' : 'https://www.google.com/maps/search/?api=1&query=') + encodeURIComponent(c.address || c.name);
+  const site = c.website && /^https?:\/\//i.test(c.website) ? c.website : (c.website ? 'https://' + c.website : '');
+  return [header('Course', c.name, true), h('main', null,
+    h('div', { class: 'card' },
+      c.address ? h('div', null, c.address) : null,
+      c.phone ? h('div', { class: 'muted' }, c.phone) : null,
+      c.notes ? h('div', { style: 'white-space:pre-line' }, c.notes) : null),
+    h('div', { class: 'btns' },
+      h('a', { class: 'btn ghost', style: 'display:flex;align-items:center;justify-content:center;text-decoration:none', href: mapUrl, target: '_blank', rel: 'noopener' }, 'Directions'),
+      c.phone ? h('a', { class: 'btn ghost', style: 'display:flex;align-items:center;justify-content:center;text-decoration:none', href: 'tel:' + digits(c.phone) }, 'Call') : null,
+      site ? h('a', { class: 'btn ghost', style: 'display:flex;align-items:center;justify-content:center;text-decoration:none', href: site, target: '_blank', rel: 'noopener' }, 'Website') : null),
+    isOrganizer() ? h('button', { class: 'btn quiet', onClick: () => go('editCourse', { id: c.id }) }, 'Edit course') : null)];
+}
+function screenEditCourse() {
+  const c = S.params.id ? S.courses[S.params.id] : null;
+  const f = (ph, v, type) => h('input', { placeholder: ph, value: v || '', type: type || 'text' });
+  const name = f('Oak Ridge Country Club', c?.name), address = f('Street, city', c?.address), phone = f('Pro shop phone', c?.phone, 'tel'), website = f('Website', c?.website, 'url');
+  const notes = h('textarea', { placeholder: 'Green fees, cart rules, dress code' }, c?.notes || '');
+  const err = h('div', { class: 'err' });
+  return [header(c ? 'Edit course' : 'New course', c ? c.name : 'Add a course', true), h('main', null,
+    h('div', { class: 'card' },
+      h('label', null, 'Name', name), h('label', null, 'Address', address), h('label', null, 'Phone', phone), h('label', null, 'Website', website), h('label', null, 'Notes', notes),
+      err,
+      h('button', { class: 'btn', onClick: () => {
+        if (!name.value.trim()) { err.textContent = 'Give the course a name.'; return; }
+        const data = { name: name.value.trim(), address: address.value.trim(), phone: phone.value.trim(), website: website.value.trim(), notes: notes.value.trim() };
+        safely(async () => { if (c) await updateDoc(doc(db, 'courses', c.id), data); else await addDoc(collection(db, 'courses'), data); back(); }, 'Course saved.');
+      } }, 'Save course'),
+      c ? h('button', { class: 'btn danger', onClick: () => { if (confirm('Delete ' + c.name + '?')) safely(async () => { await deleteDoc(doc(db, 'courses', c.id)); tab('courses'); }, 'Course deleted.'); } }, 'Delete course') : null))];
+}
+
+// ---------- Profile ----------
+function screenProfile(firstTime) {
+  const m = me() || {};
+  const name = h('input', { autocomplete: 'name', placeholder: 'First and last name', value: m.name || '' });
+  const phone = h('input', { type: 'tel', autocomplete: 'tel', placeholder: '(555) 555-1234', value: m.phone || '' });
+  const hcp = h('input', { type: 'number', inputmode: 'decimal', step: '0.1', placeholder: 'e.g. 14.2', value: m.handicap ?? '' });
+  let tee = m.tee || 'White';
+  const teeWrap = h('div', { class: 'pills', role: 'radiogroup', 'aria-label': 'Tee box' });
+  const drawTees = () => teeWrap.replaceChildren(...TEES.map((t) => h('button', { class: 'pill' + (tee === t ? ' on' : ''), type: 'button', role: 'radio', 'aria-checked': tee === t ? 'true' : 'false', onClick: () => { tee = t; drawTees(); } },
+    h('span', { class: 'dot', style: 'background:' + TEE_COLOR[t] }), t)));
+  drawTees();
+  const err = h('div', { class: 'err' });
+  const save = () => {
+    if (!name.value.trim()) { err.textContent = 'Please add your name so the group knows who you are.'; return; }
+    const v = hcp.value === '' ? null : Math.round(parseFloat(hcp.value) * 10) / 10;
+    safely(async () => {
+      await setDoc(doc(db, 'members', S.user.uid), { name: name.value.trim(), phone: phone.value.trim(), handicap: v, tee, email: (S.user.email || '').toLowerCase() }, { merge: true });
+      if (firstTime) tab('rounds');
+    }, firstTime ? 'Welcome! Here are the upcoming rounds.' : 'Profile saved.');
+  };
+  return [header(firstTime ? 'One last step' : 'Profile', firstTime ? 'About you' : (m.name || 'You')), h('main', null,
+    h('div', { class: 'card' },
+      h('label', null, 'Name', name),
+      h('label', null, 'Mobile number', phone),
+      h('div', { class: 'muted small', style: 'margin-top:-2px' }, 'Organizers use this to text the foursomes.'),
+      h('label', null, 'Handicap', hcp),
+      h('div', { style: 'font-size:14px;font-weight:600' }, 'Tee box you play from'), teeWrap,
+      err,
+      h('button', { class: 'btn', onClick: save }, firstTime ? 'Save and continue' : 'Save profile')),
+    !firstTime && !isStandalone() ? h('button', { class: 'btn ghost', onClick: () => go('install') }, 'Add this app to your Home Screen') : null,
+    !firstTime && isOrganizer() ? h('button', { class: 'btn ghost', onClick: () => go('organizers') }, 'Organizer tools') : null,
+    !firstTime ? h('div', { class: 'muted small', style: 'text-align:center' }, 'Signed in as ' + (S.user.email || '')) : null,
+    h('button', { class: 'btn quiet', onClick: () => signOut(auth) }, 'Sign out')), firstTime ? null : navBar('profile')];
+}
+
+function screenOrganizers() {
+  const orgs = S.settings.organizers || [];
+  const groupName = h('input', { value: S.settings.groupName || '' });
+  const email = h('input', { type: 'email', placeholder: 'their@email.com' });
+  const memberEmails = Object.values(S.members).filter((m) => m.email && !orgs.includes(m.email)).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
+  const sel = h('select', { 'aria-label': 'Pick a member' }, h('option', { value: '' }, 'Or pick a member…'), memberEmails.map((m) => h('option', { value: m.email }, m.name + ' (' + m.email + ')')));
+  sel.addEventListener('change', () => { email.value = sel.value; });
+  const who = (e) => Object.values(S.members).find((m) => m.email === e)?.name;
+  return [header('Organizer tools', 'Organizers', true), h('main', null,
+    h('div', { class: 'card' },
+      h('label', null, 'Group name', groupName),
+      h('button', { class: 'btn ghost', onClick: () => safely(() => updateDoc(doc(db, 'settings', 'app'), { groupName: groupName.value.trim() || 'Our golf group' }), 'Saved.') }, 'Save name')),
+    h('h2', null, 'Who can manage rounds'),
+    h('div', { class: 'list' }, orgs.map((e) => h('div', { class: 'row' },
+      h('div', { class: 'grow' }, h('div', { style: 'font-weight:600' }, who(e) || e), who(e) ? h('div', { class: 'muted small' }, e) : null),
+      orgs.length > 1 ? h('button', { class: 'linkbtn', style: 'color:#B3261E', onClick: () => { if (confirm('Remove ' + (who(e) || e) + ' as an organizer?')) safely(async () => { await updateDoc(doc(db, 'settings', 'app'), { organizers: orgs.filter((x) => x !== e) }); S.screen = 'organizers'; render(true); }, 'Removed.'); } }, 'Remove') : null))),
+    h('div', { class: 'card' },
+      h('label', null, 'Add an organizer by email', email), sel,
+      h('button', { class: 'btn', onClick: () => {
+        const e = email.value.trim().toLowerCase();
+        if (!e.includes('@')) { toast('Type their email address.'); return; }
+        safely(async () => { await updateDoc(doc(db, 'settings', 'app'), { organizers: [...new Set([...orgs, e])] }); render(true); }, 'Added. They can now manage rounds.');
+      } }, 'Add organizer')))];
+}
+
+// ---------- Add to Home Screen ----------
+function screenInstall(fromAuth) {
+  const ios = isIOS();
+  const share = h('span', { class: 'glyph', 'aria-label': 'Share button' }, svgIcon('M12 3v12M7 8l5-5 5 5M5 13v7h14v-7'));
+  const dots = h('span', { class: 'glyph', 'aria-label': 'Menu button' }, svgIcon('M12 5v.5M12 12v.5M12 19v.5'));
+  const step = (n, ...txt) => h('div', { class: 'step' }, h('div', { class: 'num' }, n), h('div', { class: 'txt' }, ...txt));
+  const backBtn = fromAuth ? h('button', { class: 'iconbtn', 'aria-label': 'Back', onClick: () => { S.screen = 'rounds'; render(true); } }, svgIcon('M15 6l-6 6 6 6')) : null;
+  const iosSteps = [
+    step(1, 'Open this page in ', h('b', null, 'Safari'), ' (the blue compass app).'),
+    step(2, 'Tap the ', h('b', null, 'Share'), ' button ', share, '. If you don\'t see it, tap ', h('b', null, '•••'), ' first.'),
+    step(3, 'Scroll down and tap ', h('b', null, 'Add to Home Screen'), '.'),
+    step(4, 'Tap ', h('b', null, 'Add'), '. Done! Open ', h('b', null, 'Tee Times'), ' from your Home Screen.')];
+  const androidSteps = S.installPrompt
+    ? [h('button', { class: 'btn', onClick: async () => { S.installPrompt.prompt(); await S.installPrompt.userChoice; S.installPrompt = null; toast('Look for Tee Times on your Home Screen.'); } }, 'Install the app'),
+       h('div', { class: 'muted small' }, 'One tap. Then open Tee Times from your Home Screen.')]
+    : [step(1, 'Open this page in ', h('b', null, 'Chrome'), '.'),
+       step(2, 'Tap the ', h('b', null, 'menu'), ' button ', dots, ' in the top right corner.'),
+       step(3, 'Tap ', h('b', null, 'Add to Home screen'), ' (it may say ', h('b', null, 'Install app'), ').'),
+       step(4, 'Tap ', h('b', null, 'Install'), ' or ', h('b', null, 'Add'), '. Done!')];
+  return [
+    fromAuth ? h('header', null, backBtn, h('div', { class: 'titles' }, h('div', { class: 'kicker' }, 'Two taps'), h('h1', null, 'Add to Home Screen'))) : header('Two taps', 'Add to Home Screen', true),
+    h('main', null,
+      isStandalone() ? h('div', { class: 'card' }, "You're already using the Home Screen app. Nice!") : null,
+      h('h2', null, ios ? 'On your iPhone' : 'On your Android phone'),
+      h('div', { class: 'card', style: 'gap:16px' }, ios ? iosSteps : androidSteps),
+      h('h2', null, ios ? 'Have an Android phone?' : 'Have an iPhone?'),
+      h('div', { class: 'card', style: 'gap:16px' }, ios
+        ? [step(1, 'In Chrome, tap the ', h('b', null, 'menu'), ' ', dots, ', then ', h('b', null, 'Add to Home screen'), '.')]
+        : [step(1, 'In Safari, tap ', h('b', null, 'Share'), ' ', share, ', then ', h('b', null, 'Add to Home Screen'), '.')]))];
+}
