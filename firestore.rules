@@ -7,7 +7,8 @@ rules_version = '2';
 //  - Approved golfers can see rounds, courses, members and sign-ups. Golfers who already had a
 //    profile before invites existed count as approved.
 //  - Organizers can invite emails ahead of time; someone who signs up with an invited email
-//    and confirms it (email_verified) approves themselves.
+//    and confirms it (email_verified) approves themselves. Or they can add a cell number and text a
+//    one-time invite link; whoever opens it first approves themselves (the number stays organizer-only).
 //  - Each golfer edits only their own profile and their own sign-up (until the deadline),
 //    and can add or remove guests they bring (until the deadline).
 //  - Organizers (listed in the app's Organizer tools) manage rounds, courses, pairings and anyone's sign-up.
@@ -75,7 +76,13 @@ service cloud.firestore {
         || (signedIn() && request.auth.uid == uid
             && request.auth.token.email_verified == true
             && exists(/databases/$(database)/documents/invites/$(request.auth.token.email.lower()))
-            && request.resource.data.keys().hasOnly(['via', 'at']));
+            && request.resource.data.keys().hasOnly(['via', 'at']))
+        // ...or by someone who opened a one-time invite link, in the same write that marks it used.
+        || (signedIn() && request.auth.uid == uid
+            && request.resource.data.keys().hasOnly(['via', 'code', 'at'])
+            && request.resource.data.code is string
+            && !('usedBy' in get(/databases/$(database)/documents/linkInvites/$(request.resource.data.code)).data)
+            && getAfter(/databases/$(database)/documents/linkInvites/$(request.resource.data.code)).data.usedBy == uid);
       allow update, delete: if isOrganizer();
     }
 
@@ -84,6 +91,20 @@ service cloud.firestore {
       allow read: if isOrganizer()
         || (signedIn() && request.auth.token.email != null && request.auth.token.email.lower() == email);
       allow write: if isOrganizer();
+    }
+
+    // Invite links: an organizer adds a name and cell number and texts the person a link with this
+    // secret id. Only organizers can read them (so phone numbers stay private). Whoever opens the
+    // link can mark it used once, only for themselves, and only while approving their own account.
+    match /linkInvites/{code} {
+      allow read, create, delete: if isOrganizer();
+      allow update: if isOrganizer()
+        || (signedIn()
+            && !('usedBy' in resource.data)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usedBy', 'usedAt'])
+            && request.resource.data.usedBy == request.auth.uid
+            && request.resource.data.usedAt == request.time
+            && existsAfter(/databases/$(database)/documents/access/$(request.auth.uid)));
     }
 
     // Join requests: a new account asks once with its name and email; only organizers can read them.
