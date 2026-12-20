@@ -9,7 +9,7 @@ import {
   getFirestore, collection, doc, onSnapshot, setDoc, updateDoc, deleteDoc, addDoc, getDocs,
   serverTimestamp, query, where, orderBy, Timestamp, writeBatch
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
-import { balancedGroups, splitSignups, groupSizes } from './logic.js';
+import { balancedGroups, keepPartnersTogether, splitSignups, groupSizes } from './logic.js';
 
 // ---------- Setup check ----------
 const app = document.getElementById('app');
@@ -468,7 +468,7 @@ function pairingsSection(r, st) {
     out.push(h('div', { class: 'btns' },
       h('button', { class: 'btn', onClick: () => shuffle(r, st) }, p ? 'Shuffle again' : 'Make foursomes'),
       p ? h('button', { class: 'btn ghost', onClick: () => safely(() => updateDoc(doc(db, 'rounds', r.id), { 'pairings.published': !p.published }), p.published ? 'Foursomes hidden from golfers.' : 'Foursomes posted for everyone.') }, p.published ? 'Unpost' : 'Post') : null));
-    if (p) out.push(h('div', { class: 'muted small' }, 'Shuffle balances handicaps. To adjust, tap a name, then tap another name to swap, or an open spot to move.'));
+    if (p) out.push(h('div', { class: 'muted small' }, 'Shuffle balances handicaps and keeps partner requests and guests with their golfer. To adjust, tap a name, then tap another name to swap, or an open spot to move.'));
   }
   if (!p) return out;
   const inPairings = new Set(p.groups.flatMap((g) => g.players));
@@ -507,8 +507,16 @@ async function savePairings(r, groups, published) {
 }
 function shuffle(r, st) {
   if (!st.playing.length) { toast('Nobody has signed up yet.'); return; }
-  const groups = balancedGroups(st.playing, r.teeTimes, hcpOf);
+  const groups = keepPartnersTogether(balancedGroups(st.playing, r.teeTimes, hcpOf), partnerPairs(st.playing), hcpOf);
   savePairings(r, groups, r.pairings?.published);
+}
+// Who should play together: guests with the golfer who brought them, then each golfer's requested partner.
+function partnerPairs(playing) {
+  const inRound = new Set(playing);
+  const pairs = [];
+  for (const u of playing) if (isGuest(u) && inRound.has(S.guests[u]?.host)) pairs.push([S.guests[u].host, u]);
+  for (const u of playing) { const p = S.members[u]?.partner; if (p && inRound.has(p)) pairs.push([u, p]); }
+  return pairs;
 }
 function tapChip(r, gi, pi) {
   if (!S.pick) { S.pick = { g: gi, p: pi }; render(true); return; }
@@ -669,6 +677,9 @@ function screenProfile(firstTime) {
   const drawTees = () => teeWrap.replaceChildren(...TEES.map((t) => h('button', { class: 'pill' + (tee === t ? ' on' : ''), type: 'button', role: 'radio', 'aria-checked': tee === t ? 'true' : 'false', onClick: () => { tee = t; drawTees(); } },
     h('span', { class: 'dot', style: 'background:' + TEE_COLOR[t] }), t)));
   drawTees();
+  const others = Object.entries(S.members).filter(([u]) => u !== S.user.uid).sort((a, b) => (a[1].name || '').localeCompare(b[1].name || ''));
+  const partner = h('select', { 'aria-label': 'Usual playing partner' }, h('option', { value: '' }, 'No preference'),
+    others.map(([u, o]) => h('option', { value: u, selected: m.partner === u ? true : null }, o.name || 'Someone')));
   let photo = m.photo || null;
   const photoBox = h('div', { style: 'display:flex;align-items:center;gap:14px' });
   const picker = h('input', { type: 'file', accept: 'image/*', style: 'display:none' });
@@ -688,7 +699,7 @@ function screenProfile(firstTime) {
     if (!name.value.trim()) { err.textContent = 'Please add your name so the group knows who you are.'; return; }
     const v = hcp.value === '' ? null : Math.round(parseFloat(hcp.value) * 10) / 10;
     safely(async () => {
-      await setDoc(doc(db, 'members', S.user.uid), { name: name.value.trim(), phone: phone.value.trim(), handicap: v, tee, photo, email: (S.user.email || '').toLowerCase() }, { merge: true });
+      await setDoc(doc(db, 'members', S.user.uid), { name: name.value.trim(), phone: phone.value.trim(), handicap: v, tee, partner: partner.value || null, photo, email: (S.user.email || '').toLowerCase() }, { merge: true });
       if (firstTime) tab('rounds');
     }, firstTime ? 'Welcome! Here are the upcoming rounds.' : 'Profile saved.');
   };
@@ -700,6 +711,8 @@ function screenProfile(firstTime) {
       h('div', { class: 'muted small', style: 'margin-top:-2px' }, 'Organizers use this to text the foursomes.'),
       h('label', null, 'Handicap', hcp),
       h('div', { style: 'font-size:14px;font-weight:600' }, 'Tee box you play from'), teeWrap,
+      firstTime ? null : h('label', null, 'Like to play with', partner),
+      firstTime ? null : h('div', { class: 'muted small', style: 'margin-top:-2px' }, "When you're both in a round, Shuffle puts you in the same group."),
       err,
       h('button', { class: 'btn', onClick: save }, firstTime ? 'Save and continue' : 'Save profile')),
     !firstTime && !isStandalone() ? h('button', { class: 'btn ghost', onClick: () => go('install') }, 'Add this app to your Home Screen') : null,
