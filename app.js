@@ -344,7 +344,7 @@ function screenAuth() {
   });
   forgot.addEventListener('click', async () => {
     if (!email.value) { err.textContent = 'Type your email first, then tap "Forgot password?"'; return; }
-    try { await sendPasswordResetEmail(auth, email.value.trim()); toast('Check your email for a link to reset your password.'); }
+    try { await sendPasswordResetEmail(auth, email.value.trim()); toast('If there\'s an account for that email, a reset link is on its way. Check spam too. New here? Tap Create account instead.'); }
     catch (e) { err.textContent = friendlyError(e); }
   });
   const form = h('form', { class: 'card', onSubmit: async (e) => {
