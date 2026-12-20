@@ -763,14 +763,17 @@ function pairingsText(r) {
   lines.push('', 'Details: ' + location.origin + location.pathname);
   return lines.join('\n');
 }
-async function copyPairings(r) {
-  try { await navigator.clipboard.writeText(pairingsText(r)); toast('Copied. Paste it into your group text.'); }
+async function copyPairings(r, text) {
+  try { await navigator.clipboard.writeText(text || pairingsText(r)); toast('Copied. Paste it into your group text.'); }
   catch { toast('Couldn\'t copy on this phone. Try Share in a group text instead.'); }
 }
 function textPlayers(r, st) {
   const nums = [...new Set(st.playing.filter((u) => u !== S.user.uid).map((u) => digits(S.members[u]?.phone)).filter(Boolean))];
   if (!nums.length) { toast('No phone numbers saved yet. Golfers add theirs on the Profile tab.'); return; }
-  const body = encodeURIComponent(r.pairings ? pairingsText(r) : 'Golf ' + fmtDay(r.date) + ' at ' + courseName(r.courseId));
+  const text = r.pairings ? pairingsText(r) : 'Golf ' + fmtDay(r.date) + ' at ' + courseName(r.courseId);
+  // On a computer there's usually no texting app to open, so copy the message instead.
+  if (!isIOS() && !/android/i.test(navigator.userAgent)) { copyPairings(r, text); return; }
+  const body = encodeURIComponent(text);
   location.href = isIOS() ? 'sms:/open?addresses=' + nums.join(',') + '&body=' + body : 'sms:' + nums.join(',') + '?body=' + body;
 }
 
