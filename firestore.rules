@@ -50,11 +50,20 @@ service cloud.firestore {
     match /members/{uid} {
       allow read: if isApproved() || (signedIn() && request.auth.uid == uid);
       // A new golfer can make their profile only after an organizer approves them.
-      allow create: if isOrganizer()
+      allow create: if (isOrganizer()
         || (signedIn() && request.auth.uid == uid
-            && exists(/databases/$(database)/documents/access/$(uid)));
-      allow update: if signedIn() && (request.auth.uid == uid || isOrganizer());
+            && exists(/databases/$(database)/documents/access/$(uid)))) && photoOk();
+      allow update: if signedIn() && (request.auth.uid == uid || isOrganizer()) && photoOk();
       allow delete: if isOrganizer();
+
+      // Profile photos are small JPEG thumbnails made in the app; anything else is refused.
+      function photoOk() {
+        return !('photo' in request.resource.data)
+          || request.resource.data.photo == null
+          || (request.resource.data.photo is string
+              && request.resource.data.photo.size() < 60000
+              && request.resource.data.photo.matches('data:image/jpeg;base64,[A-Za-z0-9+/=]+'));
+      }
     }
 
     // Approvals: written only by organizers.

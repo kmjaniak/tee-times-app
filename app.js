@@ -76,6 +76,29 @@ const nameOf = (uid) => S.members[uid]?.name || S.guests[uid]?.name || 'Someone'
 const firstOf = (uid) => nameOf(uid).split(' ')[0];
 const hcpRaw = (uid) => (isGuest(uid) ? S.guests[uid]?.handicap : S.members[uid]?.handicap) ?? '';
 const hcpOf = (uid) => { const v = parseFloat(hcpRaw(uid)); return isNaN(v) ? 20 : v; };
+const initialsOf = (uid) => nameOf(uid).split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
+// A member's photo, or their initials in a circle. Photos are small JPEG thumbnails stored on the member's profile.
+function avatar(uid, size) {
+  const cls = 'avatar' + (size ? ' ' + size : '');
+  const photo = S.members[uid]?.photo;
+  return photo ? h('img', { class: cls, src: photo, alt: '' }) : h('span', { class: cls, 'aria-hidden': 'true' }, initialsOf(uid));
+}
+// Shrink a picked photo to a 160x160 center-cropped JPEG (about 10 KB) so it fits on the profile for free.
+function shrinkPhoto(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const n = 160, c = document.createElement('canvas'); c.width = n; c.height = n;
+      const side = Math.min(img.naturalWidth, img.naturalHeight);
+      c.getContext('2d').drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, n, n);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL('image/jpeg', 0.8));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Couldn't read that photo. Try a different one.")); };
+    img.src = url;
+  });
+}
 const teeOf = (uid) => S.members[uid]?.tee || S.guests[uid]?.tee || 'White';
 const todayStr = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 const parseDay = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
@@ -373,6 +396,7 @@ function screenRound() {
   else action = h('button', { class: 'btn', disabled: closed, onClick: () => join(r, uid) }, closed ? 'Sign-ups are closed' : (st.full ? 'Join the waitlist' : "I'm in"));
 
   const personRow = (u, extra) => h('div', { class: 'row' },
+    avatar(u),
     h('span', { class: 'dot', style: 'background:' + TEE_COLOR[teeOf(u)] }),
     h('span', { class: 'grow', style: u === uid ? 'font-weight:700' : '' }, extra ? extra + ' ' : '', nameOf(u),
       isGuest(u) ? h('span', { class: 'muted small' }, ' · guest of ' + firstOf(S.guests[u]?.host)) : null),
@@ -461,7 +485,7 @@ function pairingsSection(r, st) {
     const chips = g.players.map((u, pi) => {
       const sel = S.pick && S.pick.g === gi && S.pick.p === pi;
       return h(org ? 'button' : 'div', { class: 'chip' + (sel ? ' sel' : ''), onClick: org ? () => tapChip(r, gi, pi) : null },
-        h('span', { class: 'dot', style: 'background:' + TEE_COLOR[teeOf(u)] }),
+        avatar(u, 'sm'),
         h('span', { style: u === S.user.uid ? 'font-weight:700' : '' }, nameOf(u) + (st.playing.includes(u) ? '' : ' (out)')),
         h('span', { class: 'hcp' }, hcpRaw(u)));
     });
@@ -656,17 +680,32 @@ function screenProfile(firstTime) {
   const others = Object.entries(S.members).filter(([u]) => u !== S.user.uid).sort((a, b) => (a[1].name || '').localeCompare(b[1].name || ''));
   const partner = h('select', { 'aria-label': 'Usual playing partner' }, h('option', { value: '' }, 'No preference'),
     others.map(([u, o]) => h('option', { value: u, selected: m.partner === u ? true : null }, o.name || 'Someone')));
+  let photo = m.photo || null;
+  const photoBox = h('div', { style: 'display:flex;align-items:center;gap:14px' });
+  const picker = h('input', { type: 'file', accept: 'image/*', style: 'display:none' });
+  picker.addEventListener('change', async () => {
+    const f = picker.files && picker.files[0]; picker.value = '';
+    if (!f) return;
+    try { photo = await shrinkPhoto(f); drawPhoto(); toast('Looks good. Tap Save to keep it.'); } catch (e) { toast(e.message); }
+  });
+  const drawPhoto = () => photoBox.replaceChildren(
+    photo ? h('img', { class: 'avatar lg', src: photo, alt: 'Your photo' }) : h('span', { class: 'avatar lg', 'aria-hidden': 'true' }, initialsOf(S.user.uid)),
+    h('div', { style: 'display:flex;flex-direction:column;gap:6px' },
+      h('button', { class: 'btn ghost', type: 'button', onClick: () => picker.click() }, photo ? 'Change photo' : 'Add a photo'),
+      photo ? h('button', { class: 'linkbtn', type: 'button', onClick: () => { photo = null; drawPhoto(); } }, 'Remove photo') : null));
+  drawPhoto();
   const err = h('div', { class: 'err' });
   const save = () => {
     if (!name.value.trim()) { err.textContent = 'Please add your name so the group knows who you are.'; return; }
     const v = hcp.value === '' ? null : Math.round(parseFloat(hcp.value) * 10) / 10;
     safely(async () => {
-      await setDoc(doc(db, 'members', S.user.uid), { name: name.value.trim(), phone: phone.value.trim(), handicap: v, tee, partner: partner.value || null, email: (S.user.email || '').toLowerCase() }, { merge: true });
+      await setDoc(doc(db, 'members', S.user.uid), { name: name.value.trim(), phone: phone.value.trim(), handicap: v, tee, partner: partner.value || null, photo, email: (S.user.email || '').toLowerCase() }, { merge: true });
       if (firstTime) tab('rounds');
     }, firstTime ? 'Welcome! Here are the upcoming rounds.' : 'Profile saved.');
   };
   return [header(firstTime ? 'One last step' : 'Profile', firstTime ? 'About you' : (m.name || 'You')), h('main', null,
     h('div', { class: 'card' },
+      photoBox, picker,
       h('label', null, 'Name', name),
       h('label', null, 'Mobile number', phone),
       h('div', { class: 'muted small', style: 'margin-top:-2px' }, 'Organizers use this to text the foursomes.'),
