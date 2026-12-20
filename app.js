@@ -673,7 +673,13 @@ function pairingsSection(r, st) {
   if (org && (missing.length || gone.length)) {
     out.push(h('div', { class: 'notice' }, 'Sign-ups changed since these were made' +
       (missing.length ? '. Not placed yet: ' + missing.map(nameOf).join(', ') : '') +
-      (gone.length ? '. No longer playing: ' + gone.map(nameOf).join(', ') : '') + '. Tap "Shuffle again" or move people by hand.'));
+      (gone.length ? '. No longer playing: ' + gone.map(nameOf).join(', ') : '') + '.',
+      h('div', { class: 'btns', style: 'margin-top:8px' },
+        h('button', { class: 'btn', onClick: () => placeNewSignups(r, st) }, 'Fix foursomes'),
+        h('div', { class: 'muted small', style: 'align-self:center' }, 'Adds new people to open spots and takes out anyone who dropped, without reshuffling.'))));
+  }
+  if (!org && missing.includes(S.user.uid)) {
+    out.push(h('div', { class: 'notice' }, "You signed up after these foursomes were made, so you're not in one yet. The organizer will add you."));
   }
   p.groups.forEach((g, gi) => {
     const hc = g.players.map(hcpOf);
@@ -693,13 +699,34 @@ function pairingsSection(r, st) {
       h('div', { class: 'grid2' }, chips)));
   });
   out.push(h('div', { class: 'btns' },
-    h('button', { class: 'btn ghost', onClick: () => copyPairings(r) }, 'Copy foursomes'),
-    org ? h('button', { class: 'btn ghost', onClick: () => textPlayers(r, st) }, 'Text players') : null));
+    h('button', { class: 'btn', onClick: () => textPlayers(r, st) }, 'Share in a group text'),
+    h('button', { class: 'btn ghost', onClick: () => copyPairings(r) }, 'Copy')));
+  out.push(h('div', { class: 'muted small' }, 'Opens a group text to everyone playing with the foursomes filled in.'));
   return out;
 }
 
 async function savePairings(r, groups, published) {
   await safely(() => updateDoc(doc(db, 'rounds', r.id), { pairings: { groups, published: !!published, updatedAt: serverTimestamp() } }));
+}
+// Keep the foursomes as they are: drop anyone no longer playing, then put each new sign-up in the
+// emptiest group (next to their guest or partner if there's room).
+function placeNewSignups(r, st) {
+  const playing = new Set(st.playing);
+  const groups = r.pairings.groups.map((g) => ({ time: g.time, players: g.players.filter((u) => playing.has(u)) }));
+  const placed = new Set(groups.flatMap((g) => g.players));
+  const pairs = partnerPairs(st.playing);
+  const left = [];
+  for (const u of st.playing) {
+    if (placed.has(u)) continue;
+    const buddy = pairs.find(([a, b]) => a === u || b === u);
+    const mate = buddy && (buddy[0] === u ? buddy[1] : buddy[0]);
+    let g = mate ? groups.find((x) => x.players.includes(mate) && x.players.length < 4) : null;
+    if (!g) g = groups.filter((x) => x.players.length < 4).sort((a, b) => a.players.length - b.players.length)[0];
+    if (!g) { left.push(u); continue; }
+    g.players.push(u); placed.add(u);
+  }
+  savePairings(r, groups, r.pairings.published);
+  if (left.length) toast('No open spots for ' + left.map(nameOf).join(', ') + '. Add a tee time, or move someone by hand.');
 }
 function shuffle(r, st) {
   if (!st.playing.length) { toast('Nobody has signed up yet.'); return; }
@@ -738,10 +765,10 @@ function pairingsText(r) {
 }
 async function copyPairings(r) {
   try { await navigator.clipboard.writeText(pairingsText(r)); toast('Copied. Paste it into your group text.'); }
-  catch { toast("Couldn't copy on this phone. Try Text players instead."); }
+  catch { toast('Couldn\'t copy on this phone. Try Share in a group text instead.'); }
 }
 function textPlayers(r, st) {
-  const nums = st.playing.map((u) => digits(S.members[u]?.phone)).filter(Boolean);
+  const nums = [...new Set(st.playing.filter((u) => u !== S.user.uid).map((u) => digits(S.members[u]?.phone)).filter(Boolean))];
   if (!nums.length) { toast('No phone numbers saved yet. Golfers add theirs on the Profile tab.'); return; }
   const body = encodeURIComponent(r.pairings ? pairingsText(r) : 'Golf ' + fmtDay(r.date) + ' at ' + courseName(r.courseId));
   location.href = isIOS() ? 'sms:/open?addresses=' + nums.join(',') + '&body=' + body : 'sms:' + nums.join(',') + '?body=' + body;
