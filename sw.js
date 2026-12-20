@@ -1,6 +1,6 @@
 // Minimal service worker: lets phones install the app and opens it quickly.
 // Data always comes live from Firebase; only the app's own files are cached.
-const CACHE = 'tee-times-v4';
+const CACHE = 'tee-times-v5';
 const FILES = ['./', './index.html', './app.js', './config.js', './manifest.webmanifest', './icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
