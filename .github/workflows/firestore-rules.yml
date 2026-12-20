@@ -30,9 +30,10 @@ jobs:
           api="https://firebaserules.googleapis.com/v1/projects/$PROJECT"
           jq -n --rawfile src firestore.rules '{source: {files: [{name: "firestore.rules", content: $src}]}}' > ruleset.json
           # Creating the ruleset also checks it compiles; a bad file stops here with Firebase's error.
-          ruleset=$(curl -sS --fail-with-body -X POST "$api/rulesets" \
+          curl -sS --fail-with-body -o created.json -X POST "$api/rulesets" \
             -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
-            --data @ruleset.json | jq -r .name)
+            --data @ruleset.json || { cat created.json; exit 1; }
+          ruleset=$(jq -r .name created.json)
           echo "Created $ruleset"
           jq -n --arg n "projects/$PROJECT/releases/cloud.firestore" --arg r "$ruleset" \
             '{release: {name: $n, rulesetName: $r}}' > release.json
