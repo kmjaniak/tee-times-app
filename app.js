@@ -466,7 +466,7 @@ function invitesSection() {
   ].sort((a, b) => (a.name || a.sub).localeCompare(b.name || b.sub));
   return [h('h2', null, 'Invite golfers'),
     h('div', { class: 'card' },
-      h('div', { class: 'muted small' }, "Add someone's email or cell number. With an email, they get straight in when they sign up with it. With a cell number, you'll text them a one-time link. No approval needed either way."),
+      h('div', { class: 'muted small' }, "Add someone's email or cell number. With an email, they get straight in when they sign up with that email (the app doesn't email them, so you send them the link). With a cell number, you text them a one-time link. No approval needed either way."),
       h('label', null, 'Name', name),
       h('label', null, 'Email or cell number', contact),
       h('button', { class: 'btn', onClick: () => {
@@ -476,8 +476,9 @@ function invitesSection() {
           if (!/^[^\s@\/]+@[^\s@\/]+\.[^\s@\/]+$/.test(e)) { toast("That email doesn't look right."); return; }
           safely(async () => {
             await setDoc(doc(db, 'invites', e), { name: n, invitedBy: S.user.uid, at: serverTimestamp() });
-            render(true); shareInvite(e);
-          }, 'Invited. Send them the link so they know.');
+            render(true);
+            if (confirm("Invite saved. The app doesn't email them, so let them know: tap OK, then pick Messages or Mail to send them the link.")) shareInvite(e);
+          }, 'Invited. They get in when they sign up with ' + e + '.');
           return;
         }
         if (v.replace(/\D/g, '').length < 7) { toast('Type their email or cell number.'); return; }
@@ -485,7 +486,8 @@ function invitesSection() {
         const iv = { code: newCode(), name: n, phone: v };
         safely(async () => {
           await setDoc(doc(db, 'linkInvites', iv.code), { name: n, phone: v, invitedBy: S.user.uid, at: serverTimestamp() });
-          render(true); textInvite(iv);
+          render(true);
+          if (confirm('Invite saved. Tap OK to open a text to ' + v + ' with their one-time link, then tap Send.')) textInvite(iv);
         });
       } }, 'Add invite')),
     rows.length ? h('div', { class: 'list' }, rows.map((r) => h('div', { class: 'row' },
