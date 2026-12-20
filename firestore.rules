@@ -141,6 +141,11 @@ service cloud.firestore {
               || (isApproved() && isGuestId() && request.resource.data.host == request.auth.uid
                   && request.resource.data.name is string && request.resource.data.name.size() > 0
                   && beforeDeadline()));
+        // Whoever brought a guest (or an organizer) can fix the guest's name, handicap, tees or phone.
+        allow update: if isGuestId()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'handicap', 'tee', 'phone'])
+          && request.resource.data.name is string && request.resource.data.name.size() > 0
+          && (isOrganizer() || (isApproved() && resource.data.host == request.auth.uid));
         allow delete: if isOrganizer()
           || (signedIn() && request.auth.uid == uid && beforeDeadline())
           || (signedIn() && isGuestId() && resource.data.host == request.auth.uid && beforeDeadline());

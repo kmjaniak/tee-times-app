@@ -260,7 +260,7 @@ function startData() {
       signupUnsubs[r.id] = onSnapshot(query(collection(db, 'rounds', r.id, 'signups'), orderBy('createdAt')), (s2) => {
         S.signups[r.id] = s2.docs.map((d) => {
           const data = d.data({ serverTimestamps: 'estimate' });
-          if (isGuest(d.id)) S.guests[d.id] = { name: data.name, handicap: data.handicap, tee: data.tee, host: data.host };
+          if (isGuest(d.id)) S.guests[d.id] = { name: data.name, handicap: data.handicap, tee: data.tee, host: data.host, phone: data.phone || '' };
           const t = data.createdAt;
           return { uid: d.id, at: t ? t.toMillis() : Date.now() };
         });
@@ -597,6 +597,7 @@ function screenRound() {
     h('span', { class: 'grow', style: u === uid ? 'font-weight:700' : '' }, extra ? extra + ' ' : '', nameOf(u),
       isGuest(u) ? h('span', { class: 'muted small' }, ' · guest of ' + firstOf(S.guests[u]?.host)) : null),
     h('span', { class: 'muted small' }, 'Hcp ' + (hcpRaw(u) === '' ? '–' : hcpRaw(u)) + ' · ' + teeOf(u)),
+    isGuest(u) && (org || S.guests[u]?.host === uid) ? h('button', { class: 'linkbtn', 'aria-label': 'Edit ' + nameOf(u), onClick: () => go('guest', { id: r.id, gid: u }) }, 'Edit') : null,
     org || (isGuest(u) && S.guests[u]?.host === uid && !closed) ? h('button', { class: 'iconbtn', 'aria-label': 'Remove ' + nameOf(u), onClick: () => { if (confirm('Remove ' + nameOf(u) + ' from this round?')) leave(r, u); } }, svgIcon('M6 6l12 12M18 6L6 18')) : null);
 
   const c = S.courses[r.courseId];
@@ -630,28 +631,39 @@ async function leave(r, uid) {
 function screenGuest() {
   const r = S.rounds.find((x) => x.id === S.params.id);
   if (!r) return [header('Guest', 'Not found', true), h('main', null, h('div', { class: 'card' }, 'This round was removed or is in the past.'))];
+  const gid = S.params.gid;
+  const g = gid ? S.guests[gid] : null;
+  if (gid && !g) return [header('Guest', 'Not found', true), h('main', null, h('div', { class: 'card' }, 'This guest was removed.'))];
   const st = roundState(r);
-  const name = h('input', { autocomplete: 'off', placeholder: 'First and last name' });
-  const hcp = h('input', { inputmode: 'decimal', placeholder: 'Optional' });
-  const tee = h('select', null, TEES.map((t) => h('option', { value: t, selected: t === teeOf(S.user.uid) ? true : null }, t)));
-  return [header('Bring a guest', fmtDay(r.date) + ' · ' + courseName(r.courseId), true), h('main', null,
+  const name = h('input', { autocomplete: 'off', placeholder: 'First and last name', value: g?.name || '' });
+  const hcp = h('input', { inputmode: 'decimal', placeholder: 'Optional', value: g?.handicap ?? '' });
+  const phone = h('input', { type: 'tel', autocomplete: 'off', placeholder: 'Optional', value: g?.phone || '' });
+  const tee = h('select', null, TEES.map((t) => h('option', { value: t, selected: t === (g?.tee || teeOf(S.user.uid)) ? true : null }, t)));
+  return [header(g ? 'Edit guest' : 'Bring a guest', fmtDay(r.date) + ' · ' + courseName(r.courseId), true), h('main', null,
     h('div', { class: 'card' },
       h('label', null, "Guest's name", name),
       h('label', null, 'Handicap', hcp),
       h('label', null, 'Tees', tee),
-      h('div', { class: 'muted small' }, st.full ? 'This round is full, so your guest goes on the waitlist.' : 'Your guest takes one of the open spots.'),
+      h('label', null, 'Mobile number', phone),
+      h('div', { class: 'muted small', style: 'margin-top:-2px' }, 'So they get the foursomes in the group text.'),
+      g ? null : h('div', { class: 'muted small' }, st.full ? 'This round is full, so your guest goes on the waitlist.' : 'Your guest takes one of the open spots.'),
       h('button', { class: 'btn', onClick: () => {
         const n = name.value.trim();
         if (!n) { toast("Type your guest's name."); return; }
-        const v = hcp.value.trim();
+        const v = hcp.value.toString().trim();
         if (v && isNaN(parseFloat(v))) { toast('Handicap should be a number, or leave it blank.'); return; }
+        const data = { name: n, handicap: v, tee: tee.value, phone: phone.value.trim() };
+        if (g) {
+          safely(async () => { await updateDoc(doc(db, 'rounds', r.id, 'signups', gid), data); back(); }, 'Guest updated.');
+          return;
+        }
         const id = 'guest_' + S.user.uid.slice(0, 8) + '_' + Date.now().toString(36);
         const full = st.full;
         safely(async () => {
-          await setDoc(doc(db, 'rounds', r.id, 'signups', id), { createdAt: serverTimestamp(), guest: true, name: n, handicap: v, tee: tee.value, host: S.user.uid });
+          await setDoc(doc(db, 'rounds', r.id, 'signups', id), { createdAt: serverTimestamp(), guest: true, ...data, host: S.user.uid });
           back();
         }, full ? n + ' is on the waitlist.' : n + ' is in!');
-      } }, 'Add guest')))];
+      } }, g ? 'Save guest' : 'Add guest')))];
 }
 
 // ---------- Pairings ----------
@@ -777,7 +789,7 @@ async function copyPairings(r, st) {
 function textPlayers(r, st) {
   // On a computer there's usually no texting app to open, so copy the message instead.
   if (!isIOS() && !/android/i.test(navigator.userAgent)) { copyPairings(r, st); return; }
-  const nums = [...new Set(st.playing.filter((u) => u !== S.user.uid).map((u) => digits(S.members[u]?.phone)).filter(Boolean))];
+  const nums = [...new Set(st.playing.filter((u) => u !== S.user.uid).map((u) => digits(S.members[u]?.phone || S.guests[u]?.phone)).filter(Boolean))];
   if (!nums.length) { toast('No phone numbers saved yet. Golfers add theirs on the Profile tab.'); return; }
   const text = pairingsText(r, st);
   const body = encodeURIComponent(text);
