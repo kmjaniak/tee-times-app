@@ -655,56 +655,90 @@ function screenGuest() {
 }
 
 // ---------- Pairings ----------
+// Foursomes fill in automatically as people sign up, balanced by handicap (and keeping guests and
+// requested partners together). Until an organizer shuffles or moves someone, the groups are worked out
+// fresh from the sign-ups with a fixed random seed per round, so every phone shows the same groups.
+// Once an organizer saves an arrangement it's kept: dropouts are taken out, and each later sign-up joins
+// their guest/partner if there's room, otherwise the smallest group whose average handicap it evens out best.
+function seededRand(seed) {
+  let a = 0; for (const ch of String(seed)) a = (Math.imul(a, 31) + ch.charCodeAt(0)) | 0;
+  return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+function currentGroups(r, st) {
+  const times = r.teeTimes || [];
+  const pairs = partnerPairs(st.playing);
+  if (!r.pairings?.groups?.length) {
+    if (!times.length) return [];
+    return keepPartnersTogether(balancedGroups(st.playing, times, hcpOf, seededRand(r.id)), pairs, hcpOf);
+  }
+  const playing = new Set(st.playing);
+  const saved = r.pairings.groups;
+  const groups = times.map((t, i) => {
+    const g = saved.find((x) => x.time === t) || saved[i];
+    return { time: t, players: (g ? g.players : []).filter((u) => playing.has(u)) };
+  });
+  const placed = new Set();
+  for (const g of groups) { g.players = g.players.filter((u) => !placed.has(u)); g.players.forEach((u) => placed.add(u)); }
+  const all = st.playing.map(hcpOf);
+  const target = all.length ? all.reduce((a, b) => a + b, 0) / all.length : 0;
+  const avgWith = (g, u) => (g.players.reduce((a, p) => a + hcpOf(p), 0) + hcpOf(u)) / (g.players.length + 1);
+  for (const u of st.playing) {
+    if (placed.has(u)) continue;
+    const buddy = pairs.find(([a, b]) => a === u || b === u);
+    const mate = buddy && (buddy[0] === u ? buddy[1] : buddy[0]);
+    let g = mate && groups.find((x) => x.players.includes(mate) && x.players.length < 4);
+    if (!g) {
+      const open = groups.filter((x) => x.players.length < 4);
+      if (!open.length) continue; // more players than spots: they're on the waitlist anyway
+      const fewest = Math.min(...open.map((x) => x.players.length));
+      g = open.filter((x) => x.players.length === fewest).sort((x, y) => Math.abs(avgWith(x, u) - target) - Math.abs(avgWith(y, u) - target))[0];
+    }
+    g.players.push(u); placed.add(u);
+  }
+  return groups;
+}
 function pairingsSection(r, st) {
   const org = isOrganizer();
-  const p = r.pairings;
-  if (!org && !(p && p.published)) return h('div', { class: 'muted small' }, 'Foursomes will show here once the organizer posts them.');
-  const out = [h('h2', null, p && p.published ? 'Foursomes' : 'Foursomes (draft, only organizers see this)')];
+  if (!st.playing.length) return h('div', { class: 'muted small' }, 'Foursomes fill in here as people sign up.');
+  const groups = currentGroups(r, st);
+  const out = [h('h2', null, 'Foursomes')];
   if (org) {
-    out.push(h('div', { class: 'btns' },
-      h('button', { class: 'btn', onClick: () => shuffle(r, st) }, p ? 'Shuffle again' : 'Make foursomes'),
-      p ? h('button', { class: 'btn ghost', onClick: () => safely(() => updateDoc(doc(db, 'rounds', r.id), { 'pairings.published': !p.published }), p.published ? 'Foursomes hidden from golfers.' : 'Foursomes posted for everyone.') }, p.published ? 'Unpost' : 'Post') : null));
-    if (p) out.push(h('div', { class: 'muted small' }, 'Shuffle balances handicaps and keeps partner requests and guests with their golfer. To adjust, tap a name, then tap another name to swap, or an open spot to move.'));
+    out.push(h('div', { class: 'btns' }, h('button', { class: 'btn', onClick: () => shuffle(r, st) }, 'Shuffle')));
+    out.push(h('div', { class: 'muted small' }, 'Groups balance handicaps automatically as people sign up, keeping guests and partner requests together. Tap Shuffle for a different mix. To adjust, tap a name, then tap another name to swap, or an open spot to move. Your changes stick.'));
+  } else {
+    out.push(h('div', { class: 'muted small' }, 'Balanced by handicap as people sign up. The organizer may change these before the round.'));
   }
-  if (!p) return out;
-  const inPairings = new Set(p.groups.flatMap((g) => g.players));
-  const missing = st.playing.filter((u) => !inPairings.has(u));
-  const gone = [...inPairings].filter((u) => !st.playing.includes(u));
-  if (org && (missing.length || gone.length)) {
-    out.push(h('div', { class: 'notice' }, 'Sign-ups changed since these were made' +
-      (missing.length ? '. Not placed yet: ' + missing.map(nameOf).join(', ') : '') +
-      (gone.length ? '. No longer playing: ' + gone.map(nameOf).join(', ') : '') + '. Tap "Shuffle again" or move people by hand.'));
-  }
-  p.groups.forEach((g, gi) => {
+  groups.forEach((g, gi) => {
     const hc = g.players.map(hcpOf);
     const avg = hc.length ? Math.round(hc.reduce((a, b) => a + b, 0) / hc.length) : 0;
     const chips = g.players.map((u, pi) => {
       const sel = S.pick && S.pick.g === gi && S.pick.p === pi;
-      return h(org ? 'button' : 'div', { class: 'chip' + (sel ? ' sel' : ''), onClick: org ? () => tapChip(r, gi, pi) : null },
+      return h(org ? 'button' : 'div', { class: 'chip' + (sel ? ' sel' : ''), onClick: org ? () => tapChip(r, st, gi, pi) : null },
         avatar(u, 'sm'),
-        h('span', { style: u === S.user.uid ? 'font-weight:700' : '' }, nameOf(u) + (st.playing.includes(u) ? '' : ' (out)')),
+        h('span', { style: u === S.user.uid ? 'font-weight:700' : '' }, nameOf(u)),
         h('span', { class: 'hcp' }, hcpRaw(u)));
     });
-    if (org && g.players.length < 4) chips.push(h('button', { class: 'chip slot', onClick: () => tapSlot(r, gi) }, S.pick ? 'Move here' : 'Open spot'));
+    if (org && g.players.length < 4) chips.push(h('button', { class: 'chip slot', onClick: () => tapSlot(r, st, gi) }, S.pick ? 'Move here' : 'Open spot'));
     out.push(h('div', { class: 'group' },
       h('div', { style: 'display:flex;justify-content:space-between;align-items:baseline' },
         h('span', { style: 'font-size:17px;font-weight:700' }, fmtTime(g.time)),
-        h('span', { class: 'muted small' }, g.players.length + ' players · avg hcp ' + avg)),
+        h('span', { class: 'muted small' }, g.players.length + (g.players.length === 1 ? ' player' : ' players') + (g.players.length ? ' · avg hcp ' + avg : ''))),
       h('div', { class: 'grid2' }, chips)));
   });
   out.push(h('div', { class: 'btns' },
-    h('button', { class: 'btn ghost', onClick: () => copyPairings(r) }, 'Copy foursomes'),
-    org ? h('button', { class: 'btn ghost', onClick: () => textPlayers(r, st) }, 'Text players') : null));
+    h('button', { class: 'btn', onClick: () => textPlayers(r, st) }, 'Share in a group text'),
+    h('button', { class: 'btn ghost', onClick: () => copyPairings(r, st) }, 'Copy')));
+  out.push(h('div', { class: 'muted small' }, 'Opens a group text to everyone playing with the foursomes filled in.'));
   return out;
 }
 
-async function savePairings(r, groups, published) {
-  await safely(() => updateDoc(doc(db, 'rounds', r.id), { pairings: { groups, published: !!published, updatedAt: serverTimestamp() } }));
+async function savePairings(r, groups) {
+  await safely(() => updateDoc(doc(db, 'rounds', r.id), { pairings: { groups, published: true, updatedAt: serverTimestamp() } }));
 }
 function shuffle(r, st) {
   if (!st.playing.length) { toast('Nobody has signed up yet.'); return; }
   const groups = keepPartnersTogether(balancedGroups(st.playing, r.teeTimes, hcpOf), partnerPairs(st.playing), hcpOf);
-  savePairings(r, groups, r.pairings?.published);
+  savePairings(r, groups);
 }
 // Who should play together: guests with the golfer who brought them, then each golfer's requested partner.
 function partnerPairs(playing) {
@@ -714,36 +748,39 @@ function partnerPairs(playing) {
   for (const u of playing) { const p = S.members[u]?.partner; if (p && inRound.has(p)) pairs.push([u, p]); }
   return pairs;
 }
-function tapChip(r, gi, pi) {
+function tapChip(r, st, gi, pi) {
   if (!S.pick) { S.pick = { g: gi, p: pi }; render(true); return; }
   const a = S.pick; S.pick = null;
   if (a.g === gi && a.p === pi) { render(true); return; }
-  const groups = r.pairings.groups.map((g) => ({ time: g.time, players: g.players.slice() }));
+  const groups = currentGroups(r, st);
   const tmp = groups[a.g].players[a.p]; groups[a.g].players[a.p] = groups[gi].players[pi]; groups[gi].players[pi] = tmp;
-  savePairings(r, groups, r.pairings.published);
+  savePairings(r, groups);
 }
-function tapSlot(r, gi) {
+function tapSlot(r, st, gi) {
   if (!S.pick) { toast('Tap a name first, then tap here to move them.'); return; }
   const a = S.pick; S.pick = null;
-  const groups = r.pairings.groups.map((g) => ({ time: g.time, players: g.players.slice() }));
+  const groups = currentGroups(r, st);
   const [u] = groups[a.g].players.splice(a.p, 1);
   groups[gi].players.push(u);
-  savePairings(r, groups, r.pairings.published);
+  savePairings(r, groups);
 }
-function pairingsText(r) {
+function pairingsText(r, st) {
   const lines = [fmtDay(r.date, { weekday: 'long', month: 'short', day: 'numeric' }) + ' at ' + courseName(r.courseId)];
-  for (const g of r.pairings.groups) lines.push(fmtTime(g.time) + ': ' + g.players.map(nameOf).join(', '));
+  for (const g of currentGroups(r, st)) if (g.players.length) lines.push(fmtTime(g.time) + ': ' + g.players.map(nameOf).join(', '));
   lines.push('', 'Details: ' + location.origin + location.pathname);
   return lines.join('\n');
 }
-async function copyPairings(r) {
-  try { await navigator.clipboard.writeText(pairingsText(r)); toast('Copied. Paste it into your group text.'); }
-  catch { toast("Couldn't copy on this phone. Try Text players instead."); }
+async function copyPairings(r, st) {
+  try { await navigator.clipboard.writeText(pairingsText(r, st)); toast('Copied. Paste it into your group text.'); }
+  catch { toast('Couldn\'t copy on this phone.'); }
 }
 function textPlayers(r, st) {
-  const nums = st.playing.map((u) => digits(S.members[u]?.phone)).filter(Boolean);
+  // On a computer there's usually no texting app to open, so copy the message instead.
+  if (!isIOS() && !/android/i.test(navigator.userAgent)) { copyPairings(r, st); return; }
+  const nums = [...new Set(st.playing.filter((u) => u !== S.user.uid).map((u) => digits(S.members[u]?.phone)).filter(Boolean))];
   if (!nums.length) { toast('No phone numbers saved yet. Golfers add theirs on the Profile tab.'); return; }
-  const body = encodeURIComponent(r.pairings ? pairingsText(r) : 'Golf ' + fmtDay(r.date) + ' at ' + courseName(r.courseId));
+  const text = pairingsText(r, st);
+  const body = encodeURIComponent(text);
   location.href = isIOS() ? 'sms:/open?addresses=' + nums.join(',') + '&body=' + body : 'sms:' + nums.join(',') + '?body=' + body;
 }
 
