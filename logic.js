@@ -35,3 +35,33 @@ export function balancedGroups(uids, teeTimes, hcpOf, rand = Math.random) {
   }
   return groups;
 }
+
+// Keep requested partners in the same group, best effort, after balancing.
+// pairs is a list of [a, b]. For each pair split across groups, b swaps with the player in a's group
+// whose handicap is closest to b's (so the balance barely changes); if nobody in a's group can move,
+// a swaps into b's group instead. Players already placed with their partner are never moved again.
+export function keepPartnersTogether(groups, pairs, hcpOf) {
+  const out = groups.map((g) => ({ ...g, players: g.players.slice() }));
+  const where = (u) => out.findIndex((g) => g.players.includes(u));
+  const locked = new Set();
+  const trySwap = (stay, move) => {
+    const gs = where(stay), gm = where(move);
+    const cands = out[gs].players.filter((u) => u !== stay && !locked.has(u));
+    if (!cands.length) return false;
+    cands.sort((x, y) => Math.abs(hcpOf(x) - hcpOf(move)) - Math.abs(hcpOf(y) - hcpOf(move)));
+    const c = cands[0];
+    out[gs].players[out[gs].players.indexOf(c)] = move;
+    out[gm].players[out[gm].players.indexOf(move)] = c;
+    return true;
+  };
+  for (const [a, b] of pairs) {
+    if (a === b || where(a) < 0 || where(b) < 0) continue;
+    if (locked.has(a) && locked.has(b) && where(a) !== where(b)) continue;
+    if (where(a) !== where(b)) {
+      const ok = (!locked.has(b) && trySwap(a, b)) || (!locked.has(a) && trySwap(b, a));
+      if (!ok) continue;
+    }
+    locked.add(a); locked.add(b);
+  }
+  return out;
+}
