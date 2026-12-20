@@ -655,27 +655,44 @@ function screenGuest() {
 }
 
 // ---------- Pairings ----------
-// Foursomes fill in automatically as people sign up: each new golfer takes the first tee time with
-// room (next to their guest or requested partner if possible). Whatever an organizer saved (a shuffle
-// or a hand move) is kept; people who dropped are taken out and new sign-ups are added to open spots.
-// Everyone computes the same result from the same data, so nothing is written until an organizer changes it.
+// Foursomes fill in automatically as people sign up, balanced by handicap (and keeping guests and
+// requested partners together). Until an organizer shuffles or moves someone, the groups are worked out
+// fresh from the sign-ups with a fixed random seed per round, so every phone shows the same groups.
+// Once an organizer saves an arrangement it's kept: dropouts are taken out, and each later sign-up joins
+// their guest/partner if there's room, otherwise the smallest group whose average handicap it evens out best.
+function seededRand(seed) {
+  let a = 0; for (const ch of String(seed)) a = (Math.imul(a, 31) + ch.charCodeAt(0)) | 0;
+  return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
 function currentGroups(r, st) {
-  const playing = new Set(st.playing);
   const times = r.teeTimes || [];
-  const saved = r.pairings?.groups || [];
+  const pairs = partnerPairs(st.playing);
+  if (!r.pairings?.groups?.length) {
+    if (!times.length) return [];
+    return keepPartnersTogether(balancedGroups(st.playing, times, hcpOf, seededRand(r.id)), pairs, hcpOf);
+  }
+  const playing = new Set(st.playing);
+  const saved = r.pairings.groups;
   const groups = times.map((t, i) => {
     const g = saved.find((x) => x.time === t) || saved[i];
     return { time: t, players: (g ? g.players : []).filter((u) => playing.has(u)) };
   });
   const placed = new Set();
   for (const g of groups) { g.players = g.players.filter((u) => !placed.has(u)); g.players.forEach((u) => placed.add(u)); }
-  const pairs = partnerPairs(st.playing);
+  const all = st.playing.map(hcpOf);
+  const target = all.length ? all.reduce((a, b) => a + b, 0) / all.length : 0;
+  const avgWith = (g, u) => (g.players.reduce((a, p) => a + hcpOf(p), 0) + hcpOf(u)) / (g.players.length + 1);
   for (const u of st.playing) {
     if (placed.has(u)) continue;
     const buddy = pairs.find(([a, b]) => a === u || b === u);
     const mate = buddy && (buddy[0] === u ? buddy[1] : buddy[0]);
-    const g = (mate && groups.find((x) => x.players.includes(mate) && x.players.length < 4)) || groups.find((x) => x.players.length < 4);
-    if (!g) continue; // more players than spots: they're on the waitlist anyway
+    let g = mate && groups.find((x) => x.players.includes(mate) && x.players.length < 4);
+    if (!g) {
+      const open = groups.filter((x) => x.players.length < 4);
+      if (!open.length) continue; // more players than spots: they're on the waitlist anyway
+      const fewest = Math.min(...open.map((x) => x.players.length));
+      g = open.filter((x) => x.players.length === fewest).sort((x, y) => Math.abs(avgWith(x, u) - target) - Math.abs(avgWith(y, u) - target))[0];
+    }
     g.players.push(u); placed.add(u);
   }
   return groups;
@@ -687,9 +704,9 @@ function pairingsSection(r, st) {
   const out = [h('h2', null, 'Foursomes')];
   if (org) {
     out.push(h('div', { class: 'btns' }, h('button', { class: 'btn', onClick: () => shuffle(r, st) }, 'Shuffle')));
-    out.push(h('div', { class: 'muted small' }, 'People are added in sign-up order. Shuffle balances handicaps and keeps partner requests and guests with their golfer. To adjust, tap a name, then tap another name to swap, or an open spot to move.'));
+    out.push(h('div', { class: 'muted small' }, 'Groups balance handicaps automatically as people sign up, keeping guests and partner requests together. Tap Shuffle for a different mix. To adjust, tap a name, then tap another name to swap, or an open spot to move. Your changes stick.'));
   } else {
-    out.push(h('div', { class: 'muted small' }, 'Filled in as people sign up. The organizer may shuffle these before the round.'));
+    out.push(h('div', { class: 'muted small' }, 'Balanced by handicap as people sign up. The organizer may change these before the round.'));
   }
   groups.forEach((g, gi) => {
     const hc = g.players.map(hcpOf);
