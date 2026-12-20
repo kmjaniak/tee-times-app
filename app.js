@@ -24,6 +24,14 @@ const fb = initializeApp(firebaseConfig);
 const auth = getAuth(fb);
 const db = getFirestore(fb);
 
+// Invite links look like ...?invite=CODE. Keep the code until this person signs up, then tidy the address bar.
+{
+  const code = new URLSearchParams(location.search).get('invite');
+  if (code && /^[A-Za-z0-9_-]{16,64}$/.test(code)) localStorage.setItem('inviteCode', code);
+  if (code) history.replaceState(null, '', location.pathname);
+}
+const inviteCode = () => localStorage.getItem('inviteCode');
+
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
 // ---------- Tiny DOM helper (never uses innerHTML, so names can't inject code) ----------
@@ -57,7 +65,7 @@ const svgIcon = (d) => {
 const TEES = ['Black', 'Blue', 'White', 'Gold', 'Red'];
 const TEE_COLOR = { Black: '#1B1B1B', Blue: '#2B5FAA', White: '#FFFFFF', Gold: '#C9A227', Red: '#B3261E' };
 const S = {
-  user: null, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], signups: {}, guests: {}, gate: {}, requests: [], myRequest: undefined, invites: [], myInvite: undefined,
+  user: null, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], signups: {}, guests: {}, gate: {}, requests: [], myRequest: undefined, invites: [], linkInvites: [], myInvite: undefined, claiming: false,
   screen: 'rounds', params: {}, history: [], pick: null, installPrompt: null
 };
 let unsubs = [], signupUnsubs = {};
@@ -151,7 +159,7 @@ onAuthStateChanged(auth, (user) => {
   unsubs.forEach((u) => u()); unsubs = [];
   Object.values(signupUnsubs).forEach((u) => u()); signupUnsubs = {};
   Object.assign(S, { user, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], signups: {}, guests: {}, history: [], screen: 'rounds', params: {},
-    gate: { access: undefined, self: undefined, settingsDenied: false, started: false }, requests: [], myRequest: undefined, invites: [], myInvite: undefined });
+    gate: { access: undefined, self: undefined, settingsDenied: false, started: false }, requests: [], myRequest: undefined, invites: [], linkInvites: [], myInvite: undefined, claiming: false });
   if (!user) { render(true); return; }
   render(true);
   watchSettings();
@@ -176,6 +184,24 @@ async function claimInvite() {
   try { await setDoc(doc(db, 'access', u.uid), { via: 'invite', at: serverTimestamp() }); }
   catch (e) { inviteClaimed = false; console.error(e); toast(friendlyError(e)); }
 }
+// Someone opened an invite link: mark that invite used and approve this account in one go (the rules check both).
+async function claimLinkInvite() {
+  const u = auth.currentUser, code = inviteCode();
+  if (!u || !code || S.claiming || S.gate.started) return;
+  S.claiming = true; render(true);
+  try {
+    const b = writeBatch(db);
+    b.update(doc(db, 'linkInvites', code), { usedBy: u.uid, usedAt: serverTimestamp() });
+    b.set(doc(db, 'access', u.uid), { via: 'link', code, at: serverTimestamp() });
+    await b.commit();
+    localStorage.removeItem('inviteCode');
+  } catch (e) {
+    console.error(e);
+    localStorage.removeItem('inviteCode');
+    S.claiming = false; render(true);
+    toast('That invite link was already used or removed. Ask the organizer for a new one, or ask to join below.');
+  }
+}
 async function recheckVerified() {
   const u = auth.currentUser; if (!u) return;
   await reload(u); await u.getIdToken(true);
@@ -189,10 +215,15 @@ function watchSettings() {
 }
 function checkGate() {
   const g = S.gate;
-  if (g.started) { render(); return; }
+  if (g.started) {
+    // An organizer removed this golfer from the group: start over at "Ask to join".
+    if (g.access === false && g.self === false && S.settings && !isOrganizer()) { location.reload(); return; }
+    render(); return;
+  }
   if (g.access === undefined || g.self === undefined || (S.settings === undefined && !g.settingsDenied)) { render(); return; }
-  if (!(g.access || g.self || S.settings === null || isOrganizer())) { if (S.myInvite) claimInvite(); render(true); return; }
+  if (!(g.access || g.self || S.settings === null || isOrganizer())) { if (inviteCode()) claimLinkInvite(); else if (S.myInvite) claimInvite(); render(true); return; }
   g.started = true;
+  localStorage.removeItem('inviteCode'); // already in the group, so a leftover invite link isn't needed
   if (S.screen === 'pending') S.screen = 'rounds';
   if (g.settingsDenied) watchSettings(); // just approved: settings are readable now
   startData();
@@ -208,6 +239,9 @@ function startData() {
   unsubs.push(onSnapshot(collection(db, 'invites'), (snap) => {
     S.invites = snap.docs.map((d) => ({ email: d.id, ...d.data() })); render();
   }, () => { S.invites = []; }));
+  unsubs.push(onSnapshot(collection(db, 'linkInvites'), (snap) => {
+    S.linkInvites = snap.docs.map((d) => ({ code: d.id, ...d.data() })); render();
+  }, () => { S.linkInvites = []; }));
   // Only organizers can read join requests and invites; for everyone else these listeners are refused and ignored.
   unsubs.push(onSnapshot(query(collection(db, 'requests'), orderBy('createdAt')), (snap) => {
     S.requests = snap.docs.map((d) => ({ uid: d.id, ...d.data() })); render();
@@ -284,6 +318,7 @@ function navBar(active) {
 
 // ---------- Sign in ----------
 function screenAuth() {
+  const invited = !!inviteCode();
   let mode = 'signin';
   const email = h('input', { type: 'email', autocomplete: 'email', inputmode: 'email', placeholder: 'you@example.com' });
   const pass = h('input', { type: 'password', autocomplete: 'current-password', placeholder: 'At least 6 characters' });
@@ -310,7 +345,9 @@ function screenAuth() {
       else await createUserWithEmailAndPassword(auth, email.value.trim(), pass.value);
     } catch (e2) { err.textContent = friendlyError(e2); submit.disabled = false; }
   } },
+    invited ? h('div', { style: 'font-weight:600' }, "You're invited! Create an account with your email and a password.") : null,
     h('label', null, 'Email', email), h('label', null, 'Password', pass), err, submit, swap, forgot);
+  if (invited) swap.click();
   return [h('main', { style: 'padding-top: calc(env(safe-area-inset-top) + 24px)' },
     h('div', { class: 'brand' }, h('img', { src: 'icons/icon-192.png', alt: '' }), h('h1', null, 'Tee Times'),
       h('div', { class: 'muted' }, "See who's playing, sign up in one tap, and get your foursome.")),
@@ -333,6 +370,8 @@ function screenSetup() {
 
 // ---------- Waiting to join ----------
 function screenPending() {
+  if (S.claiming) return [header("You're invited", 'Setting things up…'), h('main', null,
+    h('div', { class: 'card' }, h('div', null, 'One moment while we open the group for you.')))];
   if (S.myInvite) {
     const verified = auth.currentUser?.emailVerified;
     return [header("You're invited", verified ? 'Setting things up…' : 'Check your email'), h('main', null,
@@ -386,41 +425,73 @@ function requestsSection() {
       h('button', { class: 'linkbtn', style: 'color:#B3261E', onClick: () => declineRequest(rq) }, 'Decline'))))];
 }
 
-// Organizers list emails ahead of time; those people get straight in after confirming their email.
+// Organizers invite people ahead of time, by email or by cell number.
+//  - Email: they get straight in after signing up with that email and confirming it.
+//  - Cell: the app makes a one-time invite link to text them; they sign up with any email.
+// Phone numbers here are only readable by organizers.
+const appUrl = () => location.origin + location.pathname;
+const groupName = () => S.settings.groupName || 'our golf group';
 function inviteText(email) {
-  return "You're invited to " + (S.settings.groupName || 'our golf group') + ' on Tee Times. Create an account with ' + email + ' here: ' + location.origin + location.pathname;
+  return "You're invited to " + groupName() + ' on Tee Times. Create an account with ' + email + ' here: ' + appUrl();
 }
-async function shareInvite(email) {
-  const text = inviteText(email);
+function linkText(code) {
+  return "You're invited to " + groupName() + ' on Tee Times. Tap this link and create an account (it only works once): ' + appUrl() + '?invite=' + code;
+}
+async function shareText(text) {
   try {
     if (navigator.share) { await navigator.share({ text }); return; }
     await navigator.clipboard.writeText(text); toast('Invite copied. Paste it into a text or email.');
-  } catch (e) { if (e?.name !== 'AbortError') toast("Couldn't share on this phone. The link is " + location.origin + location.pathname); }
+  } catch (e) { if (e?.name !== 'AbortError') toast("Couldn't share on this phone."); }
+}
+const shareInvite = (email) => shareText(inviteText(email));
+function textInvite(iv) {
+  const num = (iv.phone || '').replace(/[^\d+]/g, '');
+  const body = encodeURIComponent(linkText(iv.code));
+  if (!num) { shareText(linkText(iv.code)); return; }
+  location.href = isIOS() ? 'sms:/open?addresses=' + num + '&body=' + body : 'sms:' + num + '?body=' + body;
+}
+function newCode() {
+  const b = crypto.getRandomValues(new Uint8Array(18));
+  return btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 function invitesSection() {
   if (!isOrganizer()) return null;
-  const name = h('input', { autocomplete: 'off', placeholder: 'Optional' });
-  const email = h('input', { type: 'email', inputmode: 'email', autocomplete: 'off', placeholder: 'their@email.com' });
+  const name = h('input', { autocomplete: 'off', placeholder: 'First and last name' });
+  const contact = h('input', { autocomplete: 'off', placeholder: 'their@email.com or 555-123-4567' });
   const joined = (e) => Object.values(S.members).some((m) => (m.email || '') === e);
-  const list = S.invites.slice().sort((a, b) => (a.name || a.email).localeCompare(b.name || b.email));
+  const memberName = (uid) => S.members[uid]?.name;
+  const rows = [
+    ...S.invites.map((iv) => ({ key: iv.email, name: iv.name, sub: iv.email, done: joined(iv.email), send: () => shareInvite(iv.email), sendLabel: 'Send', del: () => deleteDoc(doc(db, 'invites', iv.email)) })),
+    ...S.linkInvites.map((iv) => ({ key: iv.code, name: iv.name, sub: iv.phone + (iv.usedBy && memberName(iv.usedBy) && memberName(iv.usedBy) !== iv.name ? ' · signed up as ' + memberName(iv.usedBy) : ''), done: !!iv.usedBy, send: () => textInvite(iv), sendLabel: 'Text', del: () => deleteDoc(doc(db, 'linkInvites', iv.code)) })),
+  ].sort((a, b) => (a.name || a.sub).localeCompare(b.name || b.sub));
   return [h('h2', null, 'Invite golfers'),
     h('div', { class: 'card' },
-      h('div', { class: 'muted small' }, "Add someone's email and they'll get straight in when they sign up with it. No approval needed."),
+      h('div', { class: 'muted small' }, "Add someone's email or cell number. With an email, they get straight in when they sign up with it. With a cell number, you'll text them a one-time link. No approval needed either way."),
       h('label', null, 'Name', name),
-      h('label', null, 'Email', email),
+      h('label', null, 'Email or cell number', contact),
       h('button', { class: 'btn', onClick: () => {
-        const e = email.value.trim().toLowerCase();
-        if (!/^[^\s@\/]+@[^\s@\/]+\.[^\s@\/]+$/.test(e)) { toast('Type their email address.'); return; }
+        const v = contact.value.trim(), n = name.value.trim();
+        if (v.includes('@')) {
+          const e = v.toLowerCase();
+          if (!/^[^\s@\/]+@[^\s@\/]+\.[^\s@\/]+$/.test(e)) { toast("That email doesn't look right."); return; }
+          safely(async () => {
+            await setDoc(doc(db, 'invites', e), { name: n, invitedBy: S.user.uid, at: serverTimestamp() });
+            render(true); shareInvite(e);
+          }, 'Invited. Send them the link so they know.');
+          return;
+        }
+        if (v.replace(/\D/g, '').length < 7) { toast('Type their email or cell number.'); return; }
+        if (!n) { toast('Add their name so you can tell invites apart.'); return; }
+        const iv = { code: newCode(), name: n, phone: v };
         safely(async () => {
-          await setDoc(doc(db, 'invites', e), { name: name.value.trim(), invitedBy: S.user.uid, at: serverTimestamp() });
-          render(true);
-          shareInvite(e);
-        }, 'Invited. Send them the link so they know.');
+          await setDoc(doc(db, 'linkInvites', iv.code), { name: n, phone: v, invitedBy: S.user.uid, at: serverTimestamp() });
+          render(true); textInvite(iv);
+        });
       } }, 'Add invite')),
-    list.length ? h('div', { class: 'list' }, list.map((iv) => h('div', { class: 'row' },
-      h('div', { class: 'grow' }, h('div', { style: 'font-weight:600' }, iv.name || iv.email), h('div', { class: 'muted small' }, (iv.name ? iv.email + ' · ' : '') + (joined(iv.email) ? 'Joined' : 'Not signed up yet'))),
-      joined(iv.email) ? null : h('button', { class: 'linkbtn', onClick: () => shareInvite(iv.email) }, 'Send'),
-      h('button', { class: 'linkbtn', style: 'color:#B3261E', 'aria-label': 'Remove invite for ' + (iv.name || iv.email), onClick: () => { if (confirm('Remove the invite for ' + (iv.name || iv.email) + '?')) safely(async () => { await deleteDoc(doc(db, 'invites', iv.email)); render(true); }, 'Invite removed.'); } }, 'Remove')))) : null];
+    rows.length ? h('div', { class: 'list' }, rows.map((r) => h('div', { class: 'row' },
+      h('div', { class: 'grow' }, h('div', { style: 'font-weight:600' }, r.name || r.sub), h('div', { class: 'muted small' }, (r.name ? r.sub + ' · ' : '') + (r.done ? 'Joined' : 'Not signed up yet'))),
+      r.done ? null : h('button', { class: 'linkbtn', onClick: r.send }, r.sendLabel),
+      h('button', { class: 'linkbtn', style: 'color:#B3261E', 'aria-label': 'Remove invite for ' + (r.name || r.sub), onClick: () => { if (confirm('Remove the invite for ' + (r.name || r.sub) + '?' + (r.done ? " They'll stay in the group." : ''))) safely(async () => { await r.del(); render(true); }, 'Invite removed.'); } }, 'Remove')))) : null];
 }
 
 // ---------- Rounds ----------
@@ -808,6 +879,7 @@ function screenOrganizers() {
       h('button', { class: 'btn ghost', onClick: () => safely(() => updateDoc(doc(db, 'settings', 'app'), { groupName: groupName.value.trim() || 'Our golf group' }), 'Saved.') }, 'Save name')),
     requestsSection(),
     invitesSection(),
+    golfersSection(orgs),
     h('h2', null, 'Who can manage rounds'),
     h('div', { class: 'list' }, orgs.map((e) => h('div', { class: 'row' },
       h('div', { class: 'grow' }, h('div', { style: 'font-weight:600' }, who(e) || e), who(e) ? h('div', { class: 'muted small' }, e) : null),
@@ -819,6 +891,36 @@ function screenOrganizers() {
         if (!e.includes('@')) { toast('Type their email address.'); return; }
         safely(async () => { await updateDoc(doc(db, 'settings', 'app'), { organizers: [...new Set([...orgs, e])] }); render(true); }, 'Added. They can now manage rounds.');
       } }, 'Add organizer')))];
+}
+
+// Remove someone from the group: they lose access, their profile and upcoming sign-ups go,
+// and any invite for them is deleted so they can't get straight back in. Their login stays,
+// but it only shows "Ask to join".
+function golfersSection(orgs) {
+  const list = Object.entries(S.members)
+    .filter(([uid, m]) => uid !== S.user.uid && !orgs.includes(m.email || ''))
+    .sort((a, b) => (a[1].name || '').localeCompare(b[1].name || ''));
+  if (!list.length) return null;
+  const remove = (uid, m) => {
+    if (!confirm('Remove ' + (m.name || 'this golfer') + ' from the group? They won\'t be able to see anything until you invite or approve them again.')) return;
+    safely(async () => {
+      const b = writeBatch(db);
+      b.delete(doc(db, 'members', uid));
+      b.delete(doc(db, 'access', uid));
+      if (m.email) b.delete(doc(db, 'invites', m.email));
+      S.linkInvites.filter((iv) => iv.usedBy === uid).forEach((iv) => b.delete(doc(db, 'linkInvites', iv.code)));
+      for (const r of S.rounds) for (const su of S.signups[r.id] || []) {
+        if (su.uid === uid || S.guests[su.uid]?.host === uid) b.delete(doc(db, 'rounds', r.id, 'signups', su.uid));
+      }
+      await b.commit();
+      render(true);
+    }, (m.name || 'They') + ' was removed from the group.');
+  };
+  return [h('h2', null, 'Golfers'),
+    h('div', { class: 'list' }, list.map(([uid, m]) => h('div', { class: 'row' },
+      avatar(uid, 'sm'),
+      h('div', { class: 'grow' }, h('div', { style: 'font-weight:600' }, m.name || 'Golfer'), m.email ? h('div', { class: 'muted small' }, m.email) : null),
+      h('button', { class: 'linkbtn', style: 'color:#B3261E', 'aria-label': 'Remove ' + (m.name || 'golfer') + ' from the group', onClick: () => remove(uid, m) }, 'Remove'))))];
 }
 
 // ---------- Add to Home Screen ----------
