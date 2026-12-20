@@ -57,11 +57,11 @@ const svgIcon = (d) => {
 const TEES = ['Black', 'Blue', 'White', 'Gold', 'Red'];
 const TEE_COLOR = { Black: '#1B1B1B', Blue: '#2B5FAA', White: '#FFFFFF', Gold: '#C9A227', Red: '#B3261E' };
 const S = {
-  user: null, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], signups: {},
+  user: null, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], signups: {}, guests: {},
   screen: 'rounds', params: {}, history: [], pick: null, installPrompt: null
 };
 let unsubs = [], signupUnsubs = {};
-const FORM_SCREENS = new Set(['profile', 'editRound', 'editCourse', 'setup', 'organizers']);
+const FORM_SCREENS = new Set(['profile', 'editRound', 'editCourse', 'setup', 'organizers', 'guest']);
 
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.installPrompt = e; });
 
@@ -70,10 +70,13 @@ const isStandalone = () => window.matchMedia('(display-mode: standalone)').match
 const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const me = () => S.members[S.user?.uid];
 const isOrganizer = () => !!(S.user && S.settings && (S.settings.organizers || []).includes((S.user.email || '').toLowerCase()));
-const nameOf = (uid) => S.members[uid]?.name || 'Someone';
+// Guests are sign-ups whose id starts with "guest_"; their name and handicap live on the sign-up itself.
+const isGuest = (uid) => String(uid).startsWith('guest_');
+const nameOf = (uid) => S.members[uid]?.name || S.guests[uid]?.name || 'Someone';
 const firstOf = (uid) => nameOf(uid).split(' ')[0];
-const hcpOf = (uid) => { const v = parseFloat(S.members[uid]?.handicap); return isNaN(v) ? 20 : v; };
-const teeOf = (uid) => S.members[uid]?.tee || 'White';
+const hcpRaw = (uid) => (isGuest(uid) ? S.guests[uid]?.handicap : S.members[uid]?.handicap) ?? '';
+const hcpOf = (uid) => { const v = parseFloat(hcpRaw(uid)); return isNaN(v) ? 20 : v; };
+const teeOf = (uid) => S.members[uid]?.tee || S.guests[uid]?.tee || 'White';
 const todayStr = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 const parseDay = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
 const fmtDay = (s, opts) => parseDay(s).toLocaleDateString('en-US', opts || { weekday: 'short', month: 'short', day: 'numeric' });
@@ -120,7 +123,7 @@ function tab(screen) { S.history = []; S.screen = screen; S.params = {}; S.pick 
 onAuthStateChanged(auth, (user) => {
   unsubs.forEach((u) => u()); unsubs = [];
   Object.values(signupUnsubs).forEach((u) => u()); signupUnsubs = {};
-  Object.assign(S, { user, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], signups: {}, history: [], screen: 'rounds', params: {} });
+  Object.assign(S, { user, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], signups: {}, guests: {}, history: [], screen: 'rounds', params: {} });
   if (!user) { render(true); return; }
   render(true);
   unsubs.push(onSnapshot(doc(db, 'settings', 'app'), (snap) => { S.settings = snap.exists() ? snap.data() : null; render(); }, onErr));
@@ -137,7 +140,9 @@ onAuthStateChanged(auth, (user) => {
     for (const r of S.rounds) if (!signupUnsubs[r.id]) {
       signupUnsubs[r.id] = onSnapshot(query(collection(db, 'rounds', r.id, 'signups'), orderBy('createdAt')), (s2) => {
         S.signups[r.id] = s2.docs.map((d) => {
-          const t = d.data({ serverTimestamps: 'estimate' }).createdAt;
+          const data = d.data({ serverTimestamps: 'estimate' });
+          if (isGuest(d.id)) S.guests[d.id] = { name: data.name, handicap: data.handicap, tee: data.tee, host: data.host };
+          const t = data.createdAt;
           return { uid: d.id, at: t ? t.toMillis() : Date.now() };
         });
         render();
@@ -175,6 +180,7 @@ function route() {
     case 'editCourse': return screenEditCourse();
     case 'profile': return screenProfile(false);
     case 'organizers': return screenOrganizers();
+    case 'guest': return screenGuest();
     case 'install': return screenInstall();
     default: return screenRounds();
   }
@@ -286,9 +292,10 @@ function screenRound() {
 
   const personRow = (u, extra) => h('div', { class: 'row' },
     h('span', { class: 'dot', style: 'background:' + TEE_COLOR[teeOf(u)] }),
-    h('span', { class: 'grow', style: u === uid ? 'font-weight:700' : '' }, extra ? extra + ' ' : '', nameOf(u)),
-    h('span', { class: 'muted small' }, 'Hcp ' + (S.members[u]?.handicap ?? '–') + ' · ' + teeOf(u)),
-    org ? h('button', { class: 'iconbtn', 'aria-label': 'Remove ' + nameOf(u), onClick: () => { if (confirm('Remove ' + nameOf(u) + ' from this round?')) leave(r, u); } }, svgIcon('M6 6l12 12M18 6L6 18')) : null);
+    h('span', { class: 'grow', style: u === uid ? 'font-weight:700' : '' }, extra ? extra + ' ' : '', nameOf(u),
+      isGuest(u) ? h('span', { class: 'muted small' }, ' · guest of ' + firstOf(S.guests[u]?.host)) : null),
+    h('span', { class: 'muted small' }, 'Hcp ' + (hcpRaw(u) === '' ? '–' : hcpRaw(u)) + ' · ' + teeOf(u)),
+    org || (isGuest(u) && S.guests[u]?.host === uid && !closed) ? h('button', { class: 'iconbtn', 'aria-label': 'Remove ' + nameOf(u), onClick: () => { if (confirm('Remove ' + nameOf(u) + ' from this round?')) leave(r, u); } }, svgIcon('M6 6l12 12M18 6L6 18')) : null);
 
   const c = S.courses[r.courseId];
   return [header(fmtDay(r.date, { weekday: 'long', month: 'short', day: 'numeric' }), courseName(r.courseId), true), h('main', null,
@@ -300,6 +307,7 @@ function screenRound() {
       h('div', { style: 'font-weight:600;font-size:14px' }, st.playing.length + ' of ' + st.spots + ' playing' + (st.waiting.length ? ' · ' + st.waiting.length + ' waiting' : '')),
       c ? h('button', { class: 'linkbtn', onClick: () => go('course', { id: c.id }) }, 'Course info and directions') : null),
     action,
+    !closed || org ? h('button', { class: 'btn ghost', onClick: () => go('guest', { id: r.id }) }, '+ Bring a guest') : null,
     pairingsSection(r, st),
     h('h2', null, 'Playing'),
     st.playing.length ? h('div', { class: 'list' }, st.playing.map((u) => personRow(u))) : h('div', { class: 'muted' }, 'Nobody yet. Be the first!'),
@@ -313,6 +321,35 @@ async function join(r, uid) {
 }
 async function leave(r, uid) {
   await safely(() => deleteDoc(doc(db, 'rounds', r.id, 'signups', uid)), uid === S.user.uid ? 'Removed. The next person on the waitlist moves up.' : 'Removed from the round.');
+}
+
+// ---------- Guests ----------
+// A guest takes a spot like anyone else, in sign-up order, and is listed as "guest of" whoever added them.
+function screenGuest() {
+  const r = S.rounds.find((x) => x.id === S.params.id);
+  if (!r) return [header('Guest', 'Not found', true), h('main', null, h('div', { class: 'card' }, 'This round was removed or is in the past.'))];
+  const st = roundState(r);
+  const name = h('input', { autocomplete: 'off', placeholder: 'First and last name' });
+  const hcp = h('input', { inputmode: 'decimal', placeholder: 'Optional' });
+  const tee = h('select', null, TEES.map((t) => h('option', { value: t, selected: t === teeOf(S.user.uid) ? true : null }, t)));
+  return [header('Bring a guest', fmtDay(r.date) + ' · ' + courseName(r.courseId), true), h('main', null,
+    h('div', { class: 'card' },
+      h('label', null, "Guest's name", name),
+      h('label', null, 'Handicap', hcp),
+      h('label', null, 'Tees', tee),
+      h('div', { class: 'muted small' }, st.full ? 'This round is full, so your guest goes on the waitlist.' : 'Your guest takes one of the open spots.'),
+      h('button', { class: 'btn', onClick: () => {
+        const n = name.value.trim();
+        if (!n) { toast("Type your guest's name."); return; }
+        const v = hcp.value.trim();
+        if (v && isNaN(parseFloat(v))) { toast('Handicap should be a number, or leave it blank.'); return; }
+        const id = 'guest_' + S.user.uid.slice(0, 8) + '_' + Date.now().toString(36);
+        const full = st.full;
+        safely(async () => {
+          await setDoc(doc(db, 'rounds', r.id, 'signups', id), { createdAt: serverTimestamp(), guest: true, name: n, handicap: v, tee: tee.value, host: S.user.uid });
+          back();
+        }, full ? n + ' is on the waitlist.' : n + ' is in!');
+      } }, 'Add guest')))];
 }
 
 // ---------- Pairings ----------
@@ -344,7 +381,7 @@ function pairingsSection(r, st) {
       return h(org ? 'button' : 'div', { class: 'chip' + (sel ? ' sel' : ''), onClick: org ? () => tapChip(r, gi, pi) : null },
         h('span', { class: 'dot', style: 'background:' + TEE_COLOR[teeOf(u)] }),
         h('span', { style: u === S.user.uid ? 'font-weight:700' : '' }, nameOf(u) + (st.playing.includes(u) ? '' : ' (out)')),
-        h('span', { class: 'hcp' }, S.members[u]?.handicap ?? ''));
+        h('span', { class: 'hcp' }, hcpRaw(u)));
     });
     if (org && g.players.length < 4) chips.push(h('button', { class: 'chip slot', onClick: () => tapSlot(r, gi) }, S.pick ? 'Move here' : 'Open spot'));
     out.push(h('div', { class: 'group' },

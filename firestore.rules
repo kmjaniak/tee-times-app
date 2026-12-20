@@ -3,7 +3,8 @@ rules_version = '2';
 // STEP 2 of the setup guide: copy ALL of this into Firestore > Rules, then press Publish.
 // Who can do what:
 //  - Anyone signed in can see rounds, courses, members and sign-ups.
-//  - Each golfer edits only their own profile and their own sign-up (until the deadline).
+//  - Each golfer edits only their own profile and their own sign-up (until the deadline),
+//    and can add or remove guests they bring (until the deadline).
 //  - Organizers (listed in the app's Organizer tools) manage rounds, courses, pairings and anyone's sign-up.
 
 service cloud.firestore {
@@ -50,15 +51,24 @@ service cloud.firestore {
       allow read: if signedIn();
       allow write: if isOrganizer();
 
+      // A sign-up's id is the golfer's uid, or "guest_..." for a guest that a golfer brings.
       match /signups/{uid} {
+        function beforeDeadline() {
+          return request.time < get(/databases/$(database)/documents/rounds/$(roundId)).data.deadline;
+        }
+        function isGuestId() {
+          return uid.matches('guest_.*');
+        }
         allow read: if signedIn();
         allow create: if request.resource.data.createdAt == request.time
           && (isOrganizer()
-              || (signedIn() && request.auth.uid == uid
-                  && request.time < get(/databases/$(database)/documents/rounds/$(roundId)).data.deadline));
+              || (signedIn() && request.auth.uid == uid && beforeDeadline())
+              || (signedIn() && isGuestId() && request.resource.data.host == request.auth.uid
+                  && request.resource.data.name is string && request.resource.data.name.size() > 0
+                  && beforeDeadline()));
         allow delete: if isOrganizer()
-          || (signedIn() && request.auth.uid == uid
-              && request.time < get(/databases/$(database)/documents/rounds/$(roundId)).data.deadline);
+          || (signedIn() && request.auth.uid == uid && beforeDeadline())
+          || (signedIn() && isGuestId() && resource.data.host == request.auth.uid && beforeDeadline());
       }
     }
   }
