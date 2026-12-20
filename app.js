@@ -179,7 +179,7 @@ async function claimInvite() {
   if (!u || !S.myInvite || S.gate.started) return;
   if (!u.emailVerified) {
     const k = 'verifySent:' + u.uid;
-    if (!sessionStorage.getItem(k)) { sessionStorage.setItem(k, '1'); try { await sendEmailVerification(u); } catch (e) { console.error(e); } }
+    if (!sessionStorage.getItem(k)) { sessionStorage.setItem(k, '1'); try { await sendWithReturn((o) => sendEmailVerification(u, o)); } catch (e) { console.error(e); } }
     return;
   }
   if (inviteClaimed) return;
@@ -325,6 +325,13 @@ function navBar(active) {
   return h('nav', null, h('div', { class: 'inner' }, item('rounds', 'Rounds'), item('courses', 'Courses'), item('profile', 'Profile')));
 }
 
+// Emails from Firebase (password reset, confirm email) get a "Continue" button back to this app.
+// If Firebase refuses the return address (site not on its allowed list), send the email without it.
+async function sendWithReturn(send) {
+  try { await send({ url: location.origin + location.pathname }); }
+  catch (e) { if (/continue-uri|unauthorized-domain|invalid-continue/i.test(e?.code || '')) await send(undefined); else throw e; }
+}
+
 // ---------- Sign in ----------
 function screenAuth() {
   const invited = !!inviteCode();
@@ -344,7 +351,7 @@ function screenAuth() {
   });
   forgot.addEventListener('click', async () => {
     if (!email.value) { err.textContent = 'Type your email first, then tap "Forgot password?"'; return; }
-    try { await sendPasswordResetEmail(auth, email.value.trim()); toast('If there\'s an account for that email, a reset link is on its way. Check spam too. New here? Tap Create account instead.'); }
+    try { await sendWithReturn((o) => sendPasswordResetEmail(auth, email.value.trim(), o)); toast('If there\'s an account for that email, a reset link is on its way. Check spam too. New here? Tap Create account instead.'); }
     catch (e) { err.textContent = friendlyError(e); }
   });
   const form = h('form', { class: 'card', onSubmit: async (e) => {
@@ -388,7 +395,7 @@ function screenPending() {
         verified ? h('div', null, 'One moment while we open the group for you.')
           : h('div', null, 'An organizer invited ' + (S.user.email || 'you') + '. We sent a link to that address. Tap it to confirm it\'s yours, then come back here.'),
         verified ? null : h('button', { class: 'btn', onClick: () => recheckVerified() }, "I've tapped the link"),
-        verified ? null : h('button', { class: 'linkbtn', onClick: () => safely(() => sendEmailVerification(auth.currentUser), 'Sent another link.') }, 'Send the link again')),
+        verified ? null : h('button', { class: 'linkbtn', onClick: () => safely(() => sendWithReturn((o) => sendEmailVerification(auth.currentUser, o)), 'Sent another link.') }, 'Send the link again')),
       h('button', { class: 'btn quiet', onClick: () => signOut(auth) }, 'Sign out'))];
   }
   if (S.myRequest) return [header('Almost there', 'Waiting for approval'), h('main', null,
