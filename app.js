@@ -1128,7 +1128,17 @@ function icsText(r, st) {
 }
 function addToCalendar(r, st) {
   const ics = icsText(r, st);
-  if (isIOS()) { location.href = 'data:text/calendar;charset=utf-8,' + encodeURIComponent(ics); return; } // iPhone shows "Add to Calendar"
+  // iPhone ignores calendar files made inside the app (especially the Home Screen app), so open a small page
+  // that makes them in Safari, with Apple and Google Calendar buttons. The details ride after "#", so they
+  // stay on the phone and never reach a server.
+  if (isIOS()) {
+    const c = S.courses[r.courseId];
+    const g = currentGroups(r, st).find((x) => x.players.includes(S.user.uid));
+    const notes = (g ? 'Your group: ' + g.players.map(nameOf).join(', ') + '\n' : '') + (r.notes ? r.notes + '\n' : '') + 'Details: ' + appUrl();
+    const q = new URLSearchParams({ id: r.id, date: r.date, time: (myTime(r, st) || (r.teeTimes || [])[0] || '08:00').padStart(5, '0'), course: courseName(r.courseId), addr: c?.address || '', notes });
+    window.open(new URL('calendar.html#' + q, location.href).href, '_blank');
+    return;
+  }
   const url = URL.createObjectURL(new Blob([ics], { type: 'text/calendar' }));
   const a = h('a', { href: url, download: 'tee-time-' + r.date + '.ics' }); document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
