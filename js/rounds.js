@@ -201,7 +201,6 @@ export function screenRound() {
   const closed = isClosed(r);
   const org = isOrganizer();
   const uid = S.user.uid;
-  const pct = st.spots ? Math.round(st.playing.length / st.spots * 100) : 0;
   setTimeout(() => markSeen(r.id), 0);
 
   // The page follows why people open a round:
@@ -261,7 +260,7 @@ export function screenRound() {
     h('span', { class: 'dot', style: 'background:' + TEE_COLOR[teeOf(u)] }),
     h('span', { class: 'grow', style: u === uid ? 'font-weight:700' : '' }, extra ? extra + ' ' : '', nameOf(u),
       isGuest(u) ? h('span', { class: 'muted small' }, ' · guest of ' + firstOf(S.guests[u]?.host)) : null),
-    h('span', { class: 'muted small' }, 'Hcp ' + fmtHcp(u) + ' · ' + teeOf(u)),
+    h('span', { class: 'muted small', 'aria-label': 'Handicap ' + fmtHcp(u) + ', ' + teeOf(u) + ' tees' }, 'Hcp ' + fmtHcp(u)),
     isGuest(u) && (org || S.guests[u]?.host === uid) ? h('button', { class: 'linkbtn', 'aria-label': 'Edit ' + nameOf(u), onClick: () => go('guest', { id: r.id, gid: u }) }, 'Edit') : null,
     org || (isGuest(u) && S.guests[u]?.host === uid && !closed) ? h('button', { class: 'iconbtn', 'aria-label': 'Remove ' + nameOf(u), onClick: () => { if (confirm('Remove ' + nameOf(u) + ' from this round?')) leave(r, u); } }, svgIcon('M6 6l12 12M18 6L6 18')) : null);
 
@@ -279,25 +278,21 @@ export function screenRound() {
   const nudge = org && st.waiting.length >= 3 ? h('div', { class: 'notice', style: 'display:flex;gap:10px;align-items:center' },
     h('div', { class: 'grow' }, st.waiting.length + ' people are on the waitlist. Book another tee time?'),
     h('button', { class: 'smallbtn', onClick: () => go('editRound', { id: r.id }) }, 'Add a tee time')) : null;
-  const playingList = st.playing.length ? h('div', { class: 'list' }, st.playing.map((u) => personRow(u))) : null;
+  const showFoursomesFirst = (st.inRound && foursomesSet(r)) || (org && (closed || foursomesSet(r)));
   return [header(fmtDay(r.date, { weekday: 'long', month: 'short', day: 'numeric' }), courseName(r.courseId), true, menu), h('main', null,
     status,
     nudge,
     closedNote,
     org ? organizerSteps(r, st, closed) : null,
     weatherCard(r, myTime(r, st) || (r.teeTimes || [])[0] || '08:00'),
-    // Signed up (or organizing): your foursome comes next. Still deciding: who's going, as a plain list.
-    org || (st.inRound && foursomesSet(r)) ? pairingsSection(r, st) : playingList ? [h('h2', null, "Who's playing (" + st.playing.length + ')'), playingList] : null,
-    st.waiting.length ? [h('h2', null, 'Waitlist (moves up automatically)', infoBtn('waitlist')), h('div', { class: 'list' }, st.waiting.map((u, i) => personRow(u, '#' + (i + 1))))] : null,
-    maybes.length ? [h('h2', null, 'Maybe', infoBtn('maybe')), h('div', { class: 'list' }, maybes.map((u) => h('div', { class: 'row' }, avatar(u), h('span', { class: 'grow', style: u === uid ? 'font-weight:700' : '' }, nameOf(u)))))] : null,
-    (org || (st.inRound && foursomesSet(r))) && st.playing.length ? h('details', { class: 'everyone', open: S.everyoneOpen, onToggle: (e) => { S.everyoneOpen = e.target.open; } },
-      h('summary', null, 'See everyone playing (' + st.playing.length + ')'), playingList) : null,
+    // Foursomes come first once they matter to you: approved and you're in, or you're organizing past sign-ups.
+    showFoursomesFirst ? pairingsSection(r, st) : null,
+    roster(r, st, maybes, { org, uid, closed, personRow, collapseIn: showFoursomesFirst && foursomesSet(r) }),
+    org && !showFoursomesFirst ? pairingsSection(r, st) : null,
     h('h2', null, 'Round details'),
     h('div', { class: 'card' },
       h('div', null, 'Tee times: ' + (r.teeTimes || []).map(fmtTime).join(', ')),
       h('div', { class: 'muted' }, (closed ? 'Sign-ups closed ' : 'Sign-ups close ') + fmtDeadline(r.deadline)),
-      h('div', { class: 'bar', style: 'margin-top:6px' }, h('div', { style: 'width:' + pct + '%' })),
-      h('div', { style: 'font-weight:600' }, st.playing.length + ' of ' + st.spots + ' playing' + (st.waiting.length ? ' · ' + st.waiting.length + ' waiting' : '') + (maybes.length ? ' · ' + maybes.length + ' maybe' : '')),
       h('div', { class: 'btns', style: 'flex-wrap:wrap' },
         c ? h('button', { class: 'smallbtn', onClick: () => go('course', { id: c.id }) }, 'Directions') : null,
         today ? null : holeMapsButton(r.courseId, null, 'Hole maps', 'smallbtn'),
@@ -308,6 +303,30 @@ export function screenRound() {
       !closed || org ? h('button', { class: 'smallbtn', onClick: () => go('guest', { id: r.id }) }, '+ Bring a guest') : null,
       leaveBtn),
     S.pick ? swapBar(r, st) : null)];
+}
+
+// Who's coming, in one card: In, Maybe and Waitlist for everyone, plus No reply for organizers, who can
+// put anyone in with one tap (that's how golfers without the app get added).
+function roster(r, st, maybes, { org, uid, closed, personRow, collapseIn }) {
+  const noReply = org ? Object.keys(S.members).filter((u) => !st.playing.includes(u) && !st.waiting.includes(u) && !maybes.includes(u))
+    .sort((a, b) => nameOf(a).localeCompare(nameOf(b))) : [];
+  const putIn = (u) => org ? h('button', { class: 'smallbtn inbtn', 'aria-label': 'Put ' + nameOf(u) + ' in', onClick: () => join(r, u) }, st.full ? '+ Waitlist' : '+ In') : null;
+  const simpleRow = (u) => h('div', { class: 'row' }, avatar(u), h('span', { class: 'grow', style: u === uid ? 'font-weight:700' : '' }, nameOf(u)), putIn(u));
+  const head = (cls, label, n, extra) => h('div', { class: 'rhead ' + cls }, h('span', { class: 'rtag' }, label), h('span', { class: 'muted small' }, n), extra || null);
+  const parts = [];
+  if (st.playing.length || !maybes.length) {
+    const inRows = st.playing.length ? st.playing.map((u) => personRow(u)) : [h('div', { class: 'row muted' }, 'Nobody yet. Be the first.')];
+    const inHead = head('in', 'In', st.playing.length + ' of ' + st.spots, st.full ? h('span', { class: 'muted small' }, ' · full') : null);
+    parts.push(collapseIn && st.playing.length
+      ? h('details', { class: 'rin' }, h('summary', null, inHead, faces(st.playing)), inRows)
+      : [inHead, inRows]);
+  }
+  if (st.waiting.length) parts.push(head('wait', 'Waitlist', st.waiting.length + ' · moves up automatically'), st.waiting.map((u, i) => personRow(u, '#' + (i + 1))));
+  if (maybes.length) parts.push(head('maybe', 'Maybe', maybes.length + " · not holding a spot"), maybes.map(simpleRow));
+  if (noReply.length) parts.push(head('none', 'No reply', noReply.length + ' · only organizers see this'), noReply.map(simpleRow));
+  const summary = [st.playing.length + ' in', maybes.length ? maybes.length + ' maybe' : null, st.waiting.length ? st.waiting.length + ' waiting' : null, noReply.length ? noReply.length + ' no reply' : null].filter(Boolean).join(' · ');
+  return [h('h2', null, "Who's coming", h('span', { class: 'muted small', style: 'font-weight:500;margin-left:auto' }, summary)),
+    h('div', { class: 'list roster' }, parts)];
 }
 
 // Organizers run a round in three steps, shown as a card that says what to do next:
@@ -324,10 +343,8 @@ function organizerSteps(r, st, closed) {
   let title, text, actions;
   if (step === 1) {
     title = 'Sign-ups are open';
-    text = count + '. They close ' + fmtDeadline(r.deadline) + '. Add golfers who don\'t use the app here too.';
-    actions = [h('div', { class: 'btns' },
-      h('button', { class: 'smallbtn', onClick: () => addGolferSheet(r, st) }, 'Add a golfer'),
-      h('button', { class: 'smallbtn', onClick: () => closeSignups(r) }, 'Close sign-ups'))];
+    text = count + '. They close ' + fmtDeadline(r.deadline) + ". To add someone who doesn't use the app, tap + In next to their name below.";
+    actions = [h('button', { class: 'btn ghost', onClick: () => closeSignups(r) }, 'Close sign-ups now')];
   } else if (step === 2) {
     title = 'Check the foursomes';
     text = (closed ? 'Sign-ups are closed: ' : 'Sign-ups are still open: ') + count + '. The draft below is balanced by handicap. Swap names if you like, then approve it. Golfers can\'t see it until you do.';
