@@ -1148,9 +1148,12 @@ async function coursePosition(c) {
   return { lat: hit.latitude, lng: hit.longitude };
 }
 // Fetch the hourly forecast for a round's day once, then call done. Does nothing if it's cached or on its way.
+const weatherWaiting = {};
 function loadWeather(r, c, done) {
   const key = r.courseId + '|' + r.date;
-  if (key in weatherCache || weatherInflight.has(key)) return;
+  if (key in weatherCache) return;
+  (weatherWaiting[key] = weatherWaiting[key] || []).push(done);
+  if (weatherInflight.has(key)) return;
   weatherInflight.add(key);
   (async () => {
     try {
@@ -1162,7 +1165,8 @@ function loadWeather(r, c, done) {
       weatherCache[key] = d.hourly?.time ? { time: d.hourly.time, temp: d.hourly.temperature_2m, rain: d.hourly.precipitation_probability, code: d.hourly.weather_code, wind: d.hourly.wind_speed_10m } : null;
     } catch (e) { console.error(e); weatherCache[key] = null; } finally {
       weatherInflight.delete(key);
-      done();
+      const waiting = weatherWaiting[key] || []; delete weatherWaiting[key];
+      waiting.forEach((f) => f());
     }
   })();
 }
