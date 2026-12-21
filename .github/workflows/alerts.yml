@@ -1,4 +1,5 @@
 # Phone alerts: every 15 minutes, check the rounds and send alerts (see scripts/alerts.mjs).
+# The same job posts new feedback from the app as GitHub issues, without the sender's name.
 # Uses the same FIREBASE_SERVICE_ACCOUNT secret as the rules workflow. That service account needs
 # the "Cloud Datastore User" role on the golf-group-d0f21 project so it can read and write Firestore.
 # GitHub may run scheduled jobs a few minutes late; that's fine for these alerts.
@@ -8,6 +9,10 @@ on:
   schedule:
     - cron: '*/15 * * * *'
   workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write # feedback from the app becomes an issue
 
 concurrency:
   group: alerts
@@ -31,3 +36,4 @@ jobs:
         run: node scripts/alerts.mjs
         env:
           PROJECT: golf-group-d0f21
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

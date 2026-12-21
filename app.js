@@ -1365,7 +1365,7 @@ function screenFeedback() {
   const text = h('textarea', { rows: 6, maxlength: 2000, placeholder: 'What happened, or what would you like? For a problem, say what you tapped and what you expected.' });
   return [header('Profile', 'Send feedback', true), h('main', null,
     h('div', { class: 'card' },
-      h('div', { class: 'muted small' }, 'This goes to the organizers. Your name is included so they can follow up.'),
+      h('div', { class: 'muted small' }, "The organizers see your message and your name, so they can follow up. Your message (without your name) is also posted on the app's public GitHub page so it can be fixed, so please leave out anything private."),
       kinds,
       h('label', null, 'Your message', text),
       h('button', { class: 'btn', onClick: () => {
@@ -1388,6 +1388,7 @@ function feedbackSection() {
       h('span', { class: 'muted small' }, (f.name || 'Someone') + (f.at ? ' · ' + f.at.toDate().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ''))),
     h('div', { style: 'white-space:pre-line' }, f.text),
     f.device ? h('div', { class: 'muted small' }, f.device) : null,
+    f.issue ? h('a', { class: 'small', href: 'https://github.com/kmjaniak/tee-times-app/issues/' + f.issue, target: '_blank', rel: 'noopener' }, 'GitHub issue #' + f.issue) : null,
     h('div', { style: 'display:flex;gap:16px' },
       h('button', { class: 'smallbtn', onClick: () => safely(() => updateDoc(doc(db, 'feedback', f.id), { done: !f.done })) }, f.done ? 'Mark not done' : 'Mark done'),
       h('button', { class: 'smallbtn red', onClick: () => { if (confirm('Delete this feedback?')) safely(() => deleteDoc(doc(db, 'feedback', f.id)), 'Deleted.'); } }, 'Delete'))));
@@ -1421,6 +1422,21 @@ async function turnOffAlerts() {
   localStorage.removeItem(pushKey());
   toast('Alerts are off for this phone.');
 }
+// Which alerts a golfer wants. Saved on their profile (for all their phones); all on unless turned off.
+const ALERT_TYPES = [
+  ['waitlist', 'A spot opens up for me'],
+  ['foursomes', 'Foursomes are set or changed'],
+  ['newRound', 'A new round is posted'],
+  ['reminder', 'The evening before I play'],
+];
+function alertChoices() {
+  const prefs = me()?.alerts || {};
+  return h('div', { class: 'list' }, ALERT_TYPES.map(([key, label]) => {
+    const box = h('input', { type: 'checkbox', style: 'width:24px;min-height:24px;height:24px;flex-shrink:0;accent-color:var(--green)', checked: prefs[key] !== false });
+    box.addEventListener('change', () => safely(() => updateDoc(doc(db, 'members', S.user.uid), { ['alerts.' + key]: box.checked })));
+    return h('label', { class: 'row', style: 'flex-direction:row;font-weight:500;cursor:pointer' }, box, h('span', { class: 'grow' }, label));
+  }));
+}
 function alertsCard() {
   const box = h('div', { class: 'card' });
   const draw = () => {
@@ -1431,7 +1447,8 @@ function alertsCard() {
     else if (!S.settings.vapidPublicKey) body = [h('div', { class: 'muted' }, 'Alerts are still being set up. Check back soon.')];
     else if (Notification.permission === 'denied') body = [h('div', { class: 'muted' }, "Alerts are blocked for this app. Turn them on in your phone's Settings, under Notifications.")];
     else if (localStorage.getItem(pushKey()) === '1' && Notification.permission === 'granted') body = [
-      h('div', null, 'Alerts are on for this phone.'),
+      h('div', null, 'Alerts are on for this phone. Tell me when:'),
+      alertChoices(),
       h('button', { class: 'smallbtn', type: 'button', onClick: () => safely(async () => { await turnOffAlerts(); draw(); }) }, 'Turn off alerts')];
     else body = [
       h('div', { class: 'muted small' }, 'Get an alert when you move off the waitlist, when the foursomes are set, when a new round is posted, and the evening before you play.'),
