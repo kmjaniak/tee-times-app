@@ -1,0 +1,187 @@
+// Profile, feedback and phone alerts.
+import { signOut } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
+import {
+  addDoc, collection, deleteDoc, doc, serverTimestamp, setDoc, updateDoc
+} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
+import {
+  auth, db, h, initialsOf, isIOS, isOrganizer, isRoster, isStandalone, listedOrganizer, me, S, safely,
+  shrinkPhoto, TEE_COLOR, TEES, toast
+} from './core.js';
+import { confirmOrganizerCard } from './data.js';
+import { back, go, header, navBar, tab } from './render.js';
+
+// ---------- Profile ----------
+export function screenProfile(firstTime) {
+  // First time in: if an organizer already added this person by hand with this email, start from that.
+  const myEmail = (S.user.email || '').toLowerCase();
+  const seed = !me() && myEmail ? Object.entries(S.members).find(([u, r]) => isRoster(u) && r.email === myEmail)?.[1] : null;
+  const m = me() || seed || {};
+  const name = h('input', { autocomplete: 'name', placeholder: 'First and last name', value: m.name || '' });
+  const phone = h('input', { type: 'tel', autocomplete: 'tel', placeholder: '(555) 555-1234', value: m.phone || '' });
+  const hcp = h('input', { type: 'number', inputmode: 'decimal', step: '0.1', placeholder: 'e.g. 14.2', value: m.handicap ?? '' });
+  let tee = m.tee || 'White';
+  const teeWrap = h('div', { class: 'pills', role: 'radiogroup', 'aria-label': 'Tee box' });
+  const drawTees = () => teeWrap.replaceChildren(...TEES.map((t) => h('button', { class: 'pill' + (tee === t ? ' on' : ''), type: 'button', role: 'radio', 'aria-checked': tee === t ? 'true' : 'false', onClick: () => { tee = t; drawTees(); } },
+    h('span', { class: 'dot', style: 'background:' + TEE_COLOR[t] }), t)));
+  drawTees();
+  const others = Object.entries(S.members).filter(([u]) => u !== S.user.uid).sort((a, b) => (a[1].name || '').localeCompare(b[1].name || ''));
+  const partner = h('select', { 'aria-label': 'Usual playing partner' }, h('option', { value: '' }, 'No preference'),
+    others.map(([u, o]) => h('option', { value: u, selected: m.partner === u ? true : null }, o.name || 'Someone')));
+  let photo = m.photo || null;
+  const photoBox = h('div', { style: 'display:flex;align-items:center;gap:14px' });
+  const picker = h('input', { type: 'file', accept: 'image/*', style: 'display:none' });
+  picker.addEventListener('change', async () => {
+    const f = picker.files && picker.files[0]; picker.value = '';
+    if (!f) return;
+    try { photo = await shrinkPhoto(f); drawPhoto(); toast('Looks good. Tap Save to keep it.'); } catch (e) { toast(e.message); }
+  });
+  const drawPhoto = () => photoBox.replaceChildren(
+    photo ? h('img', { class: 'avatar lg', src: photo, alt: 'Your photo' }) : h('span', { class: 'avatar lg', 'aria-hidden': 'true' }, initialsOf(S.user.uid)),
+    h('div', { style: 'display:flex;flex-direction:column;gap:6px' },
+      h('button', { class: 'btn ghost', type: 'button', onClick: () => picker.click() }, photo ? 'Change photo' : 'Add a photo'),
+      photo ? h('button', { class: 'linkbtn', type: 'button', onClick: () => { photo = null; drawPhoto(); } }, 'Remove photo') : null));
+  drawPhoto();
+  const err = h('div', { class: 'err' });
+  const save = () => {
+    if (!name.value.trim()) { err.textContent = 'Please add your name so the group knows who you are.'; return; }
+    const v = hcp.value === '' ? null : Math.round(parseFloat(hcp.value) * 10) / 10;
+    safely(async () => {
+      await setDoc(doc(db, 'members', S.user.uid), { name: name.value.trim(), phone: phone.value.trim(), handicap: v, tee, partner: partner.value || null, photo, ...(S.user.emailVerified ? { email: (S.user.email || '').toLowerCase() } : {}) }, { merge: true });
+      if (firstTime) tab('rounds');
+    }, firstTime ? 'Welcome! Here are the upcoming rounds.' : 'Profile saved.');
+  };
+  return [header(firstTime ? 'One last step' : 'Profile', firstTime ? 'About you' : (m.name || 'You')), h('main', null,
+    h('div', { class: 'card' },
+      photoBox, picker,
+      h('label', null, 'Name', name),
+      h('label', null, 'Mobile number', phone),
+      h('div', { class: 'muted small', style: 'margin-top:-2px' }, 'Organizers use this to text the foursomes.'),
+      h('label', null, 'Handicap', hcp),
+      h('div', { style: 'font-size:14px;font-weight:600' }, 'Tee box you play from'), teeWrap,
+      firstTime ? null : h('label', null, 'Like to play with', partner),
+      firstTime ? null : h('div', { class: 'muted small', style: 'margin-top:-2px' }, "When you're both in a round, Shuffle puts you in the same group."),
+      err,
+      h('button', { class: 'btn', onClick: save }, firstTime ? 'Save and continue' : 'Save profile')),
+    firstTime ? null : alertsCard(),
+    firstTime ? null : h('button', { class: 'btn ghost', onClick: () => go('help') }, 'How it works'),
+    firstTime ? null : h('button', { class: 'btn ghost', onClick: () => go('feedback') }, 'Send feedback or report a problem'),
+    !firstTime && !isStandalone() ? h('button', { class: 'btn ghost', onClick: () => go('install') }, 'Add this app to your Home Screen') : null,
+    !firstTime && isOrganizer() ? h('button', { class: 'btn ghost', onClick: () => go('organizers') }, 'Organizer tools') : null,
+    !firstTime && listedOrganizer() && !isOrganizer() ? confirmOrganizerCard() : null,
+    !firstTime ? h('div', { class: 'muted small', style: 'text-align:center' }, 'Signed in as ' + (S.user.email || '')) : null,
+    h('button', { class: 'btn quiet', onClick: () => signOut(auth) }, 'Sign out')), firstTime ? null : navBar('profile')];
+}
+
+// Organizer tools: a short menu, and each part on its own page so nothing is buried.
+export const ORG_SECTIONS = [
+  ['requests', 'Join requests'],
+  ['feedback', 'Feedback'],
+  ['invites', 'Invite golfers'],
+  ['organizers', 'Organizers'],
+  ['settings', 'Group settings'],
+];
+// ---------- Feedback ----------
+// Anyone in the group can send an idea, a problem or anything else. Organizers read them in Organizer tools.
+const FEEDBACK_KINDS = [['bug', 'Something is broken'], ['idea', 'An idea or request'], ['other', 'Something else']];
+export function screenFeedback() {
+  let kind = 'bug';
+  const kinds = h('div', { class: 'pills', role: 'radiogroup', 'aria-label': 'What kind of feedback' });
+  const drawKinds = () => kinds.replaceChildren(...FEEDBACK_KINDS.map(([k, label]) => h('button', { class: 'pill' + (kind === k ? ' on' : ''), type: 'button', role: 'radio', 'aria-checked': kind === k ? 'true' : 'false', onClick: () => { kind = k; drawKinds(); } }, label)));
+  drawKinds();
+  const text = h('textarea', { rows: 6, maxlength: 2000, placeholder: 'What happened, or what would you like? For a problem, say what you tapped and what you expected.' });
+  return [header('Profile', 'Send feedback', true), h('main', null,
+    h('div', { class: 'card' },
+      h('div', { class: 'muted small' }, "The organizers see your message and your name, so they can follow up. Your message (without your name) is also posted on the app's public GitHub page so it can be fixed, so please leave out anything private."),
+      kinds,
+      h('label', null, 'Your message', text),
+      h('button', { class: 'btn', onClick: () => {
+        const t = text.value.trim();
+        if (!t) { toast('Type a message first.'); return; }
+        safely(async () => {
+          await addDoc(collection(db, 'feedback'), { uid: S.user.uid, name: me()?.name || '', kind, text: t, at: serverTimestamp(),
+            device: (isIOS() ? 'iPhone' : /android/i.test(navigator.userAgent) ? 'Android' : 'Computer') + (isStandalone() ? ', Home Screen app' : ', browser') });
+          back();
+        }, 'Thanks! The organizers will see it.');
+      } }, 'Send'))) ];
+}
+export function feedbackSection() {
+  if (!S.feedback.length) return h('div', { class: 'card' }, h('div', { class: 'muted' }, 'No feedback yet. Golfers send it from the Profile tab.'));
+  const label = Object.fromEntries(FEEDBACK_KINDS.map(([k, l]) => [k, { bug: 'Problem', idea: 'Idea', other: 'Other' }[k]]));
+  return S.feedback.map((f) => h('div', { class: 'card', style: f.done ? 'opacity:.65' : '' },
+    h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' },
+      h('span', { class: 'badge' + (f.kind === 'bug' ? ' warn' : '') }, label[f.kind] || 'Other'),
+      f.done ? h('span', { class: 'badge closed' }, 'Done') : null,
+      h('span', { class: 'muted small' }, (f.name || 'Someone') + (f.at ? ' · ' + f.at.toDate().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ''))),
+    h('div', { style: 'white-space:pre-line' }, f.text),
+    f.device ? h('div', { class: 'muted small' }, f.device) : null,
+    f.issue ? h('a', { class: 'small', href: 'https://github.com/kmjaniak/tee-times-app/issues/' + f.issue, target: '_blank', rel: 'noopener' }, 'GitHub issue #' + f.issue) : null,
+    h('div', { style: 'display:flex;gap:16px' },
+      h('button', { class: 'smallbtn', onClick: () => safely(() => updateDoc(doc(db, 'feedback', f.id), { done: !f.done })) }, f.done ? 'Mark not done' : 'Mark done'),
+      h('button', { class: 'smallbtn red', onClick: () => { if (confirm('Delete this feedback?')) safely(() => deleteDoc(doc(db, 'feedback', f.id)), 'Deleted.'); } }, 'Delete'))));
+}
+
+// ---------- Phone alerts ----------
+// A golfer turns alerts on for each phone. The phone gives us a private push address, saved under their
+// account; a scheduled job on GitHub checks the rounds every 15 minutes and sends alerts when:
+// you move off the waitlist, the foursomes are set or change, a new round is posted, and the evening before you play.
+export const pushKey = () => 'pushOn:' + S.user.uid;
+const b64ToBytes = (b64) => { const s = atob((b64 + '='.repeat((4 - b64.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(s, (c) => c.charCodeAt(0)); };
+async function deviceId(endpoint) {
+  const hash = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(endpoint));
+  return btoa(String.fromCharCode(...new Uint8Array(hash))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+export async function turnOnAlerts() {
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') { toast(perm === 'denied' ? 'Alerts are blocked. Turn them on for Tee Times in your phone\'s Settings, then try again.' : 'Alerts are still off.'); return false; }
+  const reg = await navigator.serviceWorker.ready;
+  const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(S.settings.vapidPublicKey) });
+  const json = sub.toJSON();
+  await setDoc(doc(db, 'pushDevices', await deviceId(json.endpoint)), { uid: S.user.uid, sub: { endpoint: json.endpoint, keys: json.keys }, at: serverTimestamp() });
+  localStorage.setItem(pushKey(), '1');
+  toast("Alerts are on. You'll hear about waitlist spots, foursomes, new rounds, and the day before you play.");
+  return true;
+}
+async function turnOffAlerts() {
+  const reg = await navigator.serviceWorker.ready;
+  const sub = await reg.pushManager.getSubscription();
+  if (sub) { await deleteDoc(doc(db, 'pushDevices', await deviceId(sub.endpoint))).catch(() => {}); await sub.unsubscribe(); }
+  localStorage.removeItem(pushKey());
+  toast('Alerts are off for this phone.');
+}
+// Which alerts a golfer wants. Saved on their profile (for all their phones); all on unless turned off.
+const ALERT_TYPES = [
+  ['waitlist', 'A spot opens up for me'],
+  ['foursomes', 'Foursomes are set or changed'],
+  ['newRound', 'A new round is posted'],
+  ['reminder', 'The evening before I play'],
+  ['nudge', 'The waitlist reaches 3 (organizers only)'],
+];
+function alertChoices() {
+  const prefs = me()?.alerts || {};
+  return h('div', { class: 'list' }, ALERT_TYPES.filter(([key]) => key !== 'nudge' || isOrganizer()).map(([key, label]) => {
+    const box = h('input', { type: 'checkbox', style: 'width:24px;min-height:24px;height:24px;flex-shrink:0;accent-color:var(--green)', checked: prefs[key] !== false });
+    box.addEventListener('change', () => safely(() => updateDoc(doc(db, 'members', S.user.uid), { ['alerts.' + key]: box.checked })));
+    return h('label', { class: 'row', style: 'flex-direction:row;font-weight:500;cursor:pointer' }, box, h('span', { class: 'grow' }, label));
+  }));
+}
+function alertsCard() {
+  const box = h('div', { class: 'card' });
+  const draw = () => {
+    const can = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+    let body;
+    if (!can && isIOS() && !isStandalone()) body = [h('div', null, 'To get alerts on an iPhone, add this app to your Home Screen first, open it from there, and turn alerts on here.')];
+    else if (!can) body = [h('div', { class: 'muted' }, "This browser can't show alerts. Try the app on your phone.")];
+    else if (!S.settings.vapidPublicKey) body = [h('div', { class: 'muted' }, 'Alerts are still being set up. Check back soon.')];
+    else if (Notification.permission === 'denied') body = [h('div', { class: 'muted' }, "Alerts are blocked for this app. Turn them on in your phone's Settings, under Notifications.")];
+    else if (localStorage.getItem(pushKey()) === '1' && Notification.permission === 'granted') body = [
+      h('div', null, 'Alerts are on for this phone. Tell me when:'),
+      alertChoices(),
+      h('button', { class: 'smallbtn', type: 'button', onClick: () => safely(async () => { await turnOffAlerts(); draw(); }) }, 'Turn off alerts')];
+    else body = [
+      h('div', { class: 'muted small' }, 'Get an alert when you move off the waitlist, when the foursomes are set, when a new round is posted, and the evening before you play.'),
+      h('button', { class: 'btn ghost', type: 'button', onClick: () => safely(async () => { await turnOnAlerts(); draw(); }) }, 'Turn on alerts')];
+    box.replaceChildren(h('div', { class: 'title' }, 'Phone alerts'), ...body);
+  };
+  draw();
+  return box;
+}

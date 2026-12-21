@@ -1,0 +1,190 @@
+// Scores, standings, handicaps and past rounds.
+import {
+  collection, doc, getDocs, limit, orderBy, query, serverTimestamp, updateDoc, where, writeBatch
+} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
+import { splitSignups } from '../logic.js';
+import {
+  avatar, courseName, db, firstOf, fmtDay, fmtHcp, fmtTime, friendlyError, h, hcpRaw, isGuest, isOrganizer,
+  nameOf, S, safely, teeOf, toast, todayStr
+} from './core.js';
+import { roundState } from './data.js';
+import { back, go, header, render } from './render.js';
+import { teeFor } from './courses.js';
+import { infoBtn } from './help.js';
+import { currentGroups } from './pairings.js';
+import { hasMap, holeMapsButton } from './holes.js';
+
+// ---------- Scores and standings ----------
+// After a round, golfers enter their own score (organizers can enter anyone's). Scores are kept per round
+// in rounds/{id}/scores/{uid}, with the golfer's handicap at the time, so standings can show net scores.
+// The app also estimates a handicap from recent scores, using each course's tee ratings from the open
+// course database (looked up automatically) and the World Handicap System's "best of your last 20" table.
+const scoresOf = (rid) => S.scores[rid] || {};
+async function loadScores(rid) {
+  const ss = await getDocs(collection(db, 'rounds', rid, 'scores'));
+  const out = {}; ss.forEach((d) => { out[d.id] = d.data(); });
+  S.scores[rid] = out;
+  return out;
+}
+// The round and who played, whether it's an upcoming (today's) round or a past one.
+export function roundForScores(id) {
+  const live = S.rounds.find((x) => x.id === id);
+  if (live) { const st = roundState(live); return { r: live, playing: st.playing, st }; }
+  const p = S.past?.rounds.find((x) => x.r.id === id);
+  if (!p) return null;
+  const spots = (p.r.teeTimes || []).length * 4;
+  const { playing, waiting } = splitSignups(p.signups, spots);
+  return { r: p.r, playing, st: { spots, playing, waiting, inRound: playing.includes(S.user.uid), onWait: false, full: playing.length >= spots } };
+}
+export const canScore = (r) => r.date <= todayStr();
+export function screenScores() {
+  const info = roundForScores(S.params.id);
+  if (!info) return [header('Scores', 'Not found', true), h('main', null, h('div', { class: 'card' }, 'This round was removed.'))];
+  const { r, playing, st } = info;
+  if (!S.scores[r.id]) { loadScores(r.id).then(() => { if (S.screen === 'scores') render(true); }, (e) => { console.error(e); toast(friendlyError(e)); }); return [header('Scores', courseName(r.courseId), true), h('main', null, h('div', { class: 'center' }, 'Loading…'))]; }
+  const org = isOrganizer(), uid = S.user.uid, have = scoresOf(r.id);
+  const order = currentGroups(r, st).flatMap((g) => g.players);
+  const people = order.filter((u) => org || u === uid);
+  const inputs = {};
+  const rows = people.map((u) => {
+    const inp = h('input', { type: 'number', inputmode: 'numeric', min: 18, max: 200, step: 1, placeholder: '–', value: have[u]?.gross ?? '', 'aria-label': 'Score for ' + nameOf(u), style: 'width:96px;flex-shrink:0;text-align:center' });
+    inputs[u] = inp;
+    return h('div', { class: 'row' }, avatar(u), h('span', { class: 'grow', style: u === uid ? 'font-weight:700' : '' }, nameOf(u), isGuest(u) ? h('span', { class: 'muted small' }, ' (guest)') : null), inp);
+  });
+  const others = org ? [] : order.filter((u) => u !== uid && have[u]);
+  return [header('Scores', fmtDay(r.date) + ' · ' + courseName(r.courseId), true), h('main', null,
+    !playing.includes(uid) && !org ? h('div', { class: 'card' }, h('div', { class: 'muted' }, "You weren't in this round, so there's no score to enter.")) : null,
+    people.length ? [h('div', { class: 'muted small' }, org ? 'Enter 18-hole scores (the total strokes). Leave a box empty if you don\'t know it.' : 'Your 18-hole score: the total strokes.'),
+      h('div', { class: 'list' }, rows),
+      playing.includes(uid) ? holeMapsButton(r.courseId, r.id, 'Enter my score hole by hole') : null,
+      h('button', { class: 'btn', onClick: () => {
+        const b = writeBatch(db); let n = 0, bad = '';
+        for (const [u, inp] of Object.entries(inputs)) {
+          const v = inp.value.trim();
+          if (v === '') { if (have[u]) { b.delete(doc(db, 'rounds', r.id, 'scores', u)); n++; } continue; }
+          const g = Number(v);
+          if (!Number.isInteger(g) || g < 18 || g > 200) { bad = nameOf(u); break; }
+          if (have[u]?.gross === g) continue;
+          const hv = parseFloat(hcpRaw(u));
+          b.set(doc(db, 'rounds', r.id, 'scores', u), { gross: g, hcp: isNaN(hv) ? null : hv, by: uid, at: serverTimestamp() }); n++;
+        }
+        if (bad) { toast('Check the score for ' + bad + ': it should be a whole number between 18 and 200.'); return; }
+        if (!n) { back(); return; }
+        safely(async () => { await b.commit(); await loadScores(r.id); S.standings = null; back(); }, n === 1 ? 'Score saved.' : 'Scores saved.');
+      } }, 'Save')] : null,
+    others.length ? [h('h2', null, 'Other scores'), h('div', { class: 'list' }, others.map((u) => h('div', { class: 'row' }, avatar(u), h('span', { class: 'grow' }, nameOf(u)), h('b', null, have[u].gross))))] : null)];
+}
+// A one-line summary of a round's scores, lowest first.
+function scoresSummary(rid) {
+  const sc = Object.entries(scoresOf(rid)).sort((a, b) => a[1].gross - b[1].gross);
+  return sc.length ? sc.map(([u, x]) => firstOf(u) + ' ' + x.gross).join(', ') : '';
+}
+
+// Score differential for one round, if the course has a rating and slope.
+// Score differential, using the course database's rating and slope for the tees the golfer plays
+// (the tee color on their profile). Null if the course has no tee data.
+function differential(r, gross, uid) {
+  const t = teeFor(S.courses[r.courseId], uid);
+  return t ? Math.round((113 / t.slope) * (gross - t.rating) * 10) / 10 : null;
+}
+// World Handicap System: average of the best differentials from the most recent 20, with the
+// adjustments it uses for fewer than 20 scores. Needs at least 3.
+const WHS = { 3: [1, -2], 4: [1, -1], 5: [1, 0], 6: [2, -1], 7: [2, 0], 8: [2, 0], 9: [3, 0], 10: [3, 0], 11: [3, 0], 12: [4, 0], 13: [4, 0], 14: [4, 0], 15: [5, 0], 16: [5, 0], 17: [6, 0], 18: [6, 0], 19: [7, 0], 20: [8, 0] };
+function handicapEstimate(diffs) {
+  const recent = diffs.slice(0, 20);
+  const rule = WHS[recent.length];
+  if (!rule) return null;
+  const best = recent.slice().sort((a, b) => a - b).slice(0, rule[0]);
+  return Math.round((best.reduce((a, b) => a + b, 0) / best.length + rule[1]) * 10) / 10;
+}
+// Loads a year of rounds and their scores for the standings page.
+async function loadStandings() {
+  S.standings = { loading: true }; render(true);
+  try {
+    const d = new Date(); d.setFullYear(d.getFullYear() - 1);
+    const from = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    const snap = await getDocs(query(collection(db, 'rounds'), where('date', '>=', from), where('date', '<=', todayStr()), orderBy('date', 'desc')));
+    const rounds = await Promise.all(snap.docs.map(async (x) => { const r = { id: x.id, ...x.data() }; return { r, scores: await loadScores(r.id) }; }));
+    S.standings = { loading: false, rounds };
+  } catch (e) { console.error(e); S.standings = { loading: false, rounds: [], error: true }; }
+  if (S.screen === 'standings') render(true);
+}
+export function screenStandings() {
+  if (!S.standings) { setTimeout(loadStandings, 0); return [header('This year', 'Standings', true), h('main', null, h('div', { class: 'center' }, 'Loading…'))]; }
+  if (S.standings.loading) return [header('This year', 'Standings', true), h('main', null, h('div', { class: 'center' }, 'Loading…'))];
+  const year = String(new Date().getFullYear());
+  const per = {}; // uid -> { gross: [], net: [], diffs: [] (newest first) }
+  for (const { r, scores } of S.standings.rounds) for (const [u, x] of Object.entries(scores)) {
+    if (isGuest(u) || !S.members[u]) continue;
+    const p = per[u] ||= { gross: [], net: [], diffs: [] };
+    const dv = differential(r, x.gross, u); if (dv != null) p.diffs.push(dv);
+    if (r.date.startsWith(year)) { p.gross.push(x.gross); if (x.hcp != null) p.net.push(x.gross - x.hcp); }
+  }
+  const avg = (xs) => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
+  const table = Object.entries(per).filter(([, p]) => p.gross.length).map(([u, p]) => ({ u, n: p.gross.length, best: Math.min(...p.gross), avgGross: avg(p.gross), avgNet: avg(p.net), est: handicapEstimate(p.diffs) }))
+    .sort((a, b) => (a.avgNet ?? a.avgGross + 100) - (b.avgNet ?? b.avgGross + 100));
+  const mine = per[S.user.uid], myEst = mine ? handicapEstimate(mine.diffs) : null;
+  return [header(year, 'Standings', true), h('main', null,
+    S.standings.error ? h('div', { class: 'card' }, "Couldn't load scores. Check your connection and try again.") : null,
+    table.length ? [
+      h('div', { class: 'muted small' }, 'Ranked by average net score this year (score minus handicap at the time). Enter scores from Past rounds.'),
+      h('div', { class: 'list' }, table.map((t, i) => h('div', { class: 'row' },
+        h('b', { style: 'width:24px;text-align:right;flex-shrink:0' }, i + 1),
+        avatar(t.u),
+        h('div', { class: 'grow' }, h('div', { style: 'font-weight:' + (t.u === S.user.uid ? 700 : 600) }, nameOf(t.u)),
+          h('div', { class: 'muted small' }, t.n + (t.n === 1 ? ' round' : ' rounds') + ' · best ' + t.best + ' · avg ' + t.avgGross.toFixed(1) + (t.est != null ? ' · est. hcp ' + t.est.toFixed(1) : ''))),
+        h('div', { style: 'text-align:right' }, h('div', { style: 'font-weight:700' }, t.avgNet != null ? t.avgNet.toFixed(1) : '–'), h('div', { class: 'muted small' }, 'net')))))]
+      : h('div', { class: 'card' }, h('div', { class: 'muted' }, 'No scores yet this year. After a round, enter scores from Past rounds.')),
+    myEst != null ? h('div', { class: 'card' },
+      h('div', { class: 'title', style: 'display:flex;align-items:center;gap:6px' }, 'Your estimated handicap: ' + myEst.toFixed(1), infoBtn('handicap')),
+      h('div', { class: 'muted small' }, 'Worked out from your last ' + Math.min(20, mine.diffs.length) + ' scores here, the official way, using each course\'s rating and slope for your ' + teeOf(S.user.uid).toLowerCase() + ' tees. Your handicap app may differ, since it sees rounds you play elsewhere. Your profile says ' + fmtHcp(S.user.uid) + '.'),
+      h('button', { class: 'linkbtn', onClick: () => safely(() => updateDoc(doc(db, 'members', S.user.uid), { handicap: myEst }), 'Handicap updated to ' + myEst.toFixed(1) + '.') }, 'Use ' + myEst.toFixed(1) + ' on my profile'))
+      : (mine && mine.gross.length ? h('div', { class: 'muted small' }, 'Handicap estimates appear after 3 scores at courses the open course database has tee ratings for.') : null),
+    h('button', { class: 'btn quiet', onClick: () => loadStandings() }, 'Refresh'))];
+}
+
+// ---------- Past rounds ----------
+// Loaded when opened (not kept live): the last 20 rounds, who played, and the foursomes.
+async function loadPast() {
+  S.past = { loading: true, rounds: [] }; render(true);
+  try {
+    const snap = await getDocs(query(collection(db, 'rounds'), where('date', '<', todayStr()), orderBy('date', 'desc'), limit(20)));
+    const rounds = await Promise.all(snap.docs.map(async (d) => {
+      const r = { id: d.id, ...d.data() };
+      const ss = await getDocs(query(collection(db, 'rounds', d.id, 'signups'), orderBy('createdAt')));
+      const signups = ss.docs.map((x) => {
+        const data = x.data();
+        if (isGuest(x.id)) S.guests[x.id] = { name: data.name, handicap: data.handicap, tee: data.tee, host: data.host, phone: data.phone || '' };
+        return { uid: x.id, at: data.createdAt ? data.createdAt.toMillis() : 0 };
+      });
+      await loadScores(d.id).catch(() => {});
+      return { r, signups };
+    }));
+    S.past = { loading: false, rounds };
+  } catch (e) { console.error(e); S.past = { loading: false, rounds: [], error: true }; }
+  if (S.screen === 'history') render(true);
+}
+export function screenHistory() {
+  if (!S.past) { setTimeout(loadPast, 0); return [header('History', 'Past rounds', true), h('main', null, h('div', { class: 'center' }, 'Loading…'))]; }
+  const p = S.past;
+  if (p.loading) return [header('History', 'Past rounds', true), h('main', null, h('div', { class: 'center' }, 'Loading…'))];
+  const cards = p.rounds.map(({ r, signups }) => {
+    const spots = (r.teeTimes || []).length * 4;
+    const { playing, waiting } = splitSignups(signups, spots);
+    const st = { spots, playing, waiting, inRound: playing.includes(S.user.uid), onWait: false, full: playing.length >= spots };
+    const groups = currentGroups(r, st).filter((g) => g.players.length);
+    return h('div', { class: 'card' },
+      h('div', { class: 'title' }, fmtDay(r.date, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) + ' · ' + courseName(r.courseId)),
+      st.inRound ? h('div', null, h('span', { class: 'badge in' }, 'You played')) : null,
+      groups.length ? groups.map((g) => h('div', { class: 'muted' }, h('b', { style: 'color:var(--ink)' }, fmtTime(g.time) + ': '), g.players.map(nameOf).join(', ')))
+        : h('div', { class: 'muted' }, 'Nobody signed up.'),
+      scoresSummary(r.id) ? h('div', null, h('b', null, 'Scores: '), scoresSummary(r.id)) : null,
+      (st.inRound || isOrganizer()) && playing.length ? h('button', { class: 'smallbtn', style: 'align-self:flex-start', onClick: () => go('scores', { id: r.id }) },
+        isOrganizer() ? 'Enter scores' : (scoresOf(r.id)[S.user.uid] ? 'Change my score' : 'Enter my score')) : null,
+      st.inRound && hasMap(r.courseId) ? h('button', { class: 'smallbtn', style: 'align-self:flex-start', onClick: () => go('hole', { course: r.courseId, n: 1, round: r.id }) }, 'Hole by hole') : null);
+  });
+  return [header('History', 'Past rounds', true), h('main', null,
+    p.error ? h('div', { class: 'card' }, "Couldn't load past rounds. Check your connection and try again.") : null,
+    cards.length ? cards : (p.error ? null : h('div', { class: 'card' }, h('div', { class: 'muted' }, 'No past rounds yet.'))),
+    h('button', { class: 'btn quiet', onClick: () => loadPast() }, 'Refresh'))];
+}
