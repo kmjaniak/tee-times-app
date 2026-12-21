@@ -69,11 +69,11 @@ const svgIcon = (d) => {
 const TEES = ['Black', 'Blue', 'White', 'Gold', 'Red'];
 const TEE_COLOR = { Black: '#1B1B1B', Blue: '#2B5FAA', White: '#FFFFFF', Gold: '#C9A227', Red: '#B3261E' };
 const S = {
-  user: null, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], signups: {}, maybes: {}, guests: {}, past: null, gate: {}, requests: [], myRequest: undefined, invites: [], linkInvites: [], feedback: [], myInvite: undefined, claiming: false,
+  user: null, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], signups: {}, maybes: {}, scores: {}, standings: null, guests: {}, past: null, gate: {}, requests: [], myRequest: undefined, invites: [], linkInvites: [], feedback: [], myInvite: undefined, claiming: false,
   screen: 'rounds', params: {}, history: [], pick: null, installPrompt: null
 };
 let unsubs = [], signupUnsubs = {}, maybeUnsubs = {};
-const FORM_SCREENS = new Set(['feedback', 'editGolfer', 'profile', 'editRound', 'editCourse', 'setup', 'guest', 'pending']);
+const FORM_SCREENS = new Set(['scores', 'feedback', 'editGolfer', 'profile', 'editRound', 'editCourse', 'setup', 'guest', 'pending']);
 // Organizer tools pages with text boxes are protected too; the menu, requests and golfer list update live.
 const isFormScreen = () => FORM_SCREENS.has(S.screen) || (S.screen === 'organizers' && ['invites', 'organizers', 'settings'].includes(S.params.section));
 
@@ -205,7 +205,7 @@ onAuthStateChanged(auth, (user) => {
   unsubs.forEach((u) => u()); unsubs = [];
   Object.values(signupUnsubs).forEach((u) => u()); signupUnsubs = {};
   Object.values(maybeUnsubs).forEach((u) => u()); maybeUnsubs = {};
-  Object.assign(S, { user, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], roundsLoaded: false, signups: {}, maybes: {}, guests: {}, past: null, history: [], screen: 'rounds', params: {},
+  Object.assign(S, { user, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], roundsLoaded: false, signups: {}, maybes: {}, scores: {}, standings: null, guests: {}, past: null, history: [], screen: 'rounds', params: {},
     gate: { access: undefined, self: undefined, settingsDenied: false, started: false }, requests: [], myRequest: undefined, invites: [], linkInvites: [], feedback: [], myInvite: undefined, claiming: false });
   if (!user) { render(true); return; }
   render(true);
@@ -376,6 +376,8 @@ function route() {
     case 'install': return screenInstall();
     case 'history': return screenHistory();
     case 'feedback': return screenFeedback();
+    case 'scores': return screenScores();
+    case 'standings': return screenStandings();
     default: return screenRounds();
   }
 }
@@ -751,7 +753,9 @@ function screenRounds() {
     newsBox,
     cards.length ? cards : h('div', { class: 'card' }, h('div', { class: 'muted' }, isOrganizer() ? 'No rounds yet. Add one below once you have tee times booked.' : 'No rounds posted yet. Your organizer will add them here.')),
     isOrganizer() ? h('button', { class: 'btn dashed', onClick: () => go('editRound', {}) }, '+ New round') : null,
-    h('button', { class: 'linkbtn', style: 'text-align:center', onClick: () => { S.past = null; go('history'); } }, 'Past rounds')), navBar('rounds')];
+    h('div', { style: 'display:flex;justify-content:center;gap:28px' },
+      h('button', { class: 'linkbtn', onClick: () => { S.past = null; go('history'); } }, 'Past rounds'),
+      h('button', { class: 'linkbtn', onClick: () => { S.standings = null; go('standings'); } }, 'Standings'))), navBar('rounds')];
 }
 
 // The organizer to contact about a round: whoever posted it if they have a phone, otherwise any organizer with one.
@@ -830,12 +834,18 @@ function screenRound() {
     if (confirm(msg)) leave(r, uid);
   } }, st.inRound ? 'Drop out of this round' : 'Leave the waitlist');
 
+  // Organizers: a long waitlist means it may be worth booking another tee time.
+  const nudge = org && st.waiting.length >= 3 ? h('div', { class: 'notice', style: 'display:flex;gap:10px;align-items:center' },
+    h('div', { class: 'grow' }, st.waiting.length + ' people are on the waitlist. Book another tee time?'),
+    h('button', { class: 'smallbtn', onClick: () => go('editRound', { id: r.id }) }, 'Add a tee time')) : null;
   return [header(fmtDay(r.date, { weekday: 'long', month: 'short', day: 'numeric' }), courseName(r.courseId), true, menu), h('main', null,
     status,
+    nudge,
     closedNote,
     pairingsSection(r, st),
     h('h2', null, 'Details'),
     h('div', { class: 'card' },
+      weatherLine(r, myTime(r, st) || (r.teeTimes || [])[0] || '08:00'),
       h('div', null, 'Tee times: ' + (r.teeTimes || []).map(fmtTime).join(', ')),
       h('div', { class: 'muted' }, (closed ? 'Sign-ups closed ' : 'Sign-ups close ') + fmtDeadline(r.deadline)),
       r.notes ? h('div', { style: 'white-space:pre-line' }, r.notes) : null,
@@ -850,6 +860,7 @@ function screenRound() {
     st.waiting.length ? [h('h2', null, 'Waitlist (moves up automatically)'), h('div', { class: 'list' }, st.waiting.map((u, i) => personRow(u, '#' + (i + 1))))] : null,
     maybes.length ? [h('h2', null, 'Maybe'), h('div', { class: 'list' }, maybes.map((u) => h('div', { class: 'row' }, avatar(u), h('span', { class: 'grow', style: u === uid ? 'font-weight:700' : '' }, nameOf(u)))))] : null,
     !closed || org ? h('button', { class: 'btn ghost', onClick: () => go('guest', { id: r.id }) }, '+ Bring a guest') : null,
+    canScore(r) && (st.inRound || org) && st.playing.length ? h('button', { class: 'btn', onClick: () => go('scores', { id: r.id }) }, org ? 'Enter scores' : 'Enter my score') : null,
     leaveBtn,
     org ? h('button', { class: 'btn quiet', onClick: () => roundMenu(r, st) }, 'Organizer menu: edit, add a golfer, delete') : null,
     S.pick ? swapBar(r, st) : null)];
@@ -866,7 +877,7 @@ function roundMenu(r, st) {
       if (!confirm('Delete this round and all its sign-ups? This cannot be undone.')) return;
       await safely(async () => {
         const b = writeBatch(db);
-        for (const sub of ['signups', 'maybes']) (await getDocs(collection(db, 'rounds', r.id, sub))).forEach((d) => b.delete(d.ref));
+        for (const sub of ['signups', 'maybes', 'scores']) (await getDocs(collection(db, 'rounds', r.id, sub))).forEach((d) => b.delete(d.ref));
         b.delete(doc(db, 'rounds', r.id)); await b.commit();
         tab('rounds');
       }, 'Round deleted.');
@@ -896,6 +907,55 @@ async function leave(r, uid) {
 async function setMaybe(r, on) {
   const ref = doc(db, 'rounds', r.id, 'maybes', S.user.uid);
   await safely(() => on ? setDoc(ref, { createdAt: serverTimestamp() }) : deleteDoc(ref), on ? "Marked as maybe. This doesn't hold a spot: tap I'm in when you know." : 'Maybe removed.');
+}
+
+// ---------- Weather ----------
+// The forecast for the tee time, from Open-Meteo (free, no key). Forecasts go about 16 days ahead.
+// A course's map position comes from Google when it was picked in course search; otherwise the town in
+// its address is looked up once (and an organizer's phone saves the result on the course).
+const STATES = { AL: 'Alabama', AK: 'Alaska', AZ: 'Arizona', AR: 'Arkansas', CA: 'California', CO: 'Colorado', CT: 'Connecticut', DE: 'Delaware', FL: 'Florida', GA: 'Georgia', HI: 'Hawaii', ID: 'Idaho', IL: 'Illinois', IN: 'Indiana', IA: 'Iowa', KS: 'Kansas', KY: 'Kentucky', LA: 'Louisiana', ME: 'Maine', MD: 'Maryland', MA: 'Massachusetts', MI: 'Michigan', MN: 'Minnesota', MS: 'Mississippi', MO: 'Missouri', MT: 'Montana', NE: 'Nebraska', NV: 'Nevada', NH: 'New Hampshire', NJ: 'New Jersey', NM: 'New Mexico', NY: 'New York', NC: 'North Carolina', ND: 'North Dakota', OH: 'Ohio', OK: 'Oklahoma', OR: 'Oregon', PA: 'Pennsylvania', RI: 'Rhode Island', SC: 'South Carolina', SD: 'South Dakota', TN: 'Tennessee', TX: 'Texas', UT: 'Utah', VT: 'Vermont', VA: 'Virginia', WA: 'Washington', WV: 'West Virginia', WI: 'Wisconsin', WY: 'Wyoming', DC: 'District of Columbia' };
+const WX = [[0, '☀️', 'Clear'], [2, '⛅', 'Partly cloudy'], [3, '☁️', 'Cloudy'], [48, '🌫️', 'Fog'], [57, '🌦️', 'Drizzle'], [67, '🌧️', 'Rain'], [77, '🌨️', 'Snow'], [82, '🌧️', 'Showers'], [86, '🌨️', 'Snow showers'], [99, '⛈️', 'Thunderstorms']];
+const wxLabel = (code) => WX.find(([max]) => code <= max) || WX[WX.length - 1];
+const weatherCache = {}, weatherInflight = new Set();
+async function coursePosition(c) {
+  if (c.lat != null && c.lng != null) return { lat: c.lat, lng: c.lng };
+  const parts = (c.address || '').split(',').map((x) => x.trim()).filter(Boolean);
+  const st = parts.length >= 2 ? (parts[parts.length - 1].match(/\b([A-Z]{2})\b/) || [])[1] : null;
+  const town = st ? parts[parts.length - 2] : parts[parts.length - 1];
+  if (!town) return null;
+  const res = await (await fetch('https://geocoding-api.open-meteo.com/v1/search?count=10&language=en&format=json&countryCode=US&name=' + encodeURIComponent(town))).json();
+  const hit = (res.results || []).find((x) => !st || x.admin1 === STATES[st]) || (res.results || [])[0];
+  if (!hit) return null;
+  if (isOrganizer()) updateDoc(doc(db, 'courses', c.id), { lat: hit.latitude, lng: hit.longitude }).catch(() => {});
+  return { lat: hit.latitude, lng: hit.longitude };
+}
+function weatherLine(r, time) {
+  const c = S.courses[r.courseId];
+  const days = (parseDay(r.date) - parseDay(todayStr())) / 864e5;
+  if (!c || days < 0 || days > 15) return null;
+  const key = r.courseId + '|' + r.date + '|' + time;
+  const box = h('div', { class: 'muted', 'aria-live': 'polite' });
+  const show = (w) => box.replaceChildren(w ? (w.icon + ' ' + w.temp + '°F · ' + w.label + ' · ' + w.rain + '% chance of rain · wind ' + w.wind + ' mph at ' + fmtTime(time)) : '');
+  if (key in weatherCache) { show(weatherCache[key]); return box; }
+  if (weatherInflight.has(key)) return box;
+  weatherInflight.add(key);
+  (async () => {
+    try {
+      const pos = await coursePosition(c);
+      if (!pos) { weatherCache[key] = null; return; }
+      const url = 'https://api.open-meteo.com/v1/forecast?latitude=' + pos.lat + '&longitude=' + pos.lng
+        + '&hourly=temperature_2m,precipitation_probability,weather_code,wind_speed_10m&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&start_date=' + r.date + '&end_date=' + r.date;
+      const d = await (await fetch(url)).json();
+      const i = (d.hourly?.time || []).indexOf(r.date + 'T' + time.slice(0, 2) + ':00');
+      if (i < 0) { weatherCache[key] = null; return; }
+      const [, icon, label] = wxLabel(d.hourly.weather_code[i]);
+      weatherCache[key] = { icon, label, temp: Math.round(d.hourly.temperature_2m[i]), rain: d.hourly.precipitation_probability[i] ?? 0, wind: Math.round(d.hourly.wind_speed_10m[i]) };
+    } catch (e) { console.error(e); weatherCache[key] = null; } finally {
+      weatherInflight.delete(key);
+      if (box.isConnected) show(weatherCache[key]); else if (S.screen === 'round') render();
+    }
+  })();
+  return box;
 }
 
 // ---------- Add to calendar ----------
@@ -1168,6 +1228,133 @@ function upcomingAt(courseId) {
   }))];
 }
 
+// ---------- Scores and standings ----------
+// After a round, golfers enter their own score (organizers can enter anyone's). Scores are kept per round
+// in rounds/{id}/scores/{uid}, with the golfer's handicap at the time, so standings can show net scores.
+// With a course rating and slope on the course, the app also estimates a handicap from recent scores,
+// using the World Handicap System's "best of your last 20" table.
+const scoresOf = (rid) => S.scores[rid] || {};
+async function loadScores(rid) {
+  const ss = await getDocs(collection(db, 'rounds', rid, 'scores'));
+  const out = {}; ss.forEach((d) => { out[d.id] = d.data(); });
+  S.scores[rid] = out;
+  return out;
+}
+// The round and who played, whether it's an upcoming (today's) round or a past one.
+function roundForScores(id) {
+  const live = S.rounds.find((x) => x.id === id);
+  if (live) { const st = roundState(live); return { r: live, playing: st.playing, st }; }
+  const p = S.past?.rounds.find((x) => x.r.id === id);
+  if (!p) return null;
+  const spots = (p.r.teeTimes || []).length * 4;
+  const { playing, waiting } = splitSignups(p.signups, spots);
+  return { r: p.r, playing, st: { spots, playing, waiting, inRound: playing.includes(S.user.uid), onWait: false, full: playing.length >= spots } };
+}
+const canScore = (r) => r.date <= todayStr();
+function screenScores() {
+  const info = roundForScores(S.params.id);
+  if (!info) return [header('Scores', 'Not found', true), h('main', null, h('div', { class: 'card' }, 'This round was removed.'))];
+  const { r, playing, st } = info;
+  if (!S.scores[r.id]) { loadScores(r.id).then(() => { if (S.screen === 'scores') render(true); }, (e) => { console.error(e); toast(friendlyError(e)); }); return [header('Scores', courseName(r.courseId), true), h('main', null, h('div', { class: 'center' }, 'Loading…'))]; }
+  const org = isOrganizer(), uid = S.user.uid, have = scoresOf(r.id);
+  const order = currentGroups(r, st).flatMap((g) => g.players);
+  const people = order.filter((u) => org || u === uid);
+  const inputs = {};
+  const rows = people.map((u) => {
+    const inp = h('input', { type: 'number', inputmode: 'numeric', min: 18, max: 200, step: 1, placeholder: '–', value: have[u]?.gross ?? '', 'aria-label': 'Score for ' + nameOf(u), style: 'width:96px;flex-shrink:0;text-align:center' });
+    inputs[u] = inp;
+    return h('div', { class: 'row' }, avatar(u), h('span', { class: 'grow', style: u === uid ? 'font-weight:700' : '' }, nameOf(u), isGuest(u) ? h('span', { class: 'muted small' }, ' (guest)') : null), inp);
+  });
+  const others = org ? [] : order.filter((u) => u !== uid && have[u]);
+  return [header('Scores', fmtDay(r.date) + ' · ' + courseName(r.courseId), true), h('main', null,
+    !playing.includes(uid) && !org ? h('div', { class: 'card' }, h('div', { class: 'muted' }, "You weren't in this round, so there's no score to enter.")) : null,
+    people.length ? [h('div', { class: 'muted small' }, org ? 'Enter 18-hole scores (the total strokes). Leave a box empty if you don\'t know it.' : 'Your 18-hole score: the total strokes.'),
+      h('div', { class: 'list' }, rows),
+      h('button', { class: 'btn', onClick: () => {
+        const b = writeBatch(db); let n = 0, bad = '';
+        for (const [u, inp] of Object.entries(inputs)) {
+          const v = inp.value.trim();
+          if (v === '') { if (have[u]) { b.delete(doc(db, 'rounds', r.id, 'scores', u)); n++; } continue; }
+          const g = Number(v);
+          if (!Number.isInteger(g) || g < 18 || g > 200) { bad = nameOf(u); break; }
+          if (have[u]?.gross === g) continue;
+          const hv = parseFloat(hcpRaw(u));
+          b.set(doc(db, 'rounds', r.id, 'scores', u), { gross: g, hcp: isNaN(hv) ? null : hv, by: uid, at: serverTimestamp() }); n++;
+        }
+        if (bad) { toast('Check the score for ' + bad + ': it should be a whole number between 18 and 200.'); return; }
+        if (!n) { back(); return; }
+        safely(async () => { await b.commit(); await loadScores(r.id); S.standings = null; back(); }, n === 1 ? 'Score saved.' : 'Scores saved.');
+      } }, 'Save')] : null,
+    others.length ? [h('h2', null, 'Other scores'), h('div', { class: 'list' }, others.map((u) => h('div', { class: 'row' }, avatar(u), h('span', { class: 'grow' }, nameOf(u)), h('b', null, have[u].gross))))] : null)];
+}
+// A one-line summary of a round's scores, lowest first.
+function scoresSummary(rid) {
+  const sc = Object.entries(scoresOf(rid)).sort((a, b) => a[1].gross - b[1].gross);
+  return sc.length ? sc.map(([u, x]) => firstOf(u) + ' ' + x.gross).join(', ') : '';
+}
+
+// Score differential for one round, if the course has a rating and slope.
+function differential(r, gross) {
+  const c = S.courses[r.courseId];
+  if (!c?.rating || !c?.slope) return null;
+  return Math.round((113 / c.slope) * (gross - c.rating) * 10) / 10;
+}
+// World Handicap System: average of the best differentials from the most recent 20, with the
+// adjustments it uses for fewer than 20 scores. Needs at least 3.
+const WHS = { 3: [1, -2], 4: [1, -1], 5: [1, 0], 6: [2, -1], 7: [2, 0], 8: [2, 0], 9: [3, 0], 10: [3, 0], 11: [3, 0], 12: [4, 0], 13: [4, 0], 14: [4, 0], 15: [5, 0], 16: [5, 0], 17: [6, 0], 18: [6, 0], 19: [7, 0], 20: [8, 0] };
+function handicapEstimate(diffs) {
+  const recent = diffs.slice(0, 20);
+  const rule = WHS[recent.length];
+  if (!rule) return null;
+  const best = recent.slice().sort((a, b) => a - b).slice(0, rule[0]);
+  return Math.round((best.reduce((a, b) => a + b, 0) / best.length + rule[1]) * 10) / 10;
+}
+// Loads a year of rounds and their scores for the standings page.
+async function loadStandings() {
+  S.standings = { loading: true }; render(true);
+  try {
+    const d = new Date(); d.setFullYear(d.getFullYear() - 1);
+    const from = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+    const snap = await getDocs(query(collection(db, 'rounds'), where('date', '>=', from), where('date', '<=', todayStr()), orderBy('date', 'desc')));
+    const rounds = await Promise.all(snap.docs.map(async (x) => { const r = { id: x.id, ...x.data() }; return { r, scores: await loadScores(r.id) }; }));
+    S.standings = { loading: false, rounds };
+  } catch (e) { console.error(e); S.standings = { loading: false, rounds: [], error: true }; }
+  if (S.screen === 'standings') render(true);
+}
+function screenStandings() {
+  if (!S.standings) { setTimeout(loadStandings, 0); return [header('This year', 'Standings', true), h('main', null, h('div', { class: 'center' }, 'Loading…'))]; }
+  if (S.standings.loading) return [header('This year', 'Standings', true), h('main', null, h('div', { class: 'center' }, 'Loading…'))];
+  const year = String(new Date().getFullYear());
+  const per = {}; // uid -> { gross: [], net: [], diffs: [] (newest first) }
+  for (const { r, scores } of S.standings.rounds) for (const [u, x] of Object.entries(scores)) {
+    if (isGuest(u) || !S.members[u]) continue;
+    const p = per[u] ||= { gross: [], net: [], diffs: [] };
+    const dv = differential(r, x.gross); if (dv != null) p.diffs.push(dv);
+    if (r.date.startsWith(year)) { p.gross.push(x.gross); if (x.hcp != null) p.net.push(x.gross - x.hcp); }
+  }
+  const avg = (xs) => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
+  const table = Object.entries(per).filter(([, p]) => p.gross.length).map(([u, p]) => ({ u, n: p.gross.length, best: Math.min(...p.gross), avgGross: avg(p.gross), avgNet: avg(p.net), est: handicapEstimate(p.diffs) }))
+    .sort((a, b) => (a.avgNet ?? a.avgGross + 100) - (b.avgNet ?? b.avgGross + 100));
+  const mine = per[S.user.uid], myEst = mine ? handicapEstimate(mine.diffs) : null;
+  return [header(year, 'Standings', true), h('main', null,
+    S.standings.error ? h('div', { class: 'card' }, "Couldn't load scores. Check your connection and try again.") : null,
+    table.length ? [
+      h('div', { class: 'muted small' }, 'Ranked by average net score this year (score minus handicap at the time). Enter scores from Past rounds.'),
+      h('div', { class: 'list' }, table.map((t, i) => h('div', { class: 'row' },
+        h('b', { style: 'width:24px;text-align:right;flex-shrink:0' }, i + 1),
+        avatar(t.u),
+        h('div', { class: 'grow' }, h('div', { style: 'font-weight:' + (t.u === S.user.uid ? 700 : 600) }, nameOf(t.u)),
+          h('div', { class: 'muted small' }, t.n + (t.n === 1 ? ' round' : ' rounds') + ' · best ' + t.best + ' · avg ' + t.avgGross.toFixed(1) + (t.est != null ? ' · est. hcp ' + t.est.toFixed(1) : ''))),
+        h('div', { style: 'text-align:right' }, h('div', { style: 'font-weight:700' }, t.avgNet != null ? t.avgNet.toFixed(1) : '–'), h('div', { class: 'muted small' }, 'net')))))]
+      : h('div', { class: 'card' }, h('div', { class: 'muted' }, 'No scores yet this year. After a round, enter scores from Past rounds.')),
+    myEst != null ? h('div', { class: 'card' },
+      h('div', { class: 'title' }, 'Your estimated handicap: ' + myEst.toFixed(1)),
+      h('div', { class: 'muted small' }, 'From your last ' + Math.min(20, mine.diffs.length) + ' scores at courses with a rating and slope. Your profile says ' + fmtHcp(S.user.uid) + '.'),
+      h('button', { class: 'btn ghost', onClick: () => safely(() => updateDoc(doc(db, 'members', S.user.uid), { handicap: myEst }), 'Handicap updated to ' + myEst.toFixed(1) + '.') }, 'Use ' + myEst.toFixed(1) + ' as my handicap'))
+      : (mine && !mine.diffs.length ? h('div', { class: 'muted small' }, 'To estimate handicaps, an organizer adds the course rating and slope on each course page.') : null),
+    h('button', { class: 'btn quiet', onClick: () => loadStandings() }, 'Refresh'))];
+}
+
 // ---------- Past rounds ----------
 // Loaded when opened (not kept live): the last 20 rounds, who played, and the foursomes.
 async function loadPast() {
@@ -1182,6 +1369,7 @@ async function loadPast() {
         if (isGuest(x.id)) S.guests[x.id] = { name: data.name, handicap: data.handicap, tee: data.tee, host: data.host, phone: data.phone || '' };
         return { uid: x.id, at: data.createdAt ? data.createdAt.toMillis() : 0 };
       });
+      await loadScores(d.id).catch(() => {});
       return { r, signups };
     }));
     S.past = { loading: false, rounds };
@@ -1201,7 +1389,10 @@ function screenHistory() {
       h('div', { class: 'title' }, fmtDay(r.date, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) + ' · ' + courseName(r.courseId)),
       st.inRound ? h('div', null, h('span', { class: 'badge in' }, 'You played')) : null,
       groups.length ? groups.map((g) => h('div', { class: 'muted' }, h('b', { style: 'color:var(--ink)' }, fmtTime(g.time) + ': '), g.players.map(nameOf).join(', ')))
-        : h('div', { class: 'muted' }, 'Nobody signed up.'));
+        : h('div', { class: 'muted' }, 'Nobody signed up.'),
+      scoresSummary(r.id) ? h('div', null, h('b', null, 'Scores: '), scoresSummary(r.id)) : null,
+      (st.inRound || isOrganizer()) && playing.length ? h('button', { class: 'smallbtn', style: 'align-self:flex-start', onClick: () => go('scores', { id: r.id }) },
+        isOrganizer() ? 'Enter scores' : (scoresOf(r.id)[S.user.uid] ? 'Change my score' : 'Enter my score')) : null);
   });
   return [header('History', 'Past rounds', true), h('main', null,
     p.error ? h('div', { class: 'card' }, "Couldn't load past rounds. Check your connection and try again.") : null,
@@ -1213,14 +1404,23 @@ function screenEditCourse() {
   const f = (ph, v, type) => h('input', { placeholder: ph, value: v || '', type: type || 'text' });
   const name = f(S.settings?.placesKey ? 'Start typing to search Google' : 'Oak Ridge Country Club', c?.name), address = f('Street, city', c?.address), phone = f('Pro shop phone', c?.phone, 'tel'), website = f('Website', c?.website, 'url');
   const notes = h('textarea', { placeholder: 'Green fees, cart rules, dress code' }, c?.notes || '');
+  const rating = h('input', { type: 'number', inputmode: 'decimal', step: '0.1', placeholder: 'e.g. 71.2', value: c?.rating ?? '' });
+  const slope = h('input', { type: 'number', inputmode: 'numeric', step: '1', placeholder: 'e.g. 128', value: c?.slope ?? '' });
+  const geo = { lat: c?.lat ?? null, lng: c?.lng ?? null, address: c?.address || '' }; // map position, for the weather
   const err = h('div', { class: 'err' });
   return [header(c ? 'Edit course' : 'New course', c ? c.name : 'Add a course', true), h('main', null,
     h('div', { class: 'card' },
-      h('label', null, 'Name', name), S.settings?.placesKey ? courseSearch(name, { name, address, phone, website }) : null, h('label', null, 'Address', address), h('label', null, 'Phone', phone), h('label', null, 'Website', website), h('label', null, 'Notes', notes),
+      h('label', null, 'Name', name), S.settings?.placesKey ? courseSearch(name, { name, address, phone, website, geo }) : null, h('label', null, 'Address', address), h('label', null, 'Phone', phone), h('label', null, 'Website', website), h('label', null, 'Notes', notes),
+      h('div', { class: 'btns' }, h('label', null, 'Course rating', rating), h('label', null, 'Slope', slope)),
+      h('div', { class: 'muted small', style: 'margin-top:-2px' }, "Optional. They're on the scorecard, for the tees most of you play. With them, the app can estimate everyone's handicap from their scores."),
       err,
       h('button', { class: 'btn', onClick: () => {
         if (!name.value.trim()) { err.textContent = 'Give the course a name.'; return; }
-        const data = { name: name.value.trim(), address: address.value.trim(), phone: phone.value.trim(), website: website.value.trim(), notes: notes.value.trim() };
+        const rt = rating.value === '' ? null : parseFloat(rating.value), sl = slope.value === '' ? null : parseInt(slope.value, 10);
+        if ((rt != null && !(rt > 50 && rt < 90)) || (sl != null && !(sl >= 55 && sl <= 155))) { err.textContent = 'Course rating is usually 60 to 80, and slope 55 to 155.'; return; }
+        const moved = address.value.trim() !== geo.address; // typed a new address by hand: look the position up again later
+        const data = { name: name.value.trim(), address: address.value.trim(), phone: phone.value.trim(), website: website.value.trim(), notes: notes.value.trim(),
+          rating: rt, slope: sl, lat: moved ? null : geo.lat, lng: moved ? null : geo.lng };
         safely(async () => { if (c) await updateDoc(doc(db, 'courses', c.id), data); else await addDoc(collection(db, 'courses'), data); back(); }, 'Course saved.');
       } }, 'Save course'),
       c ? h('button', { class: 'btn danger', onClick: () => { if (confirm('Delete ' + c.name + '?')) safely(async () => { await deleteDoc(doc(db, 'courses', c.id)); tab('courses'); }, 'Course deleted.'); } }, 'Delete course') : null))];
@@ -1243,11 +1443,12 @@ function courseSearch(input, fields) {
   const pick = async (p) => {
     show([]); picked = true; input.value = p.structuredFormat?.mainText?.text || p.text?.text || input.value;
     try {
-      const d = await placesFetch('places/' + encodeURIComponent(p.placeId) + '?sessionToken=' + session, { headers: { 'X-Goog-FieldMask': 'displayName,formattedAddress,nationalPhoneNumber,websiteUri' } });
+      const d = await placesFetch('places/' + encodeURIComponent(p.placeId) + '?sessionToken=' + session, { headers: { 'X-Goog-FieldMask': 'displayName,formattedAddress,nationalPhoneNumber,websiteUri,location' } });
       if (d.displayName?.text) fields.name.value = d.displayName.text;
       if (d.formattedAddress) fields.address.value = d.formattedAddress.replace(/, (USA|United States)$/, '');
       if (d.nationalPhoneNumber) fields.phone.value = d.nationalPhoneNumber;
       if (d.websiteUri) fields.website.value = d.websiteUri;
+      if (d.location && fields.geo) Object.assign(fields.geo, { lat: d.location.latitude, lng: d.location.longitude, address: fields.address.value });
       toast('Filled in from Google. Check it over, then tap Save course.');
     } catch (e) { console.error(e); toast("Couldn't get that course's details. You can type them in."); }
     session = newCode(); // a new search session after each pick
@@ -1428,10 +1629,11 @@ const ALERT_TYPES = [
   ['foursomes', 'Foursomes are set or changed'],
   ['newRound', 'A new round is posted'],
   ['reminder', 'The evening before I play'],
+  ['nudge', 'The waitlist reaches 3 (organizers only)'],
 ];
 function alertChoices() {
   const prefs = me()?.alerts || {};
-  return h('div', { class: 'list' }, ALERT_TYPES.map(([key, label]) => {
+  return h('div', { class: 'list' }, ALERT_TYPES.filter(([key]) => key !== 'nudge' || isOrganizer()).map(([key, label]) => {
     const box = h('input', { type: 'checkbox', style: 'width:24px;min-height:24px;height:24px;flex-shrink:0;accent-color:var(--green)', checked: prefs[key] !== false });
     box.addEventListener('change', () => safely(() => updateDoc(doc(db, 'members', S.user.uid), { ['alerts.' + key]: box.checked })));
     return h('label', { class: 'row', style: 'flex-direction:row;font-weight:500;cursor:pointer' }, box, h('span', { class: 'grow' }, label));

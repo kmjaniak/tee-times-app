@@ -175,6 +175,20 @@ service cloud.firestore {
           || (signedIn() && isGuestId() && resource.data.host == request.auth.uid && beforeDeadline());
       }
 
+      // Scores: each golfer enters their own after the round; organizers can enter anyone's (guests too).
+      // "by" records who typed it in, and "hcp" is the golfer's handicap at the time (for net scores).
+      match /scores/{uid} {
+        allow read: if isApproved();
+        allow create, update: if (isOrganizer() || (isApproved() && request.auth.uid == uid))
+          && request.resource.data.keys().hasOnly(['gross', 'hcp', 'by', 'at'])
+          && request.resource.data.gross is int
+          && request.resource.data.gross >= 18 && request.resource.data.gross <= 200
+          && (request.resource.data.hcp == null || request.resource.data.hcp is number)
+          && request.resource.data.by == request.auth.uid
+          && request.resource.data.at == request.time;
+        allow delete: if isOrganizer() || (signedIn() && request.auth.uid == uid);
+      }
+
       // "Maybe" marks: a golfer says they might come. They hold no spot. Each golfer adds or removes
       // only their own; organizers can clear anyone's (for example when adding them to the round).
       match /maybes/{uid} {
