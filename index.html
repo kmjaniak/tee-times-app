@@ -113,6 +113,22 @@
   .smallbtn { min-height: 44px; border-radius: 12px; padding: 0 16px; font-weight: 600; font-size: 0.941rem; border: 1.5px solid var(--green); background: #fff; color: var(--green); }
   .smallbtn.solid { background: var(--green); color: #fff; }
   .smallbtn.red { border-color: #E7B7B2; color: var(--red); }
+  .wx { border-radius: 18px; padding: 16px; display: flex; flex-direction: column; gap: 12px; color: #12263A; background: linear-gradient(160deg, #CFE8FF, #8EC5F2); }
+  .wx.sky-cloudy { background: linear-gradient(160deg, #E4EAF0, #B4C2CF); }
+  .wx.sky-fog { background: linear-gradient(160deg, #EEF0F1, #C9CED2); }
+  .wx.sky-rain { background: linear-gradient(160deg, #8FA3B8, #5C7390); color: #fff; }
+  .wx.sky-snow { background: linear-gradient(160deg, #F4F8FC, #D3E0EC); }
+  .wx.sky-storm { background: linear-gradient(160deg, #4B5668, #262E3B); color: #fff; }
+  .wx-top { display: flex; align-items: center; gap: 14px; }
+  .wx-icon { font-size: 3.2rem; line-height: 1; }
+  .wx-temp { font-size: 2.2rem; font-weight: 800; letter-spacing: -.02em; line-height: 1.05; }
+  .wx-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .wx-chips span { background: rgba(255,255,255,.55); border-radius: 999px; padding: 6px 12px; font-size: 0.882rem; font-weight: 600; }
+  .sky-rain .wx-chips span, .sky-storm .wx-chips span { background: rgba(255,255,255,.18); }
+  .wx-hours { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; text-align: center; }
+  .wx-hour { background: rgba(255,255,255,.35); border-radius: 12px; padding: 8px 2px; display: flex; flex-direction: column; gap: 2px; }
+  .sky-rain .wx-hour, .sky-storm .wx-hour { background: rgba(255,255,255,.12); }
+  .wx-hicon { font-size: 1.3rem; }
   details.everyone > summary { list-style: none; cursor: pointer; font-weight: 600; color: var(--green); min-height: 44px; display: flex; align-items: center; }
   details.everyone > summary::-webkit-details-marker { display: none; }
   .center { min-height: 60vh; display: flex; align-items: center; justify-content: center; color: var(--muted); }
