@@ -2648,9 +2648,12 @@ function satMap(map, hole, key, courseId) {
     const urls = tileUrls(tx + ox / 256, ty + oy / 256);
     let k = 0;
     const img = h('img', { class: 'sattile', alt: '', draggable: 'false', style: 'left:' + tx * 256 + 'px;top:' + ty * 256 + 'px', src: urls[0] });
-    img.addEventListener('load', () => { loaded++; const n = box.querySelector('.satnote'); if (n) n.remove(); });
+    img.addEventListener('load', () => { img.style.visibility = ''; loaded++; const n = box.querySelector('.satnote'); if (n) n.remove(); });
+    // Phones sometimes drop a few of the many photo requests at once, so retry each a few times, more slowly each time.
+    let tries = 0;
     img.addEventListener('error', () => {
       if (++k < urls.length) { img.src = urls[k]; return; }
+      if (tries < 3 && (loaded || tries < 1)) { tries++; k = 0; setTimeout(() => { if (img.isConnected) img.src = urls[0] + '&retry=' + tries; }, 800 * tries * tries); return; }
       img.style.visibility = 'hidden';
       if (++failed >= 3) satNote();
     });
