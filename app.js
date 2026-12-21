@@ -1126,9 +1126,18 @@ function icsText(r, st) {
     ...alarm('-PT90M', 'Tee time at ' + fmtTime(time)),
     'END:VEVENT', 'END:VCALENDAR'].filter(Boolean).join('\r\n');
 }
+// On iPhone, the calendar file comes from a small web address on the app's Netlify site, because iPhone
+// (especially the Home Screen app) ignores calendar files a page makes itself. It gets no names, only the
+// round's date, tee time, course and address.
+const CALENDAR_URL = 'https://tee-times-app.netlify.app/ics';
 function addToCalendar(r, st) {
   const ics = icsText(r, st);
-  if (isIOS()) { location.href = 'data:text/calendar;charset=utf-8,' + encodeURIComponent(ics); return; } // iPhone shows "Add to Calendar"
+  if (isIOS()) {
+    const c = S.courses[r.courseId];
+    const q = new URLSearchParams({ id: r.id, date: r.date, time: (myTime(r, st) || (r.teeTimes || [])[0] || '08:00').padStart(5, '0'), course: courseName(r.courseId), addr: c?.address || '' });
+    window.open(CALENDAR_URL + '?' + q, '_blank'); // iPhone shows "Add to Calendar"
+    return;
+  }
   const url = URL.createObjectURL(new Blob([ics], { type: 'text/calendar' }));
   const a = h('a', { href: url, download: 'tee-time-' + r.date + '.ics' }); document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
