@@ -5,7 +5,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import {
   auth, db, h, initialsOf, isIOS, isOrganizer, isRoster, isStandalone, listedOrganizer, me, S, safely,
-  shrinkPhoto, TEE_COLOR, TEES, toast
+  partnersOf, shrinkPhoto, TEE_COLOR, TEES, toast
 } from './core.js';
 import { confirmOrganizerCard } from './data.js';
 import { back, go, header, navBar, tab } from './render.js';
@@ -25,8 +25,19 @@ export function screenProfile(firstTime) {
     h('span', { class: 'dot', style: 'background:' + TEE_COLOR[t] }), t)));
   drawTees();
   const others = Object.entries(S.members).filter(([u]) => u !== S.user.uid).sort((a, b) => (a[1].name || '').localeCompare(b[1].name || ''));
-  const partner = h('select', { 'aria-label': 'Usual playing partner' }, h('option', { value: '' }, 'No preference'),
-    others.map(([u, o]) => h('option', { value: u, selected: m.partner === u ? true : null }, o.name || 'Someone')));
+  // Up to 3 people you like to play with, as toggles. The foursomes keep you together when you're both in.
+  let partners = partnersOf(m).filter((u) => S.members[u]);
+  const partnerWrap = h('div', { class: 'pills', role: 'group', 'aria-label': 'Like to play with, up to 3' });
+  const drawPartners = () => partnerWrap.replaceChildren(...others.map(([u, o]) => {
+    const on = partners.includes(u);
+    return h('button', { class: 'pill' + (on ? ' on' : ''), type: 'button', 'aria-pressed': on ? 'true' : 'false', onClick: () => {
+      if (on) partners = partners.filter((x) => x !== u);
+      else if (partners.length >= 3) { toast('You can pick up to 3. Tap one to remove it first.'); return; }
+      else partners = partners.concat(u);
+      drawPartners();
+    } }, o.name || 'Someone');
+  }));
+  drawPartners();
   let photo = m.photo || null;
   const photoBox = h('div', { style: 'display:flex;align-items:center;gap:14px' });
   const picker = h('input', { type: 'file', accept: 'image/*', style: 'display:none' });
@@ -46,7 +57,7 @@ export function screenProfile(firstTime) {
     if (!name.value.trim()) { err.textContent = 'Please add your name so the group knows who you are.'; return; }
     const v = hcp.value === '' ? null : Math.round(parseFloat(hcp.value) * 10) / 10;
     safely(async () => {
-      await setDoc(doc(db, 'members', S.user.uid), { name: name.value.trim(), phone: phone.value.trim(), handicap: v, tee, partner: partner.value || null, photo, ...(S.user.emailVerified ? { email: (S.user.email || '').toLowerCase() } : {}) }, { merge: true });
+      await setDoc(doc(db, 'members', S.user.uid), { name: name.value.trim(), phone: phone.value.trim(), handicap: v, tee, partners, partner: partners[0] || null, photo, ...(S.user.emailVerified ? { email: (S.user.email || '').toLowerCase() } : {}) }, { merge: true });
       if (firstTime) tab('rounds');
     }, firstTime ? 'Welcome! Here are the upcoming rounds.' : 'Profile saved.');
   };
@@ -58,8 +69,9 @@ export function screenProfile(firstTime) {
       h('div', { class: 'muted small', style: 'margin-top:-2px' }, 'Organizers use this to text the foursomes.'),
       h('label', null, 'Handicap', hcp),
       h('div', { style: 'font-size:14px;font-weight:600' }, 'Tee box you play from'), teeWrap,
-      firstTime ? null : h('label', null, 'Like to play with', partner),
-      firstTime ? null : h('div', { class: 'muted small', style: 'margin-top:-2px' }, "When you're both in a round, Shuffle puts you in the same group."),
+      firstTime ? null : h('div', { style: 'font-size:14px;font-weight:600' }, 'Like to play with'),
+      firstTime ? null : h('div', { class: 'muted small', style: 'margin-top:-4px' }, "Pick up to 3. When you're in the same round, the foursomes keep you together if they can."),
+      firstTime ? null : partnerWrap,
       err,
       h('button', { class: 'btn', onClick: save }, firstTime ? 'Save and continue' : 'Save profile')),
     firstTime ? null : alertsCard(),

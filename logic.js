@@ -40,10 +40,10 @@ export function balancedGroups(uids, teeTimes, hcpOf, rand = Math.random) {
 // pairs is a list of [a, b]. For each pair split across groups, b swaps with the player in a's group
 // whose handicap is closest to b's (so the balance barely changes); if nobody in a's group can move,
 // a swaps into b's group instead. Players already placed with their partner are never moved again.
-export function keepPartnersTogether(groups, pairs, hcpOf) {
+export function keepPartnersTogether(groups, pairs, hcpOf, pinned = new Set()) {
   const out = groups.map((g) => ({ ...g, players: g.players.slice() }));
   const where = (u) => out.findIndex((g) => g.players.includes(u));
-  const locked = new Set();
+  const locked = new Set(pinned);
   const trySwap = (stay, move) => {
     const gs = where(stay), gm = where(move);
     const cands = out[gs].players.filter((u) => u !== stay && !locked.has(u));
@@ -132,10 +132,29 @@ export function repeatsIn(players, seen) {
 
 // The draft foursomes: balanced by handicap, guests and partners kept together, and (given seen) mixed
 // so people don't keep playing with the same golfers.
-export function draftGroups(playing, teeTimes, hcpOf, pairs, seen, rand) {
-  const kept = keepPartnersTogether(balancedGroups(playing, teeTimes, hcpOf, rand), pairs, hcpOf);
-  const fixed = new Set(pairs.flat());
+// pins (optional) is the current groups' pinned players, { time: [uids] }: an organizer placed them by
+// hand, so they stay put and everyone else is shuffled around them.
+export function draftGroups(playing, teeTimes, hcpOf, pairs, seen, rand, pins) {
+  const pinned = new Set(Object.values(pins || {}).flat().filter((u) => playing.includes(u)));
+  const start = pinned.size ? fillAround(playing, teeTimes, hcpOf, pins, pinned, rand) : balancedGroups(playing, teeTimes, hcpOf, rand);
+  const kept = keepPartnersTogether(start, pairs, hcpOf, pinned);
+  const fixed = new Set([...pairs.flat(), ...pinned]);
   return mixGroups(kept, seen, hcpOf, fixed);
+}
+// Balanced groups that start with the pinned players in place. Everyone else, strongest first with a
+// little randomness, joins the group with the fewest players, then the one whose average it evens out best.
+function fillAround(playing, teeTimes, hcpOf, pins, pinned, rand) {
+  const groups = teeTimes.map((t) => ({ time: t, players: (pins[t] || []).filter((u) => playing.includes(u)) }));
+  const target = playing.length ? playing.reduce((a, u) => a + hcpOf(u), 0) / playing.length : 0;
+  const rest = playing.filter((u) => !pinned.has(u)).map((u) => ({ u, key: hcpOf(u) + rand() * 4 })).sort((a, b) => a.key - b.key).map((x) => x.u);
+  const avgWith = (g, u) => (g.players.reduce((a, p) => a + hcpOf(p), 0) + hcpOf(u)) / (g.players.length + 1);
+  for (const u of rest) {
+    const open = groups.filter((g) => g.players.length < 4);
+    if (!open.length) break;
+    const fewest = Math.min(...open.map((g) => g.players.length));
+    open.filter((g) => g.players.length === fewest).sort((x, y) => Math.abs(avgWith(x, u) - target) - Math.abs(avgWith(y, u) - target))[0].players.push(u);
+  }
+  return groups;
 }
 
 // A repeatable random number source, so every phone (and the alerts job) works out the same groups.
@@ -187,6 +206,7 @@ export function partnerPairsFor(playing, guestHost, partnerOf) {
   const inRound = new Set(playing);
   const pairs = [];
   for (const u of playing) { const host = guestHost(u); if (host && inRound.has(host)) pairs.push([host, u]); }
-  for (const u of playing) { const p = partnerOf(u); if (p && inRound.has(p)) pairs.push([u, p]); }
+  // partnerOf(u) can give one uid or a list (golfers can pick up to 3 people they like to play with).
+  for (const u of playing) for (const p of [].concat(partnerOf(u) || [])) if (p && p !== u && inRound.has(p)) pairs.push([u, p]);
   return pairs;
 }

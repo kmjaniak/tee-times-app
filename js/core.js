@@ -88,6 +88,8 @@ export const hcpOf = (uid) => { const v = parseFloat(hcpRaw(uid)); return isNaN(
 // Handicaps always show with one decimal (14.0, 9.5), or a dash when nobody entered one.
 const fmtNum = (v) => { const n = parseFloat(v); return isNaN(n) ? '–' : n.toFixed(1); };
 export const fmtHcp = (uid) => fmtNum(hcpRaw(uid));
+// Who a golfer likes to play with: up to 3 people (older profiles saved just one, as partner).
+export const partnersOf = (m) => (Array.isArray(m?.partners) ? m.partners : m?.partner ? [m.partner] : []);
 export const initialsOf = (uid) => nameOf(uid).split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
 // Soft background + darker text pairs, so each golfer's initials get their own steady color.
 const AVATAR_COLORS = [['#DCEBE0', '#1F5A3E'], ['#E8E1F2', '#4F3B7A'], ['#FCE6D4', '#8A4512'], ['#DDE9F6', '#234E7A'], ['#F6DEDF', '#8A2C33'], ['#EFE7CF', '#6B5410'], ['#D9EEEC', '#1D5E58']];
