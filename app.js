@@ -818,8 +818,9 @@ function screenRounds() {
         h('span', { class: clock ? 'day' : '' }, d.toLocaleDateString('en-US', { weekday: 'long' }) + (mine ? '' : ', ' + d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })))),
       h('div', { class: 'where' }, courseName(next.courseId)),
       h('div', { class: 'foot' },
-        mine ? (mates.length ? [faces(mates), h('span', null, listNames(mates.map(firstOf)))] : h('span', null, st.playing.length + ' of ' + st.spots + ' playing'))
-          : h('span', { style: 'color:var(--green);font-weight:600' }, isClosed(next) ? 'Sign-ups closed' : st.full ? 'Full · join the waitlist' : left + (left === 1 ? ' spot' : ' spots') + ' left · tap to sign up')));
+        h('span', { style: 'display:contents' }, mine ? (mates.length ? [faces(mates), h('span', null, listNames(mates.map(firstOf)))] : h('span', null, st.playing.length + ' of ' + st.spots + ' playing'))
+          : h('span', { style: 'color:var(--green);font-weight:600' }, isClosed(next) ? 'Sign-ups closed' : st.full ? 'Full · join the waitlist' : left + (left === 1 ? ' spot' : ' spots') + ' left · tap to sign up')),
+        wxChip(next, t)));
   } else nextCard = S.roundsLoaded ? emptyNextCard() : h('div', { class: 'nextcard empty', style: 'min-height:200px' });
   const hr = new Date().getHours();
   const hello = (hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening') + (me()?.name ? ', ' + firstOf(S.user.uid) : '');
@@ -1143,6 +1144,43 @@ async function coursePosition(c) {
   if (isOrganizer()) updateDoc(doc(db, 'courses', c.id), { lat: hit.latitude, lng: hit.longitude }).catch(() => {});
   return { lat: hit.latitude, lng: hit.longitude };
 }
+// Fetch the hourly forecast for a round's day once, then call done. Does nothing if it's cached or on its way.
+function loadWeather(r, c, done) {
+  const key = r.courseId + '|' + r.date;
+  if (key in weatherCache || weatherInflight.has(key)) return;
+  weatherInflight.add(key);
+  (async () => {
+    try {
+      const pos = await coursePosition(c);
+      if (!pos) { weatherCache[key] = null; return; }
+      const url = 'https://api.open-meteo.com/v1/forecast?latitude=' + pos.lat + '&longitude=' + pos.lng
+        + '&hourly=temperature_2m,precipitation_probability,weather_code,wind_speed_10m&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&start_date=' + r.date + '&end_date=' + r.date;
+      const d = await (await fetch(url)).json();
+      weatherCache[key] = d.hourly?.time ? { time: d.hourly.time, temp: d.hourly.temperature_2m, rain: d.hourly.precipitation_probability, code: d.hourly.weather_code, wind: d.hourly.wind_speed_10m } : null;
+    } catch (e) { console.error(e); weatherCache[key] = null; } finally {
+      weatherInflight.delete(key);
+      done();
+    }
+  })();
+}
+// A small "☀️ 72°" on the home screen's next-round card, for that tee time. Empty until the forecast is in.
+function wxChip(r, time) {
+  const c = S.courses[r.courseId];
+  const days = (parseDay(r.date) - parseDay(todayStr())) / 864e5;
+  if (!c || days < 0 || days > 15) return null;
+  const key = r.courseId + '|' + r.date;
+  const box = h('span', { class: 'wxchip' });
+  const show = () => {
+    const d = weatherCache[key];
+    const i = d ? d.time.indexOf(r.date + 'T' + (time || '08:00').slice(0, 2) + ':00') : -1;
+    if (i < 0) { box.replaceChildren(); return; }
+    const [, icon, label] = wxLabel(d.code[i]);
+    box.setAttribute('aria-label', label + ', ' + Math.round(d.temp[i]) + ' degrees');
+    box.replaceChildren(h('span', { 'aria-hidden': 'true' }, icon), h('span', { 'aria-hidden': 'true' }, Math.round(d.temp[i]) + '°'));
+  };
+  if (key in weatherCache) show(); else loadWeather(r, c, () => { if (box.isConnected) show(); });
+  return box;
+}
 // The weather card on a round: big icon and temperature at your tee time, rain and wind, and the
 // next few hours of the round. Its colors follow the sky.
 const wxSky = (code) => code <= 1 ? 'clear' : code <= 3 ? 'cloudy' : code <= 48 ? 'fog' : code >= 95 ? 'storm' : (code >= 71 && code <= 77) || code === 85 || code === 86 ? 'snow' : 'rain';
@@ -1174,22 +1212,8 @@ function weatherCard(r, time) {
         h('span', null, '💨 Wind ' + Math.round(d.wind[i]) + ' mph')),
       hours.length > 1 ? h('div', { class: 'wx-hours' }, hours) : null));
   };
-  if (key in weatherCache) { show(weatherCache[key]); return box; }
-  if (weatherInflight.has(key)) return box;
-  weatherInflight.add(key);
-  (async () => {
-    try {
-      const pos = await coursePosition(c);
-      if (!pos) { weatherCache[key] = null; return; }
-      const url = 'https://api.open-meteo.com/v1/forecast?latitude=' + pos.lat + '&longitude=' + pos.lng
-        + '&hourly=temperature_2m,precipitation_probability,weather_code,wind_speed_10m&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&start_date=' + r.date + '&end_date=' + r.date;
-      const d = await (await fetch(url)).json();
-      weatherCache[key] = d.hourly?.time ? { time: d.hourly.time, temp: d.hourly.temperature_2m, rain: d.hourly.precipitation_probability, code: d.hourly.weather_code, wind: d.hourly.wind_speed_10m } : null;
-    } catch (e) { console.error(e); weatherCache[key] = null; } finally {
-      weatherInflight.delete(key);
-      if (box.isConnected) show(weatherCache[key]); else if (S.screen === 'round') render();
-    }
-  })();
+  loadWeather(r, c, () => { if (box.isConnected) show(weatherCache[key]); else if (S.screen === 'round') render(); });
+  if (key in weatherCache) show(weatherCache[key]);
   return box;
 }
 
