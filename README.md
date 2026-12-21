@@ -1,21 +1,46 @@
 # Tee Times
 
-A golf group app: who's playing, where, and with whom. Plain JavaScript with no build step, hosted on Netlify, with Firebase (Auth + Firestore) for sign-in and data.
+A golf group app: who's playing, where, and with whom. Plain JavaScript with no build step, hosted on GitHub Pages, with Firebase (Auth + Firestore) for sign-in and data. Golfers add it to their phone's Home Screen.
+
+## What it does
+
+- **Rounds**: organizers post rounds; golfers sign up, with a waitlist when a round is full. Foursomes are balanced by handicap, and golfers can ask to play with partners. The home card shows the next round with its weather forecast.
+- **Courses**: search for a course and save it. Organizers can tap "Find hole maps" to pull each hole (tees, greens, bunkers, water) from OpenStreetMap.
+- **Hole maps**: satellite photos of each hole from Mapbox, rotated so the tee is at the bottom, with yards to the front, middle and back of the green from where you stand, and how much the hole plays uphill or downhill. Without a Mapbox token the app draws the hole instead.
+- **Scores**: enter a gross score, or score hole by hole. Each golfer can keep private notes on any hole and see their past scores on it.
+- **Group**: invites by link, so phone numbers and emails never need to be shared. Organizers can add guests, edit golfers and set the group photo.
+- **Alerts**: optional phone alerts when you come off the waitlist, foursomes are set, a new round is posted, or the evening before you play.
+- **Help and feedback**: a help page in the app, and a feedback form that files a GitHub issue without the sender's name.
 
 ## Files
 
-- `index.html`, `app.js`: the app's screens
-- `logic.js`: sign-up/waitlist order and handicap-balanced foursomes, kept separate so it can be tested
+- `index.html`, `app.js`: the app's screens (all styles live in `index.html`)
+- `logic.js`: sign-up/waitlist order and handicap-balanced foursomes, kept separate so the app and the alerts job can share it
 - `config.js`: Firebase web settings (not secret; they ship to every phone)
-- `firestore.rules`: database rules. Paste into Firebase console > Firestore > Rules and publish whenever they change
+- `firestore.rules`: database rules
+- `calendar.html`: the "Add to calendar" page for iPhone (the buttons are hidden in the app for now)
 - `sw.js`, `manifest.webmanifest`, `icons/`: let phones add the app to the Home Screen
+- `scripts/alerts.mjs`: the phone alerts and feedback job
+
+## Outside services
+
+None of these need a paid account.
+
+- **Firebase**: sign-in and data.
+- **OpenStreetMap** (Nominatim and Overpass): course outlines and hole maps. Fetched once by an organizer and saved to Firestore.
+- **Open-Meteo**: weather forecasts and elevation for uphill/downhill.
+- **Mapbox**: satellite photos. An organizer pastes a public token (it starts with `pk.`) in Organizer tools > Settings. The token is stored in Firestore, not in this repo.
 
 ## Deploying
 
-Connect this repo to the Netlify site (Site configuration > Build & deploy > Link repository), with no build command and `.` as the publish directory. Pushes to `main` go live; pull requests get a preview link.
+Pushes to `main` go live on GitHub Pages through the "Deploy to GitHub Pages" action (`.github/workflows/pages.yml`).
 
 When a change edits cached files, bump `CACHE` in `sw.js` so phones pick it up.
 
 ## Database rules
 
-`firestore.rules` publishes itself: when a change to it lands on `main`, the "Publish Firestore rules" GitHub Action publishes it through the Firebase Rules API. It uses the repo secret `FIREBASE_SERVICE_ACCOUNT`, a Google service account key with the Firebase Rules Admin role. You can also run it by hand from the Actions tab.
+`firestore.rules` publishes itself: when a change to it lands on `main`, the "Publish Firestore rules" action publishes it through the Firebase Rules API. It uses the repo secret `FIREBASE_SERVICE_ACCOUNT`, a Google service account key with the Firebase Rules Admin role. You can also run it by hand from the Actions tab.
+
+## Alerts job
+
+`.github/workflows/alerts.yml` runs `scripts/alerts.mjs` every 15 minutes. It uses the same `FIREBASE_SERVICE_ACCOUNT` secret, plus GitHub's built-in token to file feedback as issues.
