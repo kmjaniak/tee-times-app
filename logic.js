@@ -65,3 +65,56 @@ export function keepPartnersTogether(groups, pairs, hcpOf) {
   }
   return out;
 }
+
+// A repeatable random number source, so every phone (and the alerts job) works out the same groups.
+export function seededRand(seed) {
+  let a = 0; for (const ch of String(seed)) a = (Math.imul(a, 31) + ch.charCodeAt(0)) | 0;
+  return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+
+// The foursomes for a round. Until an organizer shuffles or moves someone, they're worked out fresh from
+// the sign-ups with a fixed random seed per round. Once an organizer saves an arrangement it's kept:
+// dropouts are taken out, and each later sign-up joins their guest/partner if there's room, otherwise
+// the smallest group whose average handicap it evens out best.
+export function computeGroups(round, playing, hcpOf, pairs) {
+  const times = round.teeTimes || [];
+  if (!round.pairings?.groups?.length) {
+    if (!times.length) return [];
+    return keepPartnersTogether(balancedGroups(playing, times, hcpOf, seededRand(round.id)), pairs, hcpOf);
+  }
+  const inRound = new Set(playing);
+  const saved = round.pairings.groups;
+  const groups = times.map((t, i) => {
+    const g = saved.find((x) => x.time === t) || saved[i];
+    return { time: t, players: (g ? g.players : []).filter((u) => inRound.has(u)) };
+  });
+  const placed = new Set();
+  for (const g of groups) { g.players = g.players.filter((u) => !placed.has(u)); g.players.forEach((u) => placed.add(u)); }
+  const all = playing.map(hcpOf);
+  const target = all.length ? all.reduce((a, b) => a + b, 0) / all.length : 0;
+  const avgWith = (g, u) => (g.players.reduce((a, p) => a + hcpOf(p), 0) + hcpOf(u)) / (g.players.length + 1);
+  for (const u of playing) {
+    if (placed.has(u)) continue;
+    const buddy = pairs.find(([a, b]) => a === u || b === u);
+    const mate = buddy && (buddy[0] === u ? buddy[1] : buddy[0]);
+    let g = mate && groups.find((x) => x.players.includes(mate) && x.players.length < 4);
+    if (!g) {
+      const open = groups.filter((x) => x.players.length < 4);
+      if (!open.length) continue; // more players than spots: they're on the waitlist anyway
+      const fewest = Math.min(...open.map((x) => x.players.length));
+      g = open.filter((x) => x.players.length === fewest).sort((x, y) => Math.abs(avgWith(x, u) - target) - Math.abs(avgWith(y, u) - target))[0];
+    }
+    g.players.push(u); placed.add(u);
+  }
+  return groups;
+}
+
+// Who should play together: guests with the golfer who brought them, then each golfer's requested partner.
+// guestHost(u) gives a guest's host; partnerOf(u) gives a member's requested partner.
+export function partnerPairsFor(playing, guestHost, partnerOf) {
+  const inRound = new Set(playing);
+  const pairs = [];
+  for (const u of playing) { const host = guestHost(u); if (host && inRound.has(host)) pairs.push([host, u]); }
+  for (const u of playing) { const p = partnerOf(u); if (p && inRound.has(p)) pairs.push([u, p]); }
+  return pairs;
+}
