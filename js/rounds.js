@@ -242,9 +242,9 @@ export function screenRound() {
   } else if (isOut(r)) {
     status = h('div', { class: 'status open', role: 'status' },
       h('div', { class: 'big' }, "You can't make it"),
-      h('div', { class: 'muted' }, 'The organizer knows not to wait on you. Plans changed? Sign-ups close ' + fmtDeadline(r.deadline) + '.'),
-      h('div', { class: 'btns' }, h('button', { class: 'smallbtn', onClick: () => join(r, uid) }, st.full ? 'Join the waitlist' : "I'm in after all"),
-        h('button', { class: 'smallbtn', onClick: () => setOut(r, false) }, 'Take it back')));
+      h('div', { class: 'muted' }, 'The organizer knows not to wait on you. If your plans change, switch your answer before sign-ups close ' + fmtDeadline(r.deadline) + '.'),
+      h('div', { class: 'btns' }, h('button', { class: 'smallbtn', onClick: () => join(r, uid) }, st.full ? 'Join the waitlist' : "I'm in"),
+        h('button', { class: 'smallbtn', onClick: () => setMaybe(r, true) }, 'Maybe')));
   } else {
     const left = st.spots - st.playing.length;
     status = h('div', { class: 'status open', role: 'status' },
@@ -291,17 +291,18 @@ export function screenRound() {
   const nudge = org && st.waiting.length >= 3 ? h('div', { class: 'notice', style: 'display:flex;gap:10px;align-items:center' },
     h('div', { class: 'grow' }, st.waiting.length + ' people are on the waitlist. Book another tee time?'),
     h('button', { class: 'smallbtn', onClick: () => go('editRound', { id: r.id }) }, 'Add a tee time')) : null;
-  const showFoursomesFirst = (st.inRound && foursomesSet(r)) || (org && (closed || foursomesSet(r)));
+  // The foursomes are the lede: organizers always see them (draft or approved) first, golfers once approved.
+  const showFoursomesFirst = org || (st.inRound && foursomesSet(r));
   return [header(fmtDay(r.date, { weekday: 'long', month: 'short', day: 'numeric' }), courseName(r.courseId), true, menu), h('main', null,
     status,
     nudge,
     closedNote,
     org ? organizerSteps(r, st, closed) : null,
-    weatherCard(r, myTime(r, st) || (r.teeTimes || [])[0] || '08:00'),
+    org ? null : weatherCard(r, myTime(r, st) || (r.teeTimes || [])[0] || '08:00'),
     // Foursomes come first once they matter to you: approved and you're in, or you're organizing past sign-ups.
     showFoursomesFirst ? pairingsSection(r, st) : null,
-    roster(r, st, maybes, { org, uid, closed, personRow, collapseIn: showFoursomesFirst && foursomesSet(r) }),
-    org && !showFoursomesFirst ? pairingsSection(r, st) : null,
+    roster(r, st, maybes, { org, uid, closed, personRow, collapseIn: showFoursomesFirst && st.playing.length > 0 }),
+    org ? weatherCard(r, myTime(r, st) || (r.teeTimes || [])[0] || '08:00') : null,
     h('h2', null, 'Round details'),
     h('div', { class: 'card' },
       h('div', null, 'Tee times: ' + (r.teeTimes || []).map(fmtTime).join(', ')),
@@ -325,19 +326,20 @@ function roster(r, st, maybes, { org, uid, closed, personRow, collapseIn }) {
     .sort((a, b) => nameOf(a).localeCompare(nameOf(b))) : [];
   const putIn = (u) => org ? h('button', { class: 'smallbtn inbtn', 'aria-label': 'Put ' + nameOf(u) + ' in', onClick: () => join(r, u) }, st.full ? '+ Waitlist' : '+ In') : null;
   const simpleRow = (u) => h('div', { class: 'row' }, avatar(u), h('span', { class: 'grow', style: u === uid ? 'font-weight:700' : '' }, nameOf(u)), putIn(u));
+  // Long or secondary groups fold to a row of faces; tap to open. Each group remembers if you opened it.
+  const fold = (key, headEl, uids, rows) => h('details', { class: 'rin', open: S.rosterOpen[key] || null, onToggle: (e) => { S.rosterOpen[key] = e.target.open; } },
+    h('summary', null, headEl, faces(uids)), rows);
   const head = (cls, label, n, extra) => h('div', { class: 'rhead ' + cls }, h('span', { class: 'rtag' }, label), h('span', { class: 'muted small' }, n), extra || null);
   const parts = [];
   if (st.playing.length || !maybes.length) {
     const inRows = st.playing.length ? st.playing.map((u) => personRow(u)) : [h('div', { class: 'row muted' }, 'Nobody yet. Be the first.')];
     const inHead = head('in', 'In', st.playing.length + ' of ' + st.spots, st.full ? h('span', { class: 'muted small' }, ' · full') : null);
-    parts.push(collapseIn && st.playing.length
-      ? h('details', { class: 'rin' }, h('summary', null, inHead, faces(st.playing)), inRows)
-      : [inHead, inRows]);
+    parts.push(collapseIn ? fold('in', inHead, st.playing, inRows) : [inHead, inRows]);
   }
   if (st.waiting.length) parts.push(head('wait', 'Waitlist', st.waiting.length + ' · moves up automatically'), st.waiting.map((u, i) => personRow(u, '#' + (i + 1))));
   if (maybes.length) parts.push(head('maybe', 'Maybe', maybes.length + " · not holding a spot"), maybes.map(simpleRow));
-  if (outs.length) parts.push(head('out', "Can't make it", String(outs.length)), outs.map(simpleRow));
-  if (noReply.length) parts.push(head('none', 'No reply', noReply.length + ' · only organizers see this'), noReply.map(simpleRow));
+  if (outs.length) parts.push(fold('out', head('out', "Can't make it", String(outs.length)), outs, outs.map(simpleRow)));
+  if (noReply.length) parts.push(fold('none', head('none', 'No reply', String(noReply.length)), noReply, noReply.map(simpleRow)));
   const summary = [st.playing.length + ' in', maybes.length ? maybes.length + ' maybe' : null, st.waiting.length ? st.waiting.length + ' waiting' : null, outs.length ? outs.length + ' out' : null, noReply.length ? noReply.length + ' no reply' : null].filter(Boolean).join(' · ');
   return [h('h2', null, "Who's coming"), h('div', { class: 'muted small', style: 'margin:-4px 2px 0' }, summary),
     h('div', { class: 'list roster' }, parts)];
