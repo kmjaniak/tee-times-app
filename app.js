@@ -1421,6 +1421,21 @@ async function turnOffAlerts() {
   localStorage.removeItem(pushKey());
   toast('Alerts are off for this phone.');
 }
+// Which alerts a golfer wants. Saved on their profile (for all their phones); all on unless turned off.
+const ALERT_TYPES = [
+  ['waitlist', 'A spot opens up for me'],
+  ['foursomes', 'Foursomes are set or changed'],
+  ['newRound', 'A new round is posted'],
+  ['reminder', 'The evening before I play'],
+];
+function alertChoices() {
+  const prefs = me()?.alerts || {};
+  return h('div', { class: 'list' }, ALERT_TYPES.map(([key, label]) => {
+    const box = h('input', { type: 'checkbox', style: 'width:24px;min-height:24px;height:24px;flex-shrink:0;accent-color:var(--green)', checked: prefs[key] !== false });
+    box.addEventListener('change', () => safely(() => updateDoc(doc(db, 'members', S.user.uid), { ['alerts.' + key]: box.checked })));
+    return h('label', { class: 'row', style: 'flex-direction:row;font-weight:500;cursor:pointer' }, box, h('span', { class: 'grow' }, label));
+  }));
+}
 function alertsCard() {
   const box = h('div', { class: 'card' });
   const draw = () => {
@@ -1431,7 +1446,8 @@ function alertsCard() {
     else if (!S.settings.vapidPublicKey) body = [h('div', { class: 'muted' }, 'Alerts are still being set up. Check back soon.')];
     else if (Notification.permission === 'denied') body = [h('div', { class: 'muted' }, "Alerts are blocked for this app. Turn them on in your phone's Settings, under Notifications.")];
     else if (localStorage.getItem(pushKey()) === '1' && Notification.permission === 'granted') body = [
-      h('div', null, 'Alerts are on for this phone.'),
+      h('div', null, 'Alerts are on for this phone. Tell me when:'),
+      alertChoices(),
       h('button', { class: 'smallbtn', type: 'button', onClick: () => safely(async () => { await turnOffAlerts(); draw(); }) }, 'Turn off alerts')];
     else body = [
       h('div', { class: 'muted small' }, 'Get an alert when you move off the waitlist, when the foursomes are set, when a new round is posted, and the evening before you play.'),

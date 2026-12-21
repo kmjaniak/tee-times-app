@@ -53,7 +53,8 @@ const metaRef = db.doc('alertState/_meta');
 const firstRun = !(await metaRef.get()).exists;
 
 const outbox = []; // { uid, title, body, roundId }
-const send = (uid, body, roundId) => { if (devices[uid]) outbox.push({ uid, body, roundId }); };
+// type is one of waitlist, foursomes, newRound, reminder; golfers can turn each one off in their profile.
+const send = (type, uid, body, roundId) => { if (devices[uid] && members[uid]?.alerts?.[type] !== false) outbox.push({ uid, body, roundId }); };
 
 const rounds = await db.collection('rounds').where('date', '>=', today).get();
 const batch = db.batch();
@@ -82,24 +83,24 @@ for (const rd of rounds.docs) {
   const next = { playing, waiting, times, pairingsAt: prev ? prev.pairingsAt : pairingsAt, reminded: prev ? !!prev.reminded : false, at: now };
 
   if (!prev) {
-    if (!firstRun) for (const u of Object.keys(members)) if (!u.startsWith('m_') && !playing.includes(u) && u !== r.createdBy) send(u, 'New round: ' + where + '. Open the app to sign up.', r.id);
+    if (!firstRun) for (const u of Object.keys(members)) if (!u.startsWith('m_') && !playing.includes(u) && u !== r.createdBy) send('newRound', u, 'New round: ' + where + '. Open the app to sign up.', r.id);
   } else {
     const told = new Set();
     // Foursomes set or changed: wait until the organizer has stopped making changes for 10 minutes.
     if (pairingsAt && pairingsAt !== prev.pairingsAt && now - pairingsAt > 10 * 60e3) {
-      for (const u of playing) { send(u, 'Foursomes for ' + where + ': you tee off at ' + withWho(u) + '.', r.id); told.add(u); }
+      for (const u of playing) { send('foursomes', u, 'Foursomes for ' + where + ': you tee off at ' + withWho(u) + '.', r.id); told.add(u); }
       next.pairingsAt = pairingsAt;
     }
     const stillEditing = pairingsAt !== next.pairingsAt; // the foursomes alert will cover tee time changes
     for (const u of playing) {
       if (told.has(u)) continue;
-      if ((prev.waiting || []).includes(u)) { send(u, "A spot opened up: you're in for " + where + '. Tee time ' + withWho(u) + '.', r.id); told.add(u); }
-      else if (prev.times?.[u] && prev.times[u] !== times[u] && !stillEditing) { send(u, 'Your tee time for ' + where + ' is now ' + withWho(u) + '.', r.id); told.add(u); }
+      if ((prev.waiting || []).includes(u)) { send('waitlist', u, "A spot opened up: you're in for " + where + '. Tee time ' + withWho(u) + '.', r.id); told.add(u); }
+      else if (prev.times?.[u] && prev.times[u] !== times[u] && !stillEditing) { send('foursomes', u, 'Your tee time for ' + where + ' is now ' + withWho(u) + '.', r.id); told.add(u); }
     }
   }
   // The evening before.
   if (r.date === tomorrow && hourNow >= 16 && !next.reminded) {
-    if (!firstRun) for (const u of playing) send(u, 'Golf tomorrow: ' + where + ', ' + withWho(u) + '.', r.id);
+    if (!firstRun) for (const u of playing) send('reminder', u, 'Golf tomorrow: ' + where + ', ' + withWho(u) + '.', r.id);
     next.reminded = true;
   }
   batch.set(stateRef, next);
