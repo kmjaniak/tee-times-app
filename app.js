@@ -843,9 +843,9 @@ function screenRound() {
     nudge,
     closedNote,
     pairingsSection(r, st),
+    weatherCard(r, myTime(r, st) || (r.teeTimes || [])[0] || '08:00'),
     h('h2', null, 'Details'),
     h('div', { class: 'card' },
-      weatherLine(r, myTime(r, st) || (r.teeTimes || [])[0] || '08:00'),
       h('div', null, 'Tee times: ' + (r.teeTimes || []).map(fmtTime).join(', ')),
       h('div', { class: 'muted' }, (closed ? 'Sign-ups closed ' : 'Sign-ups close ') + fmtDeadline(r.deadline)),
       r.notes ? h('div', { style: 'white-space:pre-line' }, r.notes) : null,
@@ -909,6 +909,81 @@ async function setMaybe(r, on) {
   await safely(() => on ? setDoc(ref, { createdAt: serverTimestamp() }) : deleteDoc(ref), on ? "Marked as maybe. This doesn't hold a spot: tap I'm in when you know." : 'Maybe removed.');
 }
 
+// ---------- Course details from OpenGolfAPI ----------
+// OpenGolfAPI is a free, open database of US golf courses (OpenStreetMap data, ODbL license), no key
+// needed. When adding or editing a course, an organizer can look the course up and the app saves its
+// tees (rating, slope, yardage), par, hole-by-hole scorecard and a few facts on the course.
+const OG = 'https://api.opengolfapi.org';
+const OG_CREDIT = 'Course data © OpenStreetMap contributors (ODbL) via OpenGolfAPI';
+const ogSearch = async (q) => (await (await fetch(OG + '/v1/courses/search?q=' + encodeURIComponent(q))).json()).courses || [];
+// Keep just what the app shows, without empty values.
+function ogTrim(d) {
+  const num = (v) => (typeof v === 'number' && isFinite(v) ? v : null);
+  return {
+    id: d.id, name: d.course_name || d.club_name || '', par: num(d.par), holes: num(d.holes), yardage: num(d.yardage),
+    type: d.type || null, architect: d.architect || null, yearBuilt: num(d.year_built),
+    tees: (d.tees || []).filter((t) => t.tee_name).map((t) => ({ name: t.tee_name, color: (t.tee_color || '').toLowerCase(), gender: t.gender || '', rating: num(t.course_rating), slope: num(t.slope), par: num(t.par), yardage: num(t.yardage) })),
+    scorecard: (d.holes_data || []).map((x) => ({ n: x.number, par: num(x.par), hcp: num(x.handicap_index), yards: x.yardages || {} })),
+    facilities: Object.entries(d.facilities || {}).filter(([, v]) => v === true).map(([k]) => k.replace(/_/g, ' ')),
+  };
+}
+async function ogDetail(id) {
+  const d = await (await fetch(OG + '/api/v1/courses/' + encodeURIComponent(id))).json();
+  return { og: ogTrim(d), lat: d.lat ?? null, lng: d.lng ?? null, phone: d.phone || '', website: d.website || '', city: d.city || '', state: d.state || '' };
+}
+// The lookup box on the course form. onPick gets the saved details.
+function ogLookup(nameInput, onPick) {
+  const box = h('div', { style: 'display:flex;flex-direction:column;gap:8px' });
+  const results = h('div', { class: 'list' }); results.hidden = true;
+  const btn = h('button', { class: 'btn ghost', type: 'button', onClick: async () => {
+    const q = nameInput.value.trim();
+    if (q.length < 3) { toast('Type the course name first.'); return; }
+    btn.disabled = true; btn.textContent = 'Looking…';
+    try {
+      const list = await ogSearch(q);
+      results.replaceChildren(...(list.length ? list.slice(0, 6).map((x) => h('button', { type: 'button', class: 'row hubrow', onClick: async () => {
+        results.hidden = true;
+        try { const det = await ogDetail(x.id); onPick(det); }
+        catch (e) { console.error(e); toast("Couldn't get that course's scorecard. Try again later."); }
+      } }, h('div', { class: 'grow' }, h('div', { style: 'font-weight:600' }, x.course_name || x.name), h('div', { class: 'muted small' }, [x.city, x.state].filter(Boolean).join(', ') + (x.par ? ' · par ' + x.par : ''))))) 
+        : [h('div', { class: 'row muted small' }, 'No match in the open course database. Try a shorter name, like just "Baytowne".')]));
+      results.hidden = false;
+    } catch (e) { console.error(e); toast("The course database isn't answering right now. Try again later."); }
+    btn.disabled = false; btn.textContent = 'Get scorecard and tees';
+  } }, 'Get scorecard and tees');
+  box.append(btn, results);
+  return box;
+}
+// The tee set that best matches a golfer's tee color (men's ratings first), if the course has tee data.
+function teeFor(c, uid) {
+  const tees = c?.og?.tees || [];
+  const want = teeOf(uid).toLowerCase();
+  const ok = (t) => t.rating && t.slope;
+  return tees.find((t) => ok(t) && t.color === want && /^m/i.test(t.gender)) || tees.find((t) => ok(t) && t.color === want) || null;
+}
+const yds = (n) => n == null ? '–' : n.toLocaleString('en-US');
+function courseFacts(c) {
+  const og = c.og;
+  if (!og) return null;
+  const facts = [og.holes && og.holes + ' holes', og.par && 'par ' + og.par, og.yardage && yds(og.yardage) + ' yards', og.type, og.architect && 'designed by ' + og.architect, og.yearBuilt && 'built ' + og.yearBuilt].filter(Boolean);
+  const tees = og.tees.filter((t) => t.yardage || t.rating);
+  const holes = og.scorecard.filter((x) => x.par);
+  const colors = [...new Set(holes.flatMap((x) => Object.keys(x.yards)))];
+  const mine = teeFor(c, S.user.uid)?.color || teeOf(S.user.uid).toLowerCase();
+  const col = colors.includes(mine) ? mine : colors[0];
+  return [
+    facts.length ? h('div', { class: 'card' }, h('div', null, facts.join(' · ')),
+      og.facilities.length ? h('div', { class: 'muted small' }, 'Has: ' + og.facilities.join(', ')) : null) : null,
+    tees.length ? [h('h2', null, 'Tees'), h('div', { class: 'list' }, tees.map((t) => h('div', { class: 'row' },
+      h('span', { class: 'dot', style: 'background:' + (TEE_COLOR[t.name] || TEE_COLOR[t.color.charAt(0).toUpperCase() + t.color.slice(1)] || '#ccc') }),
+      h('span', { class: 'grow', style: t.color === mine ? 'font-weight:700' : '' }, t.name + (t.gender && !/^m/i.test(t.gender) ? ' (' + t.gender.toLowerCase() + ')' : '')),
+      h('span', { class: 'muted small' }, yds(t.yardage) + ' yds' + (t.rating ? ' · ' + t.rating.toFixed(1) + ' / ' + (t.slope ?? '–') : '')))))] : null,
+    holes.length ? h('details', { class: 'everyone' }, h('summary', null, 'Scorecard' + (col ? ' (' + col + ' tees)' : '')),
+      h('div', { class: 'list' }, holes.map((x) => h('div', { class: 'row', style: 'min-height:40px;padding:8px 14px' },
+        h('b', { style: 'width:28px' }, x.n), h('span', { class: 'grow' }, 'Par ' + x.par + (x.hcp ? ' · hcp ' + x.hcp : '')), h('span', { class: 'muted small' }, col && x.yards[col] ? x.yards[col] + ' yds' : ''))))) : null,
+    h('div', { class: 'muted small' }, OG_CREDIT + '. Community data, so it may be incomplete.')];
+}
+
 // ---------- Weather ----------
 // The forecast for the tee time, from Open-Meteo (free, no key). Forecasts go about 16 days ahead.
 // A course's map position comes from Google when it was picked in course search; otherwise the town in
@@ -929,13 +1004,37 @@ async function coursePosition(c) {
   if (isOrganizer()) updateDoc(doc(db, 'courses', c.id), { lat: hit.latitude, lng: hit.longitude }).catch(() => {});
   return { lat: hit.latitude, lng: hit.longitude };
 }
-function weatherLine(r, time) {
+// The weather card on a round: big icon and temperature at your tee time, rain and wind, and the
+// next few hours of the round. Its colors follow the sky.
+const wxSky = (code) => code <= 1 ? 'clear' : code <= 3 ? 'cloudy' : code <= 48 ? 'fog' : code >= 95 ? 'storm' : (code >= 71 && code <= 77) || code === 85 || code === 86 ? 'snow' : 'rain';
+const hourLabel = (hh) => ((hh + 11) % 12 + 1) + (hh >= 12 ? 'pm' : 'am');
+function weatherCard(r, time) {
   const c = S.courses[r.courseId];
   const days = (parseDay(r.date) - parseDay(todayStr())) / 864e5;
   if (!c || days < 0 || days > 15) return null;
-  const key = r.courseId + '|' + r.date + '|' + time;
-  const box = h('div', { class: 'muted', 'aria-live': 'polite' });
-  const show = (w) => box.replaceChildren(w ? (w.icon + ' ' + w.temp + '°F · ' + w.label + ' · ' + w.rain + '% chance of rain · wind ' + w.wind + ' mph at ' + fmtTime(time)) : '');
+  const key = r.courseId + '|' + r.date;
+  const box = h('div', { 'aria-live': 'polite' });
+  const show = (d) => {
+    if (!d) { box.replaceChildren(); return; }
+    const start = Number(time.slice(0, 2));
+    const at = (hh) => d.time.indexOf(r.date + 'T' + String(hh).padStart(2, '0') + ':00');
+    const i = at(start);
+    if (i < 0) { box.replaceChildren(); return; }
+    const [, icon, label] = wxLabel(d.code[i]);
+    const hours = [0, 1, 2, 3, 4].map((k) => start + k).filter((hh) => hh < 24 && at(hh) >= 0).map((hh) => {
+      const j = at(hh);
+      return h('div', { class: 'wx-hour' }, h('div', { class: 'small' }, hourLabel(hh)), h('div', { class: 'wx-hicon', 'aria-hidden': 'true' }, wxLabel(d.code[j])[1]),
+        h('div', { style: 'font-weight:700' }, Math.round(d.temp[j]) + '°'), h('div', { class: 'small' }, (d.rain[j] ?? 0) + '%'));
+    });
+    box.replaceChildren(h('div', { class: 'wx sky-' + wxSky(d.code[i]), role: 'group', 'aria-label': 'Weather at your tee time' },
+      h('div', { class: 'wx-top' },
+        h('div', { class: 'wx-icon', 'aria-hidden': 'true' }, icon),
+        h('div', null, h('div', { class: 'wx-temp' }, Math.round(d.temp[i]) + '°F'), h('div', null, label + ' at ' + fmtTime(time)))),
+      h('div', { class: 'wx-chips' },
+        h('span', null, '💧 ' + (d.rain[i] ?? 0) + '% chance of rain'),
+        h('span', null, '💨 Wind ' + Math.round(d.wind[i]) + ' mph')),
+      hours.length > 1 ? h('div', { class: 'wx-hours' }, hours) : null));
+  };
   if (key in weatherCache) { show(weatherCache[key]); return box; }
   if (weatherInflight.has(key)) return box;
   weatherInflight.add(key);
@@ -946,10 +1045,7 @@ function weatherLine(r, time) {
       const url = 'https://api.open-meteo.com/v1/forecast?latitude=' + pos.lat + '&longitude=' + pos.lng
         + '&hourly=temperature_2m,precipitation_probability,weather_code,wind_speed_10m&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=auto&start_date=' + r.date + '&end_date=' + r.date;
       const d = await (await fetch(url)).json();
-      const i = (d.hourly?.time || []).indexOf(r.date + 'T' + time.slice(0, 2) + ':00');
-      if (i < 0) { weatherCache[key] = null; return; }
-      const [, icon, label] = wxLabel(d.hourly.weather_code[i]);
-      weatherCache[key] = { icon, label, temp: Math.round(d.hourly.temperature_2m[i]), rain: d.hourly.precipitation_probability[i] ?? 0, wind: Math.round(d.hourly.wind_speed_10m[i]) };
+      weatherCache[key] = d.hourly?.time ? { time: d.hourly.time, temp: d.hourly.temperature_2m, rain: d.hourly.precipitation_probability, code: d.hourly.weather_code, wind: d.hourly.wind_speed_10m } : null;
     } catch (e) { console.error(e); weatherCache[key] = null; } finally {
       weatherInflight.delete(key);
       if (box.isConnected) show(weatherCache[key]); else if (S.screen === 'round') render();
@@ -1208,6 +1304,7 @@ function screenCourse() {
       c.address ? h('div', null, c.address) : null,
       c.phone ? h('div', { class: 'muted' }, c.phone) : null,
       c.notes ? h('div', { style: 'white-space:pre-line' }, c.notes) : null),
+    courseFacts(c),
     h('div', { class: 'btns' },
       h('a', { class: 'btn ghost', style: 'display:flex;align-items:center;justify-content:center;text-decoration:none', href: mapUrl, target: '_blank', rel: 'noopener' }, 'Directions'),
       c.phone ? h('a', { class: 'btn ghost', style: 'display:flex;align-items:center;justify-content:center;text-decoration:none', href: 'tel:' + digits(c.phone) }, 'Call') : null,
@@ -1294,10 +1391,13 @@ function scoresSummary(rid) {
 }
 
 // Score differential for one round, if the course has a rating and slope.
-function differential(r, gross) {
+// Uses the rating and slope for the golfer's own tee color when the course has tee data, else the course's.
+function differential(r, gross, uid) {
   const c = S.courses[r.courseId];
-  if (!c?.rating || !c?.slope) return null;
-  return Math.round((113 / c.slope) * (gross - c.rating) * 10) / 10;
+  const t = teeFor(c, uid);
+  const rating = t?.rating || c?.rating, slope = t?.slope || c?.slope;
+  if (!rating || !slope) return null;
+  return Math.round((113 / slope) * (gross - rating) * 10) / 10;
 }
 // World Handicap System: average of the best differentials from the most recent 20, with the
 // adjustments it uses for fewer than 20 scores. Needs at least 3.
@@ -1329,7 +1429,7 @@ function screenStandings() {
   for (const { r, scores } of S.standings.rounds) for (const [u, x] of Object.entries(scores)) {
     if (isGuest(u) || !S.members[u]) continue;
     const p = per[u] ||= { gross: [], net: [], diffs: [] };
-    const dv = differential(r, x.gross); if (dv != null) p.diffs.push(dv);
+    const dv = differential(r, x.gross, u); if (dv != null) p.diffs.push(dv);
     if (r.date.startsWith(year)) { p.gross.push(x.gross); if (x.hcp != null) p.net.push(x.gross - x.hcp); }
   }
   const avg = (xs) => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
@@ -1407,12 +1507,37 @@ function screenEditCourse() {
   const rating = h('input', { type: 'number', inputmode: 'decimal', step: '0.1', placeholder: 'e.g. 71.2', value: c?.rating ?? '' });
   const slope = h('input', { type: 'number', inputmode: 'numeric', step: '1', placeholder: 'e.g. 128', value: c?.slope ?? '' });
   const geo = { lat: c?.lat ?? null, lng: c?.lng ?? null, address: c?.address || '' }; // map position, for the weather
+  let og = c?.og || null;
+  const ogNote = h('div', { class: 'muted small' });
+  const teePick = h('select', { 'aria-label': 'Tees most of you play' });
+  const drawOg = () => {
+    ogNote.textContent = og ? 'Scorecard and tees saved from the open course database: ' + og.name + (og.tees.length ? ' (' + og.tees.length + ' tees)' : '') + '.' : '';
+    const rated = (og?.tees || []).filter((t) => t.rating && t.slope);
+    teePick.hidden = !rated.length;
+    teePick.replaceChildren(h('option', { value: '' }, 'Fill rating and slope from a tee…'), ...rated.map((t, i) => h('option', { value: i }, t.name + (t.gender && !/^m/i.test(t.gender) ? ' (' + t.gender.toLowerCase() + ')' : '') + ': ' + t.rating.toFixed(1) + ' / ' + t.slope)));
+    teePick.onchange = () => { const t = rated[teePick.value]; if (t) { rating.value = t.rating; slope.value = t.slope; } };
+  };
   const err = h('div', { class: 'err' });
+  drawOg();
   return [header(c ? 'Edit course' : 'New course', c ? c.name : 'Add a course', true), h('main', null,
     h('div', { class: 'card' },
       h('label', null, 'Name', name), S.settings?.placesKey ? courseSearch(name, { name, address, phone, website, geo }) : null, h('label', null, 'Address', address), h('label', null, 'Phone', phone), h('label', null, 'Website', website), h('label', null, 'Notes', notes),
+      ogLookup(name, (det) => {
+        og = det.og;
+        if (!phone.value && det.phone) phone.value = det.phone;
+        if (!website.value && det.website) website.value = det.website;
+        if (!address.value && det.city) address.value = [det.city, det.state].filter(Boolean).join(', ');
+        if (geo.lat == null && det.lat != null) Object.assign(geo, { lat: det.lat, lng: det.lng, address: address.value });
+        const rated = og.tees.filter((t) => t.rating && t.slope);
+        const w = rated.find((t) => t.color === 'white') || rated[Math.floor(rated.length / 2)];
+        if (w && !rating.value) { rating.value = w.rating; slope.value = w.slope; }
+        drawOg();
+        toast(og.tees.length ? 'Got the scorecard and ' + og.tees.length + ' tees. Check them over, then tap Save course.' : 'Got the course, but it has no tee ratings yet.');
+      }),
+      ogNote,
       h('div', { class: 'btns' }, h('label', null, 'Course rating', rating), h('label', null, 'Slope', slope)),
-      h('div', { class: 'muted small', style: 'margin-top:-2px' }, "Optional. They're on the scorecard, for the tees most of you play. With them, the app can estimate everyone's handicap from their scores."),
+      teePick,
+      h('div', { class: 'muted small', style: 'margin-top:-2px' }, "For the tees most of you play: on the scorecard, or filled in from the course database. With them, the app can estimate everyone's handicap from their scores."),
       err,
       h('button', { class: 'btn', onClick: () => {
         if (!name.value.trim()) { err.textContent = 'Give the course a name.'; return; }
@@ -1420,7 +1545,7 @@ function screenEditCourse() {
         if ((rt != null && !(rt > 50 && rt < 90)) || (sl != null && !(sl >= 55 && sl <= 155))) { err.textContent = 'Course rating is usually 60 to 80, and slope 55 to 155.'; return; }
         const moved = address.value.trim() !== geo.address; // typed a new address by hand: look the position up again later
         const data = { name: name.value.trim(), address: address.value.trim(), phone: phone.value.trim(), website: website.value.trim(), notes: notes.value.trim(),
-          rating: rt, slope: sl, lat: moved ? null : geo.lat, lng: moved ? null : geo.lng };
+          rating: rt, slope: sl, lat: moved ? null : geo.lat, lng: moved ? null : geo.lng, og };
         safely(async () => { if (c) await updateDoc(doc(db, 'courses', c.id), data); else await addDoc(collection(db, 'courses'), data); back(); }, 'Course saved.');
       } }, 'Save course'),
       c ? h('button', { class: 'btn danger', onClick: () => { if (confirm('Delete ' + c.name + '?')) safely(async () => { await deleteDoc(doc(db, 'courses', c.id)); tab('courses'); }, 'Course deleted.'); } }, 'Delete course') : null))];
