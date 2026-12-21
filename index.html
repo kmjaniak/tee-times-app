@@ -236,6 +236,49 @@
   .histline { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); text-align: center; gap: 8px; }
   .histline b { display: block; font-size: 1.5rem; letter-spacing: -.02em; }
   .histline span { font-size: 0.8rem; color: var(--muted); }
+  /* Satellite hole view: photo tiles and outlines in a turned, zoomable layer; pins stay upright on top. */
+  .satmap { position: relative; height: min(64vh, 560px); border-radius: 20px; overflow: hidden; background: #2B3A2C; box-shadow: var(--float); touch-action: none; user-select: none; -webkit-user-select: none; }
+  .satworld { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }
+  .sattile { position: absolute; width: 256px; height: 256px; pointer-events: none; }
+  .satsvg { position: absolute; left: 0; top: 0; overflow: visible; pointer-events: none; }
+  .so-green { fill: none; stroke: #B9F5A8; stroke-width: 2; vector-effect: non-scaling-stroke; }
+  .so-tee { fill: none; stroke: #D7F5C9; stroke-width: 1.5; vector-effect: non-scaling-stroke; opacity: .8; }
+  .so-bunker { fill: none; stroke: #FFF1C2; stroke-width: 1.5; vector-effect: non-scaling-stroke; opacity: .85; }
+  .so-line { fill: none; stroke: #fff; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
+  .so-shot { stroke: #fff; stroke-width: 3; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+  .so-walked { stroke: #fff; stroke-width: 2; stroke-dasharray: 1 7; stroke-linecap: round; vector-effect: non-scaling-stroke; opacity: .8; }
+  .satpins { position: absolute; inset: 0; pointer-events: none; }
+  .satpin { position: absolute; left: 0; top: 0; will-change: transform; }
+  .satpin.tee::before { content: ''; position: absolute; width: 14px; height: 14px; left: -7px; top: -7px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 3px var(--hero), 0 2px 6px rgba(0,0,0,.4); }
+  .satpin.flag::before { content: ''; position: absolute; left: -1px; top: -26px; width: 2px; height: 26px; background: #fff; }
+  .satpin.flag::after { content: ''; position: absolute; left: 1px; top: -26px; border-left: 15px solid #FF4D3D; border-top: 5.5px solid transparent; border-bottom: 5.5px solid transparent; }
+  .satpin.you::before { content: ''; position: absolute; width: 18px; height: 18px; left: -9px; top: -9px; border-radius: 50%; background: #3B8BFF; border: 3px solid #fff; box-shadow: 0 0 0 10px rgba(59,139,255,.22), 0 2px 6px rgba(0,0,0,.35); box-sizing: border-box; }
+  .satpin.pill { transform-origin: 0 0; }
+  .satpin.pill, .satpin.mark { font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .satpin.pill { margin: -14px 0 0 18px; background: #fff; color: var(--hero); border-radius: 999px; padding: 4px 10px; font-size: 0.9rem; box-shadow: 0 2px 8px rgba(0,0,0,.35); }
+  .satpin.pill.dark { background: var(--hero); color: #fff; }
+  .satpin.mark { margin: -10px 0 0 -46px; font-size: 0.8rem; color: #fff; text-shadow: 0 0 3px #0E2F21, 0 0 3px #0E2F21, 0 1px 2px #000; display: flex; align-items: center; gap: 6px; }
+  .satpin.mark::after { content: ''; width: 12px; height: 12px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 2.5px var(--hero); }
+  .satctl { position: absolute; right: 12px; top: 12px; display: flex; flex-direction: column; gap: 8px; }
+  .satctl button { width: 44px; height: 44px; border-radius: 14px; border: 0; background: rgba(255,255,255,.95); color: var(--hero); font-size: 1.4rem; font-weight: 600; display: flex; align-items: center; justify-content: center; box-shadow: 0 2px 8px rgba(0,0,0,.25); }
+  .satgps { position: absolute; left: 12px; top: 12px; border: 0; border-radius: 999px; min-height: 36px; padding: 0 14px; background: rgba(255,255,255,.95); color: var(--hero); font-weight: 600; font-size: 0.85rem; display: flex; align-items: center; gap: 7px; box-shadow: 0 2px 8px rgba(0,0,0,.25); }
+  .satgps .gdot { width: 8px; height: 8px; border-radius: 50%; background: #9AA49E; }
+  .satgps.on { background: rgba(14,47,33,.9); color: #fff; } .satgps.on .gdot { background: #5BB0FF; }
+  .satcredit { position: absolute; right: 8px; bottom: 6px; font-size: 10px; color: rgba(255,255,255,.85); text-shadow: 0 1px 2px #000; pointer-events: none; }
+  .satinfo { gap: 10px; }
+  .satbig { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
+  .satbig b { font-size: 3.2rem; font-weight: 700; letter-spacing: -.05em; line-height: 1; }
+  .satbig > div > span { font-size: 1.05rem; font-weight: 600; color: var(--muted); }
+  .satbig .fb { display: flex; gap: 16px; text-align: center; padding-bottom: 4px; }
+  .satbig .fb small { display: block; font-size: 0.7rem; font-weight: 700; color: var(--muted); letter-spacing: .04em; }
+  .satbig .fb b { font-size: 1.35rem; letter-spacing: -.02em; }
+  .satfacts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); text-align: center; }
+  .satfacts b { display: block; font-size: 1.5rem; letter-spacing: -.02em; }
+  .satfacts span { font-size: 0.8rem; color: var(--muted); }
+  .satchips { display: flex; gap: 8px; flex-wrap: wrap; }
+  .satchips:empty { display: none; }
+  .satchips span { background: var(--tint); color: var(--green); border-radius: 999px; padding: 6px 12px; font-size: 0.85rem; font-weight: 600; }
+  .satchips span.up { background: #FFF3DD; color: #8A5D0A; }
   .center { min-height: 60vh; display: flex; align-items: center; justify-content: center; color: var(--muted); }
   .brand { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 32px 20px 28px; text-align: center; background: var(--hero); color: #fff; border-radius: 20px; }
   .brand .muted { color: #A9C8B6; }
