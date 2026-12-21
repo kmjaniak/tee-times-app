@@ -1,11 +1,11 @@
 // Foursomes and editing a round.
 import {
-  addDoc, collection, deleteField, doc, serverTimestamp, Timestamp, updateDoc
+  addDoc, collection, deleteField, doc, getDocs, limit, orderBy, query, serverTimestamp, Timestamp, updateDoc, where
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
-import { balancedGroups, computeGroups, keepPartnersTogether, partnerPairsFor } from '../logic.js';
+import { computeGroups, draftGroups, pairHistory, partnerPairsFor, repeatsIn } from '../logic.js';
 import {
   avatar, courseName, db, digits, fmtDay, fmtHcp, fmtTime, friendlyError, h, hcpOf, isGuest, isIOS,
-  isClosed, isOrganizer, nameOf, parseDay, S, safely, svgIcon, toast
+  isClosed, isOrganizer, nameOf, parseDay, partnersOf, S, safely, svgIcon, toast, todayStr
 } from './core.js';
 import { back, go, header, render } from './render.js';
 import { roundState } from './data.js';
@@ -19,7 +19,24 @@ import { infoBtn } from './help.js';
 // Once an organizer saves an arrangement it's kept: dropouts are taken out, and each later sign-up joins
 // their guest/partner if there's room, otherwise the smallest group whose average handicap it evens out best.
 export function currentGroups(r, st) {
-  return computeGroups(r, st.playing, hcpOf, partnerPairs(st.playing));
+  return computeGroups(r, st.playing, hcpOf, partnerPairs(st.playing), recentPairs(r));
+}
+
+// Who played together lately, so drafts mix people up. Only organizers' phones need it (golfers only
+// see approved foursomes, which are saved). It counts the last few past rounds' approved foursomes plus
+// any approved round earlier this week, with the most recent counting most.
+export function recentPairs(r) {
+  if (!isOrganizer()) return null;
+  if (S.pastPairings === undefined) { S.pastPairings = null; loadPastPairings(); }
+  const earlier = S.rounds.filter((x) => x.date < r.date && x.pairings?.published).map((x) => ({ date: x.date, groups: x.pairings.groups }));
+  return pairHistory((S.pastPairings || []).concat(earlier));
+}
+async function loadPastPairings() {
+  try {
+    const snap = await getDocs(query(collection(db, 'rounds'), where('date', '<', todayStr()), orderBy('date', 'desc'), limit(6)));
+    S.pastPairings = snap.docs.map((d) => d.data()).filter((x) => x.pairings?.groups?.length).map((x) => ({ date: x.date, groups: x.pairings.groups }));
+  } catch (e) { console.error(e); S.pastPairings = []; }
+  render();
 }
 // Golfers see the foursomes (and their tee time) once an organizer approves them. Until then they're a draft
 // that only organizers see. Rounds saved before approval existed have published: true, so they stay visible.
@@ -46,6 +63,8 @@ export function pairingsSection(r, st, edit = false) {
   const org = isOrganizer() && edit;
   if (!st.playing.length) return edit ? h('div', { class: 'muted' }, 'Foursomes fill in here as people sign up.') : null;
   const groups = currentGroups(r, st);
+  const seen = org ? recentPairs(r) : null;
+  const pins = org ? pinnedIn(r, st) : new Set();
   const out = edit ? [] : [h('h2', null, 'Foursomes', infoBtn('foursomes'),
     isOrganizer() ? h('button', { class: 'linkbtn', style: 'margin-left:auto;font-size:0.95rem', onClick: () => go('foursomes', { id: r.id }) }, 'Edit') : null)];
   // Your own group comes first and is outlined; the rest follow in tee-time order.
@@ -61,6 +80,7 @@ export function pairingsSection(r, st, edit = false) {
       return h(org ? 'button' : 'div', { class: 'chip' + (sel ? ' sel' : ''), onClick: org ? () => tapChip(r, st, gi, pi) : null, 'aria-pressed': org ? (sel ? 'true' : 'false') : null },
         avatar(u, 'sm'),
         h('span', { style: u === S.user.uid ? 'font-weight:700' : '' }, nameOf(u), isGuest(u) ? h('span', { class: 'muted small' }, ' (guest)') : null),
+        org && pins.has(u) ? h('span', { class: 'pin', 'aria-label': 'Pinned' }, svgIcon('M9 4h6l-1 5 3 3H7l3-3-1-5zM12 15v5')) : null,
         h('span', { class: 'hcp' }, fmtHcp(u)));
     });
     if (org && g.players.length < 4) rows.push(h('button', { class: 'chip slot', onClick: () => tapSlot(r, st, gi) }, S.pick ? 'Move here' : 'Open spot'));
@@ -68,9 +88,13 @@ export function pairingsSection(r, st, edit = false) {
       h('div', { style: 'display:flex;justify-content:space-between;align-items:baseline;gap:4px 8px;flex-wrap:wrap' },
         h('span', { class: 'tt' }, svgIcon('M6 21V4M6 4h11l-2.5 4L17 12H6'), fmtTime(g.time), gi === mineAt ? h('span', { class: 'mine-tag' }, 'Your group') : null),
         h('span', { class: 'muted small' }, g.players.length + (g.players.length === 1 ? ' player' : ' players') + (g.players.length ? ' · avg hcp ' + avg.toFixed(1) : ''))),
-      h('div', { class: 'players' }, rows)));
+      h('div', { class: 'players' }, rows),
+      org ? repeatNote(g.players, seen) : null));
   }
-  if (org) out.push(h('button', { class: 'btn quiet', onClick: () => shuffle(r, st) }, 'Shuffle for a different mix'));
+  // With 2 or 3 tee times, every new foursome has to include someone from the same group as last time.
+  if (org && groups.length > 1 && groups.length < 4 && groups.some((g) => repeatsIn(g.players, seen).length))
+    out.push(h('div', { class: 'muted small' }, 'With ' + groups.length + ' tee times, a few repeats can\'t be avoided. These are as mixed as the handicaps allow.'));
+  if (org) out.push(h('button', { class: 'btn quiet', onClick: () => shuffle(r, st) }, pins.size ? 'Shuffle everyone except pinned (' + pins.size + ')' : 'Shuffle for a different mix'));
   return out;
 }
 
@@ -87,15 +111,22 @@ export function screenFoursomes() {
       h('div', { class: 'btns' }, h('button', { class: 'smallbtn', onClick: () => copyPairings(r, st) }, 'Copy instead'),
         h('button', { class: 'smallbtn', onClick: () => unapproveFoursomes(r) }, 'Back to draft')))
     : h('div', { class: 'card' }, h('div', { class: 'title' }, 'Draft'),
-      h('div', null, 'Balanced by handicap, with guests and partners kept together. Golfers can\'t see it until you approve it.'),
+      h('div', null, 'Balanced by handicap, mixed up so people don\'t keep playing with the same golfers, and guests and partners kept together. Golfers can\'t see it until you approve it.'),
       closed ? null : h('div', { class: 'muted small' }, 'Sign-ups are still open, so new sign-ups join the draft as they come in.'));
   return [header(fmtDay(r.date, { weekday: 'long', month: 'short', day: 'numeric' }), 'Foursomes', true), h('main', null,
     stepTrack(roundStep(r, closed)),
     intro,
-    st.playing.length ? h('div', { class: 'muted small' }, 'To change them, tap a name, then another name to swap, or an open spot to move them.') : null,
+    st.playing.length ? h('div', { class: 'muted small' }, 'To change them, tap a name, then another name to swap, or an open spot to move them. To keep someone in place, tap their name and choose Pin here, then Shuffle mixes up everyone else.') : null,
     pairingsSection(r, st, true),
     set ? null : h('button', { class: 'btn', disabled: st.playing.length ? null : true, onClick: () => approveFoursomes(r, st) }, 'Approve foursomes'),
     S.pick ? swapBar(r, st) : null)];
+}
+// Under each group on the Foursomes screen: who in it played together recently, so organizers can swap them.
+function repeatNote(players, seen) {
+  const reps = repeatsIn(players, seen);
+  if (!reps.length) return null;
+  const names = reps.slice(0, 3).map(([a, b]) => nameOf(a).split(' ')[0] + ' & ' + nameOf(b).split(' ')[0]).join(', ');
+  return h('div', { class: 'muted small', style: 'margin-top:6px' }, 'Played together recently: ' + names + (reps.length > 3 ? ' and ' + (reps.length - 3) + ' more' : '') + '.');
 }
 // While moving someone, a bar at the bottom says what's happening and offers Cancel.
 export function swapBar(r, st) {
@@ -104,6 +135,7 @@ export function swapBar(r, st) {
   if (!u) return null;
   return h('div', { class: 'swapbar', role: 'status' },
     h('div', { class: 'grow' }, h('b', null, 'Moving ' + nameOf(u) + '. '), 'Tap another name to swap, or an open spot to move them there.'),
+    h('button', { onClick: () => togglePin(r, st, u) }, pinnedIn(r, st).has(u) ? 'Unpin' : 'Pin here'),
     h('button', { onClick: () => { S.pick = null; render(true); } }, 'Cancel'));
 }
 
@@ -119,11 +151,25 @@ async function savePairings(r, groups, msg) {
 }
 function shuffle(r, st) {
   if (!st.playing.length) { toast('Nobody has signed up yet.'); return; }
-  if (r.pairings?.groups?.length && !confirm('Shuffle everyone into new foursomes? This replaces the current groups, including any changes you made by hand. You can undo it right after.')) return;
-  const groups = keepPartnersTogether(balancedGroups(st.playing, r.teeTimes, hcpOf), partnerPairs(st.playing), hcpOf);
-  savePairings(r, groups, 'Shuffled into new foursomes.');
+  if (r.pairings?.groups?.length && !pinnedIn(r, st).size && !confirm('Shuffle everyone into new foursomes? This replaces the current groups, including any changes you made by hand. Pin anyone you want to keep in place first. You can undo it right after.')) return;
+  // Pinned players stay in their group; everyone else is shuffled around them.
+  const pinned = pinnedIn(r, st), pins = {};
+  for (const g of currentGroups(r, st)) pins[g.time] = g.players.filter((u) => pinned.has(u));
+  const groups = draftGroups(st.playing, r.teeTimes, hcpOf, partnerPairs(st.playing), recentPairs(r), Math.random, pins);
+  savePairings(r, groups, pinned.size ? 'Shuffled everyone except the pinned players.' : 'Shuffled into new foursomes.');
 }
-const partnerPairs = (playing) => partnerPairsFor(playing, (u) => isGuest(u) ? S.guests[u]?.host : null, (u) => S.members[u]?.partner);
+// Organizers pin players they placed by hand, so Shuffle leaves them where they are.
+const pinnedIn = (r, st) => new Set((r.pairings?.pinned || []).filter((u) => st.playing.includes(u)));
+function togglePin(r, st, u) {
+  const pinned = pinnedIn(r, st);
+  if (pinned.has(u)) pinned.delete(u); else pinned.add(u);
+  S.pick = null;
+  // Pinning doesn't change the foursomes, so keep updatedAt (which sends alerts) unless this is the first save.
+  const p = r.pairings || {};
+  safely(() => updateDoc(doc(db, 'rounds', r.id), { pairings: { ...p, groups: currentGroups(r, st), published: foursomesSet(r), pinned: [...pinned], updatedAt: p.updatedAt || serverTimestamp() } }),
+    pinned.has(u) ? nameOf(u) + ' is pinned. Shuffle leaves them in this group.' : nameOf(u) + ' is unpinned.');
+}
+const partnerPairs = (playing) => partnerPairsFor(playing, (u) => isGuest(u) ? S.guests[u]?.host : null, (u) => partnersOf(S.members[u]));
 function tapChip(r, st, gi, pi) {
   if (!S.pick) { S.pick = { g: gi, p: pi }; render(true); return; }
   const a = S.pick; S.pick = null;

@@ -72,7 +72,7 @@ for (const rd of rounds.docs) {
   const { playing, waiting } = splitSignups(signups, spots);
   const hcpOf = (u) => { const v = parseFloat(guests[u] ? guests[u].handicap : members[u]?.handicap); return isNaN(v) ? 20 : v; };
   const nameOf = (u) => (members[u]?.name || guests[u]?.name || 'Someone').split(' ')[0];
-  const pairs = partnerPairsFor(playing, (u) => guests[u]?.host, (u) => members[u]?.partner);
+  const pairs = partnerPairsFor(playing, (u) => guests[u]?.host, (u) => members[u]?.partners || members[u]?.partner);
   const groups = computeGroups(r, playing, hcpOf, pairs);
   const times = {}, mates = {};
   for (const g of groups) for (const u of g.players) { times[u] = g.time; mates[u] = g.players.filter((p) => p !== u).map(nameOf); }

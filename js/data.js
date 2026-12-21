@@ -25,7 +25,7 @@ onAuthStateChanged(auth, (user) => {
   Object.values(signupUnsubs).forEach((u) => u()); signupUnsubs = {};
   Object.values(maybeUnsubs).forEach((u) => u()); maybeUnsubs = {};
   Object.values(outUnsubs).forEach((u) => u()); outUnsubs = {};
-  Object.assign(S, { user, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], roundsLoaded: false, signups: {}, maybes: {}, outs: {}, scores: {}, standings: null, guests: {}, past: null, history: [], screen: 'rounds', params: {},
+  Object.assign(S, { user, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], roundsLoaded: false, signups: {}, maybes: {}, outs: {}, scores: {}, standings: null, guests: {}, past: null, pastPairings: undefined, history: [], screen: 'rounds', params: {},
     gate: { access: undefined, self: undefined, settingsDenied: false, started: false }, requests: [], myRequest: undefined, invites: [], linkInvites: [], feedback: [], myInvite: undefined, claiming: false });
   if (!user) { render(true); return; }
   render(true);

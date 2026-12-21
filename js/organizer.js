@@ -85,9 +85,13 @@ export async function mergeRoster(rid, uid, quiet) {
       b.update(doc(db, 'rounds', r.id), { pairings: { ...r.pairings, groups: r.pairings.groups.map((g) => ({ ...g, players: g.players.map((p) => (p === rid ? uid : p)) })) } });
     }
   }
-  for (const [u, m] of Object.entries(S.members)) if (m.partner === rid && u !== rid) b.update(doc(db, 'members', u), { partner: uid });
+  for (const [u, m] of Object.entries(S.members)) {
+    if (u === rid) continue;
+    if (m.partner === rid) b.update(doc(db, 'members', u), { partner: uid });
+    if (Array.isArray(m.partners) && m.partners.includes(rid)) b.update(doc(db, 'members', u), { partners: m.partners.map((p) => (p === rid ? uid : p)) });
+  }
   const fill = {};
-  for (const k of ['phone', 'handicap', 'tee', 'partner']) if ((real[k] == null || real[k] === '') && rm[k] != null && rm[k] !== '') fill[k] = rm[k];
+  for (const k of ['phone', 'handicap', 'tee', 'partner', 'partners']) if ((real[k] == null || real[k] === '') && rm[k] != null && rm[k] !== '') fill[k] = rm[k];
   if (Object.keys(fill).length) b.update(doc(db, 'members', uid), fill);
   b.delete(doc(db, 'members', rid));
   try { await b.commit(); toast((real.name || rm.name || 'A golfer') + ' joined the app, so their hand-added entry was linked to their login.'); }
