@@ -7,6 +7,7 @@ import { go, header } from './render.js';
 const HELP = [
   ['signup', 'How do I sign up for a round?', "Open the round and tap \"I'm in.\" You can drop out yourself until sign-ups close. After that, text the organizer (the round shows a button for it)."],
   ['waitlist', 'How does the waitlist work?', 'Once every spot is taken, new sign-ups go on the waitlist in the order they signed up. If someone drops out, the first person on the waitlist moves into the spot automatically, and gets a phone alert if alerts are on.'],
+  ['out', 'What does "Can\'t make it" do?', "It tells the organizer you're not coming this time, so they don't wait on you. Tap I'm in if your plans change."],
   ['maybe', 'What does "Maybe" do?', "It tells the organizer you might come. It doesn't hold a spot, so tap \"I'm in\" once you're sure."],
   ['guests', 'Can I bring a guest?', 'Yes. Open the round and tap "Bring a guest" before sign-ups close. Your guest takes a spot like anyone else, or goes on the waitlist if the round is full. You can edit or remove them.'],
   ['foursomes', 'How are the foursomes picked?', 'The app spreads players across the tee times so each group has a similar average handicap, and keeps guests with whoever brought them. Organizers check the draft after sign-ups close, swap names or shuffle if they like, then approve it. Golfers see their foursome and tee time once it\'s approved.'],

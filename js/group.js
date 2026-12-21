@@ -95,6 +95,7 @@ function removeGolfer(uid, m) {
         if (su.uid === uid || S.guests[su.uid]?.host === uid) b.delete(doc(db, 'rounds', r.id, 'signups', su.uid));
       }
       for (const r of S.rounds) if ((S.maybes[r.id] || []).includes(uid)) b.delete(doc(db, 'rounds', r.id, 'maybes', uid));
+      for (const r of S.rounds) if ((S.outs[r.id] || []).includes(uid)) b.delete(doc(db, 'rounds', r.id, 'outs', uid));
       await b.commit();
       render(true);
     }, (m.name || 'They') + ' was removed from the group.');

@@ -92,6 +92,7 @@ export function screenRounds() {
     else if (st.onWait) { status = "You're #" + (st.waiting.indexOf(S.user.uid) + 1) + ' on the waitlist'; tone = ' warn'; }
     else if (isClosed(r)) { status = 'Sign-ups closed'; tone = ' closed'; }
     else if (isMaybe(r)) status = 'You said maybe';
+    else if (isOut(r)) { status = "You can't make it"; tone = ' closed'; }
     else if (st.full) { status = 'Full · ' + st.waiting.length + ' waiting'; tone = ' warn'; }
     else { const left = st.spots - st.playing.length; status = left + (left === 1 ? ' spot' : ' spots') + ' left'; tone = ' warn'; }
     const d = parseDay(r.date);
@@ -192,6 +193,7 @@ function organizerContact(r) {
   return u ? { name: firstOf(u), phone: digits(S.members[u].phone) } : null;
 }
 const isMaybe = (r, uid = S.user.uid) => (S.maybes[r.id] || []).includes(uid);
+const isOut = (r, uid = S.user.uid) => (S.outs[r.id] || []).includes(uid);
 export const smsHref = (nums, body) => isIOS() ? 'sms:/open?addresses=' + nums.join(',') + (body ? '&body=' + encodeURIComponent(body) : '') : 'sms:' + nums.join(',') + (body ? '?body=' + encodeURIComponent(body) : '');
 
 export function screenRound() {
@@ -237,6 +239,12 @@ export function screenRound() {
       h('div', { class: 'muted' }, 'They closed ' + fmtDeadline(r.deadline) + '.'),
       org ? h('div', { class: 'muted small' }, 'As an organizer you can still put golfers in from Who\'s coming, or bring a guest.') : null,
       org ? h('div', { class: 'btns' }, guestBtn) : null);
+  } else if (isOut(r)) {
+    status = h('div', { class: 'status open', role: 'status' },
+      h('div', { class: 'big' }, "You can't make it"),
+      h('div', { class: 'muted' }, 'The organizer knows not to wait on you. Plans changed? Sign-ups close ' + fmtDeadline(r.deadline) + '.'),
+      h('div', { class: 'btns' }, h('button', { class: 'smallbtn', onClick: () => join(r, uid) }, st.full ? 'Join the waitlist' : "I'm in after all"),
+        h('button', { class: 'smallbtn', onClick: () => setOut(r, false) }, 'Take it back')));
   } else {
     const left = st.spots - st.playing.length;
     status = h('div', { class: 'status open', role: 'status' },
@@ -248,7 +256,8 @@ export function screenRound() {
       h('div', { class: 'btns' }, isMaybe(r)
         ? h('button', { class: 'smallbtn', onClick: () => setMaybe(r, false) }, 'Take back maybe')
         : h('button', { class: 'smallbtn', onClick: () => setMaybe(r, true) }, 'Maybe'),
-      guestBtn));
+        h('button', { class: 'smallbtn', onClick: () => setOut(r, true) }, "Can't make it")),
+      guestBtn ? h('button', { class: 'linkbtn', style: 'text-align:center', onClick: () => go('guest', { id: r.id }) }, '+ Bring a guest') : null);
   }
 
   // After the deadline, golfers can't drop out themselves, so say why and who to text.
@@ -311,7 +320,8 @@ export function screenRound() {
 // Who's coming, in one card: In, Maybe and Waitlist for everyone, plus No reply for organizers, who can
 // put anyone in with one tap (that's how golfers without the app get added).
 function roster(r, st, maybes, { org, uid, closed, personRow, collapseIn }) {
-  const noReply = org ? Object.keys(S.members).filter((u) => !st.playing.includes(u) && !st.waiting.includes(u) && !maybes.includes(u))
+  const outs = (S.outs[r.id] || []).filter((u) => !st.playing.includes(u) && !st.waiting.includes(u) && !maybes.includes(u));
+  const noReply = org ? Object.keys(S.members).filter((u) => !st.playing.includes(u) && !st.waiting.includes(u) && !maybes.includes(u) && !outs.includes(u))
     .sort((a, b) => nameOf(a).localeCompare(nameOf(b))) : [];
   const putIn = (u) => org ? h('button', { class: 'smallbtn inbtn', 'aria-label': 'Put ' + nameOf(u) + ' in', onClick: () => join(r, u) }, st.full ? '+ Waitlist' : '+ In') : null;
   const simpleRow = (u) => h('div', { class: 'row' }, avatar(u), h('span', { class: 'grow', style: u === uid ? 'font-weight:700' : '' }, nameOf(u)), putIn(u));
@@ -326,9 +336,10 @@ function roster(r, st, maybes, { org, uid, closed, personRow, collapseIn }) {
   }
   if (st.waiting.length) parts.push(head('wait', 'Waitlist', st.waiting.length + ' · moves up automatically'), st.waiting.map((u, i) => personRow(u, '#' + (i + 1))));
   if (maybes.length) parts.push(head('maybe', 'Maybe', maybes.length + " · not holding a spot"), maybes.map(simpleRow));
+  if (outs.length) parts.push(head('out', "Can't make it", String(outs.length)), outs.map(simpleRow));
   if (noReply.length) parts.push(head('none', 'No reply', noReply.length + ' · only organizers see this'), noReply.map(simpleRow));
-  const summary = [st.playing.length + ' in', maybes.length ? maybes.length + ' maybe' : null, st.waiting.length ? st.waiting.length + ' waiting' : null, noReply.length ? noReply.length + ' no reply' : null].filter(Boolean).join(' · ');
-  return [h('h2', null, "Who's coming", h('span', { class: 'muted small', style: 'font-weight:500;margin-left:auto' }, summary)),
+  const summary = [st.playing.length + ' in', maybes.length ? maybes.length + ' maybe' : null, st.waiting.length ? st.waiting.length + ' waiting' : null, outs.length ? outs.length + ' out' : null, noReply.length ? noReply.length + ' no reply' : null].filter(Boolean).join(' · ');
+  return [h('h2', null, "Who's coming"), h('div', { class: 'muted small', style: 'margin:-4px 2px 0' }, summary),
     h('div', { class: 'list roster' }, parts)];
 }
 
@@ -383,7 +394,7 @@ function roundMenu(r, st) {
       if (!confirm('Delete this round and all its sign-ups? This cannot be undone.')) return;
       await safely(async () => {
         const b = writeBatch(db);
-        for (const sub of ['signups', 'maybes', 'scores']) (await getDocs(collection(db, 'rounds', r.id, sub))).forEach((d) => b.delete(d.ref));
+        for (const sub of ['signups', 'maybes', 'outs', 'scores']) (await getDocs(collection(db, 'rounds', r.id, sub))).forEach((d) => b.delete(d.ref));
         b.delete(doc(db, 'rounds', r.id)); await b.commit();
         tab('rounds');
       }, 'Round deleted.');
@@ -401,6 +412,7 @@ export async function join(r, uid) {
   const b = writeBatch(db);
   b.set(doc(db, 'rounds', r.id, 'signups', uid), { createdAt: serverTimestamp() });
   if (isMaybe(r, uid)) b.delete(doc(db, 'rounds', r.id, 'maybes', uid));
+  if (isOut(r, uid)) b.delete(doc(db, 'rounds', r.id, 'outs', uid));
   const who = uid === S.user.uid ? null : nameOf(uid);
   await safely(() => b.commit(), roundState(r).full
     ? (who ? who + ' is on the waitlist.' : "You're on the waitlist. You'll move up if someone drops.")
@@ -412,7 +424,17 @@ export async function leave(r, uid) {
 // "Maybe" doesn't hold a spot; it just lets the organizer know who might come.
 async function setMaybe(r, on) {
   const ref = doc(db, 'rounds', r.id, 'maybes', S.user.uid);
-  await safely(() => on ? setDoc(ref, { createdAt: serverTimestamp() }) : deleteDoc(ref), on ? "Marked as maybe. This doesn't hold a spot: tap I'm in when you know." : 'Maybe removed.');
+  const b = writeBatch(db);
+  if (on) { b.set(ref, { createdAt: serverTimestamp() }); if (isOut(r)) b.delete(doc(db, 'rounds', r.id, 'outs', S.user.uid)); } else b.delete(ref);
+  await safely(() => b.commit(), on ? "Marked as maybe. This doesn't hold a spot: tap I'm in when you know." : 'Maybe removed.');
+}
+
+// "Can't make it" lets the organizer stop waiting on you. It replaces a maybe.
+async function setOut(r, on) {
+  const ref = doc(db, 'rounds', r.id, 'outs', S.user.uid);
+  const b = writeBatch(db);
+  if (on) { b.set(ref, { createdAt: serverTimestamp() }); if (isMaybe(r)) b.delete(doc(db, 'rounds', r.id, 'maybes', S.user.uid)); } else b.delete(ref);
+  await safely(() => b.commit(), on ? "Got it. Thanks for letting everyone know." : 'Taken back.');
 }
 
 // ---------- Add to calendar ----------
