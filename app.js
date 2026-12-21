@@ -1126,16 +1126,17 @@ function icsText(r, st) {
     ...alarm('-PT90M', 'Tee time at ' + fmtTime(time)),
     'END:VEVENT', 'END:VCALENDAR'].filter(Boolean).join('\r\n');
 }
-// On iPhone, the calendar file comes from a small web address on the app's Netlify site, because iPhone
-// (especially the Home Screen app) ignores calendar files a page makes itself. It gets no names, only the
-// round's date, tee time, course and address.
-const CALENDAR_URL = 'https://tee-times-app.netlify.app/ics';
 function addToCalendar(r, st) {
   const ics = icsText(r, st);
+  // iPhone ignores calendar files made inside the app (especially the Home Screen app), so open a small page
+  // that makes them in Safari, with Apple and Google Calendar buttons. The details ride after "#", so they
+  // stay on the phone and never reach a server.
   if (isIOS()) {
     const c = S.courses[r.courseId];
-    const q = new URLSearchParams({ id: r.id, date: r.date, time: (myTime(r, st) || (r.teeTimes || [])[0] || '08:00').padStart(5, '0'), course: courseName(r.courseId), addr: c?.address || '' });
-    window.open(CALENDAR_URL + '?' + q, '_blank'); // iPhone shows "Add to Calendar"
+    const g = currentGroups(r, st).find((x) => x.players.includes(S.user.uid));
+    const notes = (g ? 'Your group: ' + g.players.map(nameOf).join(', ') + '\n' : '') + (r.notes ? r.notes + '\n' : '') + 'Details: ' + appUrl();
+    const q = new URLSearchParams({ id: r.id, date: r.date, time: (myTime(r, st) || (r.teeTimes || [])[0] || '08:00').padStart(5, '0'), course: courseName(r.courseId), addr: c?.address || '', notes });
+    window.open(new URL('calendar.html#' + q, location.href).href, '_blank');
     return;
   }
   const url = URL.createObjectURL(new Blob([ics], { type: 'text/calendar' }));

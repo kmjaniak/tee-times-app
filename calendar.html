@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Add to calendar · Tee Times</title>
+<style>
+  html { font: -apple-system-body; } body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; background: #F5F3EC; color: #1B2620; }
+  main { max-width: 480px; margin: 0 auto; padding: calc(env(safe-area-inset-top) + 24px) 20px 40px; display: flex; flex-direction: column; gap: 14px; }
+  .hero { background: linear-gradient(165deg, #22613F, #123826); color: #fff; border-radius: 22px; padding: 22px; }
+  .hero h1 { margin: 4px 0 6px; font-family: ui-serif, "New York", Georgia, serif; font-size: 1.6rem; }
+  .k { color: #BFDCC9; font-size: .8rem; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; }
+  a.btn { display: flex; align-items: center; justify-content: center; min-height: 52px; border-radius: 14px; font-weight: 600; text-decoration: none; }
+  .solid { background: #1F5A3E; color: #fff; } .ghost { background: #fff; color: #1F5A3E; border: 1.5px solid #1F5A3E; }
+  .muted { color: #424D47; font-size: .9rem; line-height: 1.4; }
+</style>
+</head>
+<body>
+<main>
+  <div class="hero"><div class="k">Add to calendar</div><h1 id="title">Golf</h1><div id="when"></div></div>
+  <a class="btn solid" id="apple" download="tee-time.ics">Add to Apple Calendar</a>
+  <a class="btn ghost" id="google" target="_blank" rel="noopener">Add to Google Calendar</a>
+  <div class="muted">Includes reminders the evening before and 90 minutes ahead. When you're done, close this page to go back to Tee Times.</div>
+</main>
+<script>
+// The round's details come in the part of the address after "#", which stays on this phone (it's never sent to a server).
+// iPhone ignores calendar files made inside the Home Screen app, so the app opens this page in Safari instead.
+const p = new URLSearchParams(location.hash.slice(1));
+const clean = (s, max) => String(s || '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, max);
+const date = clean(p.get('date'), 10), time = clean(p.get('time'), 5);
+const ok = /^\d{4}-\d{2}-\d{2}$/.test(date) && /^\d{2}:\d{2}$/.test(time);
+const course = clean(p.get('course'), 80) || 'golf', addr = clean(p.get('addr'), 200), id = clean(p.get('id'), 40).replace(/[^A-Za-z0-9_-]/g, '');
+const notes = String(p.get('notes') || '').slice(0, 600).replace(/\r/g, '');
+if (!ok) { document.querySelector('main').textContent = 'This link is missing the round details. Go back to Tee Times and tap Add to calendar again.'; }
+else {
+  const [y, m, d] = date.split('-'), [hh, mm] = time.split(':');
+  const t12 = ((+hh % 12) || 12) + ':' + mm + (+hh < 12 ? ' am' : ' pm');
+  const start = y + m + d + 'T' + hh + mm + '00';
+  const endD = new Date(+y, +m - 1, +d, +hh, +mm + 270);
+  const pad = (n) => String(n).padStart(2, '0');
+  const end = endD.getFullYear() + pad(endD.getMonth() + 1) + pad(endD.getDate()) + 'T' + pad(endD.getHours()) + pad(endD.getMinutes()) + '00';
+  const esc = (s) => s.replace(/\\/g, '\\\\').replace(/[,;]/g, (c) => '\\' + c).replace(/\n/g, '\\n');
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+  const alarm = (trig, text) => ['BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:' + trig, 'DESCRIPTION:' + esc(text), 'END:VALARM'];
+  const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Tee Times//EN', 'BEGIN:VEVENT',
+    'UID:round-' + (id || start) + '@tee-times', 'DTSTAMP:' + stamp, 'DTSTART:' + start, 'DTEND:' + end,
+    'SUMMARY:' + esc('Golf at ' + course), addr ? 'LOCATION:' + esc(addr) : null, notes ? 'DESCRIPTION:' + esc(notes) : null,
+    ...alarm('-P1D', 'Golf tomorrow at ' + t12 + ', ' + course), ...alarm('-PT90M', 'Tee time at ' + t12),
+    'END:VEVENT', 'END:VCALENDAR'].filter(Boolean).join('\r\n') + '\r\n';
+  document.getElementById('title').textContent = 'Golf at ' + course;
+  document.getElementById('when').textContent = new Date(+y, +m - 1, +d).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' }) + ' · ' + t12;
+  document.getElementById('apple').href = 'data:text/calendar;charset=utf-8,' + encodeURIComponent(ics);
+  document.getElementById('google').href = 'https://calendar.google.com/calendar/render?' + new URLSearchParams({ action: 'TEMPLATE', text: 'Golf at ' + course, dates: start + '/' + end, location: addr, details: notes });
+}
+</script>
+</body>
+</html>
