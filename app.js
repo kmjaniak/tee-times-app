@@ -292,6 +292,7 @@ function startData() {
   }, onErr));
   unsubs.push(onSnapshot(collection(db, 'courses'), (snap) => {
     S.courses = {}; snap.forEach((d) => { S.courses[d.id] = { id: d.id, ...d.data() }; }); render();
+    Object.values(S.courses).forEach((c) => { if (!c.og) autoMatchCourse(c); }); // fill in tees for courses added before
   }, onErr));
   unsubs.push(onSnapshot(collection(db, 'invites'), (snap) => {
     S.invites = snap.docs.map((d) => ({ email: d.id, ...d.data() })); render();
@@ -954,6 +955,26 @@ function ogLookup(nameInput, onPick) {
   box.append(btn, results);
   return box;
 }
+// Looks a course up in the course database by itself (organizers' phones, once per course) and saves the
+// match when it's clearly the same course: close to its map position, or the only result in its state.
+const ogTried = new Set();
+async function autoMatchCourse(c) {
+  if (!c?.id || c.og || ogTried.has(c.id) || !isOrganizer() || !c.name) return;
+  ogTried.add(c.id);
+  try {
+    const list = await ogSearch(c.name.replace(/\b(golf|country|club|course|resort|cc|the)\b/gi, ' ').replace(/\s+/g, ' ').trim() || c.name);
+    const st = ((c.address || '').match(/\b([A-Z]{2})\b(?:\s+\d{5})?\s*$/) || [])[1];
+    const km = (x) => c.lat == null ? Infinity : Math.hypot((x.latitude - c.lat) * 111, (x.longitude - c.lng) * 111 * Math.cos(c.lat * Math.PI / 180));
+    const near = list.filter((x) => km(x) < 3).sort((a, b) => km(a) - km(b));
+    const inState = st ? list.filter((x) => x.state === st) : [];
+    const pick = near[0] || (inState.length === 1 ? inState[0] : null) || (list.length === 1 && !st ? list[0] : null);
+    if (!pick) return;
+    const det = await ogDetail(pick.id);
+    const upd = { og: det.og };
+    if (c.lat == null && det.lat != null) Object.assign(upd, { lat: det.lat, lng: det.lng });
+    await updateDoc(doc(db, 'courses', c.id), upd);
+  } catch (e) { console.error(e); }
+}
 // The tee set that best matches a golfer's tee color (men's ratings first), if the course has tee data.
 function teeFor(c, uid) {
   const tees = c?.og?.tees || [];
@@ -1299,6 +1320,7 @@ function screenCourse() {
   if (!c) return [header('Course', 'Not found', true), h('main', null)];
   const mapUrl = (isIOS() ? 'https://maps.apple.com/?q=' : 'https://www.google.com/maps/search/?api=1&query=') + encodeURIComponent(c.address || c.name);
   const site = c.website && /^https?:\/\//i.test(c.website) ? c.website : (c.website ? 'https://' + c.website : '');
+  if (!c.og) setTimeout(() => autoMatchCourse(c), 0);
   return [header('Course', c.name, true), h('main', null,
     h('div', { class: 'card' },
       c.address ? h('div', null, c.address) : null,
@@ -1328,8 +1350,8 @@ function upcomingAt(courseId) {
 // ---------- Scores and standings ----------
 // After a round, golfers enter their own score (organizers can enter anyone's). Scores are kept per round
 // in rounds/{id}/scores/{uid}, with the golfer's handicap at the time, so standings can show net scores.
-// With a course rating and slope on the course, the app also estimates a handicap from recent scores,
-// using the World Handicap System's "best of your last 20" table.
+// The app also estimates a handicap from recent scores, using each course's tee ratings from the open
+// course database (looked up automatically) and the World Handicap System's "best of your last 20" table.
 const scoresOf = (rid) => S.scores[rid] || {};
 async function loadScores(rid) {
   const ss = await getDocs(collection(db, 'rounds', rid, 'scores'));
@@ -1391,13 +1413,11 @@ function scoresSummary(rid) {
 }
 
 // Score differential for one round, if the course has a rating and slope.
-// Uses the rating and slope for the golfer's own tee color when the course has tee data, else the course's.
+// Score differential, using the course database's rating and slope for the tees the golfer plays
+// (the tee color on their profile). Null if the course has no tee data.
 function differential(r, gross, uid) {
-  const c = S.courses[r.courseId];
-  const t = teeFor(c, uid);
-  const rating = t?.rating || c?.rating, slope = t?.slope || c?.slope;
-  if (!rating || !slope) return null;
-  return Math.round((113 / slope) * (gross - rating) * 10) / 10;
+  const t = teeFor(S.courses[r.courseId], uid);
+  return t ? Math.round((113 / t.slope) * (gross - t.rating) * 10) / 10 : null;
 }
 // World Handicap System: average of the best differentials from the most recent 20, with the
 // adjustments it uses for fewer than 20 scores. Needs at least 3.
@@ -1449,9 +1469,9 @@ function screenStandings() {
       : h('div', { class: 'card' }, h('div', { class: 'muted' }, 'No scores yet this year. After a round, enter scores from Past rounds.')),
     myEst != null ? h('div', { class: 'card' },
       h('div', { class: 'title' }, 'Your estimated handicap: ' + myEst.toFixed(1)),
-      h('div', { class: 'muted small' }, 'From your last ' + Math.min(20, mine.diffs.length) + ' scores at courses with a rating and slope. Your profile says ' + fmtHcp(S.user.uid) + '.'),
-      h('button', { class: 'btn ghost', onClick: () => safely(() => updateDoc(doc(db, 'members', S.user.uid), { handicap: myEst }), 'Handicap updated to ' + myEst.toFixed(1) + '.') }, 'Use ' + myEst.toFixed(1) + ' as my handicap'))
-      : (mine && !mine.diffs.length ? h('div', { class: 'muted small' }, 'To estimate handicaps, an organizer adds the course rating and slope on each course page.') : null),
+      h('div', { class: 'muted small' }, 'Worked out from your last ' + Math.min(20, mine.diffs.length) + ' scores here, the official way, using each course\'s rating and slope for your ' + teeOf(S.user.uid).toLowerCase() + ' tees. Your handicap app may differ, since it sees rounds you play elsewhere. Your profile says ' + fmtHcp(S.user.uid) + '.'),
+      h('button', { class: 'linkbtn', onClick: () => safely(() => updateDoc(doc(db, 'members', S.user.uid), { handicap: myEst }), 'Handicap updated to ' + myEst.toFixed(1) + '.') }, 'Use ' + myEst.toFixed(1) + ' on my profile'))
+      : (mine && mine.gross.length ? h('div', { class: 'muted small' }, 'Handicap estimates appear after 3 scores at courses the open course database has tee ratings for.') : null),
     h('button', { class: 'btn quiet', onClick: () => loadStandings() }, 'Refresh'))];
 }
 
@@ -1504,18 +1524,11 @@ function screenEditCourse() {
   const f = (ph, v, type) => h('input', { placeholder: ph, value: v || '', type: type || 'text' });
   const name = f(S.settings?.placesKey ? 'Start typing to search Google' : 'Oak Ridge Country Club', c?.name), address = f('Street, city', c?.address), phone = f('Pro shop phone', c?.phone, 'tel'), website = f('Website', c?.website, 'url');
   const notes = h('textarea', { placeholder: 'Green fees, cart rules, dress code' }, c?.notes || '');
-  const rating = h('input', { type: 'number', inputmode: 'decimal', step: '0.1', placeholder: 'e.g. 71.2', value: c?.rating ?? '' });
-  const slope = h('input', { type: 'number', inputmode: 'numeric', step: '1', placeholder: 'e.g. 128', value: c?.slope ?? '' });
   const geo = { lat: c?.lat ?? null, lng: c?.lng ?? null, address: c?.address || '' }; // map position, for the weather
   let og = c?.og || null;
   const ogNote = h('div', { class: 'muted small' });
-  const teePick = h('select', { 'aria-label': 'Tees most of you play' });
   const drawOg = () => {
     ogNote.textContent = og ? 'Scorecard and tees saved from the open course database: ' + og.name + (og.tees.length ? ' (' + og.tees.length + ' tees)' : '') + '.' : '';
-    const rated = (og?.tees || []).filter((t) => t.rating && t.slope);
-    teePick.hidden = !rated.length;
-    teePick.replaceChildren(h('option', { value: '' }, 'Fill rating and slope from a tee…'), ...rated.map((t, i) => h('option', { value: i }, t.name + (t.gender && !/^m/i.test(t.gender) ? ' (' + t.gender.toLowerCase() + ')' : '') + ': ' + t.rating.toFixed(1) + ' / ' + t.slope)));
-    teePick.onchange = () => { const t = rated[teePick.value]; if (t) { rating.value = t.rating; slope.value = t.slope; } };
   };
   const err = h('div', { class: 'err' });
   drawOg();
@@ -1528,25 +1541,23 @@ function screenEditCourse() {
         if (!website.value && det.website) website.value = det.website;
         if (!address.value && det.city) address.value = [det.city, det.state].filter(Boolean).join(', ');
         if (geo.lat == null && det.lat != null) Object.assign(geo, { lat: det.lat, lng: det.lng, address: address.value });
-        const rated = og.tees.filter((t) => t.rating && t.slope);
-        const w = rated.find((t) => t.color === 'white') || rated[Math.floor(rated.length / 2)];
-        if (w && !rating.value) { rating.value = w.rating; slope.value = w.slope; }
         drawOg();
-        toast(og.tees.length ? 'Got the scorecard and ' + og.tees.length + ' tees. Check them over, then tap Save course.' : 'Got the course, but it has no tee ratings yet.');
+        toast('Got the scorecard' + (og.tees.length ? ' and ' + og.tees.length + ' tees' : '') + '. Tap Save course to keep it.');
       }),
       ogNote,
-      h('div', { class: 'btns' }, h('label', null, 'Course rating', rating), h('label', null, 'Slope', slope)),
-      teePick,
-      h('div', { class: 'muted small', style: 'margin-top:-2px' }, "For the tees most of you play: on the scorecard, or filled in from the course database. With them, the app can estimate everyone's handicap from their scores."),
+
       err,
       h('button', { class: 'btn', onClick: () => {
         if (!name.value.trim()) { err.textContent = 'Give the course a name.'; return; }
-        const rt = rating.value === '' ? null : parseFloat(rating.value), sl = slope.value === '' ? null : parseInt(slope.value, 10);
-        if ((rt != null && !(rt > 50 && rt < 90)) || (sl != null && !(sl >= 55 && sl <= 155))) { err.textContent = 'Course rating is usually 60 to 80, and slope 55 to 155.'; return; }
         const moved = address.value.trim() !== geo.address; // typed a new address by hand: look the position up again later
         const data = { name: name.value.trim(), address: address.value.trim(), phone: phone.value.trim(), website: website.value.trim(), notes: notes.value.trim(),
-          rating: rt, slope: sl, lat: moved ? null : geo.lat, lng: moved ? null : geo.lng, og };
-        safely(async () => { if (c) await updateDoc(doc(db, 'courses', c.id), data); else await addDoc(collection(db, 'courses'), data); back(); }, 'Course saved.');
+          lat: moved ? null : geo.lat, lng: moved ? null : geo.lng, og };
+        safely(async () => {
+          let id = c?.id;
+          if (c) await updateDoc(doc(db, 'courses', c.id), data); else id = (await addDoc(collection(db, 'courses'), data)).id;
+          if (!data.og) autoMatchCourse({ id, ...data });
+          back();
+        }, 'Course saved.');
       } }, 'Save course'),
       c ? h('button', { class: 'btn danger', onClick: () => { if (confirm('Delete ' + c.name + '?')) safely(async () => { await deleteDoc(doc(db, 'courses', c.id)); tab('courses'); }, 'Course deleted.'); } }, 'Delete course') : null))];
 }
