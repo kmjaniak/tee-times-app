@@ -69,11 +69,11 @@ const svgIcon = (d) => {
 const TEES = ['Black', 'Blue', 'White', 'Gold', 'Red'];
 const TEE_COLOR = { Black: '#1B1B1B', Blue: '#2B5FAA', White: '#FFFFFF', Gold: '#C9A227', Red: '#B3261E' };
 const S = {
-  user: null, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], signups: {}, maybes: {}, guests: {}, past: null, gate: {}, requests: [], myRequest: undefined, invites: [], linkInvites: [], myInvite: undefined, claiming: false,
+  user: null, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], signups: {}, maybes: {}, guests: {}, past: null, gate: {}, requests: [], myRequest: undefined, invites: [], linkInvites: [], feedback: [], myInvite: undefined, claiming: false,
   screen: 'rounds', params: {}, history: [], pick: null, installPrompt: null
 };
 let unsubs = [], signupUnsubs = {}, maybeUnsubs = {};
-const FORM_SCREENS = new Set(['editGolfer', 'profile', 'editRound', 'editCourse', 'setup', 'guest', 'pending']);
+const FORM_SCREENS = new Set(['feedback', 'editGolfer', 'profile', 'editRound', 'editCourse', 'setup', 'guest', 'pending']);
 // Organizer tools pages with text boxes are protected too; the menu, requests and golfer list update live.
 const isFormScreen = () => FORM_SCREENS.has(S.screen) || (S.screen === 'organizers' && ['invites', 'organizers', 'settings'].includes(S.params.section));
 
@@ -206,7 +206,7 @@ onAuthStateChanged(auth, (user) => {
   Object.values(signupUnsubs).forEach((u) => u()); signupUnsubs = {};
   Object.values(maybeUnsubs).forEach((u) => u()); maybeUnsubs = {};
   Object.assign(S, { user, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], roundsLoaded: false, signups: {}, maybes: {}, guests: {}, past: null, history: [], screen: 'rounds', params: {},
-    gate: { access: undefined, self: undefined, settingsDenied: false, started: false }, requests: [], myRequest: undefined, invites: [], linkInvites: [], myInvite: undefined, claiming: false });
+    gate: { access: undefined, self: undefined, settingsDenied: false, started: false }, requests: [], myRequest: undefined, invites: [], linkInvites: [], feedback: [], myInvite: undefined, claiming: false });
   if (!user) { render(true); return; }
   render(true);
   watchSettings();
@@ -299,6 +299,9 @@ function startData() {
   unsubs.push(onSnapshot(collection(db, 'linkInvites'), (snap) => {
     S.linkInvites = snap.docs.map((d) => ({ code: d.id, ...d.data() })); render();
   }, () => { S.linkInvites = []; }));
+  unsubs.push(onSnapshot(query(collection(db, 'feedback'), orderBy('at', 'desc')), (snap) => {
+    S.feedback = snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) })); render();
+  }, () => { S.feedback = []; }));
   // Only organizers can read join requests and invites; for everyone else these listeners are refused and ignored.
   unsubs.push(onSnapshot(query(collection(db, 'requests'), orderBy('createdAt')), (snap) => {
     S.requests = snap.docs.map((d) => ({ uid: d.id, ...d.data() })); render();
@@ -372,6 +375,7 @@ function route() {
     case 'pending': return screenRounds();
     case 'install': return screenInstall();
     case 'history': return screenHistory();
+    case 'feedback': return screenFeedback();
     default: return screenRounds();
   }
 }
@@ -381,12 +385,12 @@ function header(kicker, title, withBack, right) {
     withBack ? h('button', { class: 'iconbtn', 'aria-label': 'Back', onClick: back }, svgIcon('M15 6l-6 6 6 6')) : null,
     h('div', { class: 'titles' }, h('div', { class: 'kicker' }, kicker), h('h1', null, title)), right || null);
 }
-// Organizers see a red count on the Profile tab while someone is waiting to be approved.
+// Organizers see a red count on the Profile tab while someone is waiting to be approved or there's new feedback.
 function navBar(active) {
-  const pending = isOrganizer() ? S.requests.length : 0;
+  const pending = isOrganizer() ? S.requests.length + S.feedback.filter((f) => !f.done).length : 0;
   const item = (key, label) => h('button', { class: active === key ? 'on' : '', onClick: () => tab(key), 'aria-current': active === key ? 'page' : null },
     h('span', { class: 'ind' }), label,
-    key === 'profile' && pending ? h('span', { class: 'count', 'aria-label': pending + ' waiting to join' }, pending) : null);
+    key === 'profile' && pending ? h('span', { class: 'count', 'aria-label': pending + ' need your attention' }, pending) : null);
   return h('nav', null, h('div', { class: 'inner' }, item('rounds', 'Rounds'), item('courses', 'Courses'), item('profile', 'Profile')));
 }
 
@@ -817,7 +821,7 @@ function screenRound() {
 
   const c = S.courses[r.courseId];
   const maybes = (S.maybes[r.id] || []).filter((u) => !st.playing.includes(u) && !st.waiting.includes(u));
-  const menu = org ? h('button', { class: 'iconbtn', 'aria-label': 'Organizer menu', onClick: () => roundMenu(r, st) }, svgIcon('M5 12h.01M12 12h.01M19 12h.01')) : null;
+  const menu = org ? h('button', { class: 'iconbtn', 'aria-label': 'Organizer menu', style: 'font-size:1.3rem;font-weight:700;letter-spacing:1px;color:var(--green)', onClick: () => roundMenu(r, st) }, '•••') : null;
   let leaveBtn = null;
   if ((st.inRound || st.onWait) && (!closed || org)) leaveBtn = h('button', { class: 'smallbtn red', style: 'align-self:center', onClick: () => {
     const msg = st.inRound
@@ -847,6 +851,7 @@ function screenRound() {
     maybes.length ? [h('h2', null, 'Maybe'), h('div', { class: 'list' }, maybes.map((u) => h('div', { class: 'row' }, avatar(u), h('span', { class: 'grow', style: u === uid ? 'font-weight:700' : '' }, nameOf(u)))))] : null,
     !closed || org ? h('button', { class: 'btn ghost', onClick: () => go('guest', { id: r.id }) }, '+ Bring a guest') : null,
     leaveBtn,
+    org ? h('button', { class: 'btn quiet', onClick: () => roundMenu(r, st) }, 'Organizer menu: edit, add a golfer, delete') : null,
     S.pick ? swapBar(r, st) : null)];
 }
 
@@ -1333,6 +1338,7 @@ function screenProfile(firstTime) {
       err,
       h('button', { class: 'btn', onClick: save }, firstTime ? 'Save and continue' : 'Save profile')),
     firstTime ? null : alertsCard(),
+    firstTime ? null : h('button', { class: 'btn ghost', onClick: () => go('feedback') }, 'Send feedback or report a problem'),
     !firstTime && !isStandalone() ? h('button', { class: 'btn ghost', onClick: () => go('install') }, 'Add this app to your Home Screen') : null,
     !firstTime && isOrganizer() ? h('button', { class: 'btn ghost', onClick: () => go('organizers') }, 'Organizer tools') : null,
     !firstTime ? h('div', { class: 'muted small', style: 'text-align:center' }, 'Signed in as ' + (S.user.email || '')) : null,
@@ -1342,11 +1348,51 @@ function screenProfile(firstTime) {
 // Organizer tools: a short menu, and each part on its own page so nothing is buried.
 const ORG_SECTIONS = [
   ['requests', 'Join requests'],
+  ['feedback', 'Feedback'],
   ['invites', 'Invite golfers'],
   ['golfers', 'Golfers'],
   ['organizers', 'Organizers'],
   ['settings', 'Group settings'],
 ];
+// ---------- Feedback ----------
+// Anyone in the group can send an idea, a problem or anything else. Organizers read them in Organizer tools.
+const FEEDBACK_KINDS = [['bug', 'Something is broken'], ['idea', 'An idea or request'], ['other', 'Something else']];
+function screenFeedback() {
+  let kind = 'bug';
+  const kinds = h('div', { class: 'pills', role: 'radiogroup', 'aria-label': 'What kind of feedback' });
+  const drawKinds = () => kinds.replaceChildren(...FEEDBACK_KINDS.map(([k, label]) => h('button', { class: 'pill' + (kind === k ? ' on' : ''), type: 'button', role: 'radio', 'aria-checked': kind === k ? 'true' : 'false', onClick: () => { kind = k; drawKinds(); } }, label)));
+  drawKinds();
+  const text = h('textarea', { rows: 6, maxlength: 2000, placeholder: 'What happened, or what would you like? For a problem, say what you tapped and what you expected.' });
+  return [header('Profile', 'Send feedback', true), h('main', null,
+    h('div', { class: 'card' },
+      h('div', { class: 'muted small' }, 'This goes to the organizers. Your name is included so they can follow up.'),
+      kinds,
+      h('label', null, 'Your message', text),
+      h('button', { class: 'btn', onClick: () => {
+        const t = text.value.trim();
+        if (!t) { toast('Type a message first.'); return; }
+        safely(async () => {
+          await addDoc(collection(db, 'feedback'), { uid: S.user.uid, name: me()?.name || '', kind, text: t, at: serverTimestamp(),
+            device: (isIOS() ? 'iPhone' : /android/i.test(navigator.userAgent) ? 'Android' : 'Computer') + (isStandalone() ? ', Home Screen app' : ', browser') });
+          back();
+        }, 'Thanks! The organizers will see it.');
+      } }, 'Send'))) ];
+}
+function feedbackSection() {
+  if (!S.feedback.length) return h('div', { class: 'card' }, h('div', { class: 'muted' }, 'No feedback yet. Golfers send it from the Profile tab.'));
+  const label = Object.fromEntries(FEEDBACK_KINDS.map(([k, l]) => [k, { bug: 'Problem', idea: 'Idea', other: 'Other' }[k]]));
+  return S.feedback.map((f) => h('div', { class: 'card', style: f.done ? 'opacity:.65' : '' },
+    h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' },
+      h('span', { class: 'badge' + (f.kind === 'bug' ? ' warn' : '') }, label[f.kind] || 'Other'),
+      f.done ? h('span', { class: 'badge closed' }, 'Done') : null,
+      h('span', { class: 'muted small' }, (f.name || 'Someone') + (f.at ? ' · ' + f.at.toDate().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ''))),
+    h('div', { style: 'white-space:pre-line' }, f.text),
+    f.device ? h('div', { class: 'muted small' }, f.device) : null,
+    h('div', { style: 'display:flex;gap:16px' },
+      h('button', { class: 'smallbtn', onClick: () => safely(() => updateDoc(doc(db, 'feedback', f.id), { done: !f.done })) }, f.done ? 'Mark not done' : 'Mark done'),
+      h('button', { class: 'smallbtn red', onClick: () => { if (confirm('Delete this feedback?')) safely(() => deleteDoc(doc(db, 'feedback', f.id)), 'Deleted.'); } }, 'Delete'))));
+}
+
 // ---------- Phone alerts ----------
 // A golfer turns alerts on for each phone. The phone gives us a private push address, saved under their
 // account; a scheduled job on GitHub checks the rounds every 15 minutes and sends alerts when:
@@ -1408,17 +1454,20 @@ function screenOrganizers() {
       golfers: golfers + (golfers === 1 ? ' golfer' : ' golfers') + ', including people without the app',
       organizers: orgs.length + (orgs.length === 1 ? ' organizer' : ' organizers'),
       settings: 'Group name and course search',
+      feedback: (() => { const n = S.feedback.filter((f) => !f.done).length; return n ? n + ' new' : 'Ideas and problems golfers sent'; })(),
     };
     return [header('Organizer tools', 'Manage the group', true), h('main', null,
       h('div', { class: 'list' }, ORG_SECTIONS.map(([key, label]) => h('button', { class: 'row hubrow', onClick: () => go('organizers', { section: key }) },
         h('div', { class: 'grow' }, h('div', { class: 'title' }, label), h('div', { class: 'muted small' }, sub[key])),
         key === 'requests' && S.requests.length ? h('span', { class: 'count' }, S.requests.length) : null,
+        key === 'feedback' && S.feedback.some((f) => !f.done) ? h('span', { class: 'count' }, S.feedback.filter((f) => !f.done).length) : null,
         svgIcon('M9 6l6 6-6 6')))))];
   }
   const title = (ORG_SECTIONS.find(([k]) => k === section) || [, 'Organizer tools'])[1];
   let body;
   if (section === 'requests') body = [h('div', { class: 'muted small' }, 'People who asked to join without an invite. Approve only people you know: they will see everyone\'s phone numbers.'), requestsSection()];
   else if (section === 'invites') body = invitesSection();
+  else if (section === 'feedback') body = feedbackSection();
   else if (section === 'golfers') body = golfersSection(orgs);
   else if (section === 'settings') {
     const groupName = h('input', { value: S.settings.groupName || '' });

@@ -128,6 +128,19 @@ service cloud.firestore {
         && (resource == null || resource.data.uid == request.auth.uid);
     }
 
+    // Feedback: any approved golfer can send one; only organizers can read, mark done or delete.
+    match /feedback/{id} {
+      allow create: if isApproved()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['uid', 'name', 'kind', 'text', 'at', 'device'])
+        && request.resource.data.kind in ['bug', 'idea', 'other']
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 2000
+        && request.resource.data.at == request.time;
+      allow read, delete: if isOrganizer();
+      allow update: if isOrganizer() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['done']);
+    }
+
     match /courses/{courseId} {
       allow read: if isApproved();
       allow write: if isOrganizer();
