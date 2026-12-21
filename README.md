@@ -4,7 +4,7 @@ A golf group app: who's playing, where, and with whom. Plain JavaScript with no 
 
 ## What it does
 
-- **Rounds**: organizers post rounds; golfers sign up, with a waitlist when a round is full. Organizers follow three steps on each round: watch sign-ups (adding golfers who don't use the app) and close them, check and approve the foursomes, then share them in a group text. Foursomes are balanced by handicap, golfers can ask to play with partners, and golfers see their tee time once the foursomes are approved. The home card shows the next round with its weather forecast.
+- **Rounds**: organizers post rounds; golfers sign up, with a waitlist when a round is full. Organizers follow three steps on each round: watch sign-ups (adding golfers who don't use the app) and close them, check and approve the foursomes, then share them in a group text. Foursomes are balanced by handicap and mixed up so people don't keep playing with the same golfers, golfers can ask to play with partners, and golfers see their tee time once the foursomes are approved. The home card shows the next round with its weather forecast.
 - **Courses**: search for a course and save it. Organizers can tap "Find hole maps" to pull each hole (tees, greens, bunkers, water) from OpenStreetMap.
 - **Hole maps**: satellite photos of each hole from Mapbox, rotated so the tee is at the bottom, with yards to the front, middle and back of the green from where you stand, and how much the hole plays uphill or downhill. Without a Mapbox token the app draws the hole instead.
 - **Scores**: enter a gross score, or score hole by hole. Each golfer can keep private notes on any hole and see their past scores on it.

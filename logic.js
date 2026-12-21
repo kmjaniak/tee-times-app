@@ -66,6 +66,78 @@ export function keepPartnersTogether(groups, pairs, hcpOf) {
   return out;
 }
 
+// ---------- Mixing up who plays together ----------
+// How often each pair of golfers played in the same foursome lately. pastRounds is a list of
+// { date, groups } (approved foursomes), any order. The most recent round counts 1, the one before 0.6,
+// then 0.36 and so on, so last week's foursome matters most and a month ago barely at all.
+export function pairHistory(pastRounds, keep = 6) {
+  const seen = new Map();
+  const recent = pastRounds.filter((x) => x.groups?.length).sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, keep);
+  recent.forEach((x, i) => {
+    const w = Math.pow(0.6, i);
+    for (const g of x.groups) for (let a = 0; a < g.players.length; a++) for (let b = a + 1; b < g.players.length; b++) {
+      const k = pairKey(g.players[a], g.players[b]);
+      seen.set(k, (seen.get(k) || 0) + w);
+    }
+  });
+  return seen;
+}
+export const pairKey = (a, b) => (a < b ? a + '|' + b : b + '|' + a);
+
+// How much a group repeats recent pairings, and how far its average handicap is from everyone's.
+// A full repeat of last week's pair costs about as much as a group averaging 3 strokes off the rest.
+const REPEAT_COST = 9;
+function groupCost(players, seen, hcpOf, target) {
+  let repeat = 0;
+  for (let a = 0; a < players.length; a++) for (let b = a + 1; b < players.length; b++) repeat += seen.get(pairKey(players[a], players[b])) || 0;
+  if (!players.length) return 0;
+  const avg = players.reduce((t, u) => t + hcpOf(u), 0) / players.length;
+  return REPEAT_COST * repeat + (avg - target) ** 2;
+}
+
+// Starting from balanced groups, swap players between groups whenever that lowers the total cost:
+// fewer repeat pairings, with the handicap balance kept close. Players in `fixed` (guests and requested
+// partners) never move. Deterministic: the same input always gives the same groups.
+export function mixGroups(groups, seen, hcpOf, fixed = new Set()) {
+  const out = groups.map((g) => ({ ...g, players: g.players.slice() }));
+  if (!seen || !seen.size) return out;
+  const all = out.flatMap((g) => g.players);
+  const target = all.length ? all.reduce((t, u) => t + hcpOf(u), 0) / all.length : 0;
+  const cost = (g) => groupCost(g.players, seen, hcpOf, target);
+  for (let pass = 0; pass < 20; pass++) {
+    let improved = false;
+    for (let x = 0; x < out.length; x++) for (let y = x + 1; y < out.length; y++) {
+      for (let i = 0; i < out[x].players.length; i++) for (let j = 0; j < out[y].players.length; j++) {
+        const a = out[x].players[i], b = out[y].players[j];
+        if (fixed.has(a) || fixed.has(b)) continue;
+        const before = cost(out[x]) + cost(out[y]);
+        out[x].players[i] = b; out[y].players[j] = a;
+        if (cost(out[x]) + cost(out[y]) < before - 1e-9) improved = true;
+        else { out[x].players[i] = a; out[y].players[j] = b; }
+      }
+    }
+    if (!improved) break;
+  }
+  return out;
+}
+// Pairs in a group who played together recently, for showing organizers. Each item is [a, b, weight].
+export function repeatsIn(players, seen) {
+  const out = [];
+  for (let a = 0; a < players.length; a++) for (let b = a + 1; b < players.length; b++) {
+    const w = seen?.get(pairKey(players[a], players[b]));
+    if (w) out.push([players[a], players[b], w]);
+  }
+  return out.sort((p, q) => q[2] - p[2]);
+}
+
+// The draft foursomes: balanced by handicap, guests and partners kept together, and (given seen) mixed
+// so people don't keep playing with the same golfers.
+export function draftGroups(playing, teeTimes, hcpOf, pairs, seen, rand) {
+  const kept = keepPartnersTogether(balancedGroups(playing, teeTimes, hcpOf, rand), pairs, hcpOf);
+  const fixed = new Set(pairs.flat());
+  return mixGroups(kept, seen, hcpOf, fixed);
+}
+
 // A repeatable random number source, so every phone (and the alerts job) works out the same groups.
 export function seededRand(seed) {
   let a = 0; for (const ch of String(seed)) a = (Math.imul(a, 31) + ch.charCodeAt(0)) | 0;
@@ -76,11 +148,11 @@ export function seededRand(seed) {
 // the sign-ups with a fixed random seed per round. Once an organizer saves an arrangement it's kept:
 // dropouts are taken out, and each later sign-up joins their guest/partner if there's room, otherwise
 // the smallest group whose average handicap it evens out best.
-export function computeGroups(round, playing, hcpOf, pairs) {
+export function computeGroups(round, playing, hcpOf, pairs, seen) {
   const times = round.teeTimes || [];
   if (!round.pairings?.groups?.length) {
     if (!times.length) return [];
-    return keepPartnersTogether(balancedGroups(playing, times, hcpOf, seededRand(round.id)), pairs, hcpOf);
+    return draftGroups(playing, times, hcpOf, pairs, seen, seededRand(round.id));
   }
   const inRound = new Set(playing);
   const saved = round.pairings.groups;
