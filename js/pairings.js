@@ -53,8 +53,8 @@ export function pairingsSection(r, st) {
       h('div', { class: 'players' }, rows)));
   }
   out.push(h('button', { class: 'btn', onClick: () => textPlayers(r, st) }, 'Share in a group text'),
-    h('button', { class: 'btn ghost', onClick: () => copyPairings(r, st) }, 'Copy foursomes'));
-  if (org) out.push(h('button', { class: 'btn quiet', onClick: () => shuffle(r, st) }, 'Shuffle for a different mix'));
+    h('div', { class: 'btns' }, h('button', { class: 'smallbtn', onClick: () => copyPairings(r, st) }, 'Copy foursomes'),
+      org ? h('button', { class: 'smallbtn', onClick: () => shuffle(r, st) }, 'Shuffle') : null));
   return out;
 }
 // While moving someone, a bar at the bottom says what's happening and offers Cancel.

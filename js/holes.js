@@ -252,7 +252,7 @@ export function screenHole() {
     h('div', { class: 'muted small', style: 'text-align:center' }, 'Map data © OpenStreetMap contributors'))];
 }
 // The button that opens a course's hole maps (from the course page, a round, or scores).
-export function holeMapsButton(courseId, round, label) {
+export function holeMapsButton(courseId, round, label, cls) {
   if (!hasMap(courseId)) return null;
-  return h('button', { class: 'btn ghost', onClick: () => go('hole', { course: courseId, n: 1, round: round || null }) }, label || 'Hole maps');
+  return h('button', { class: cls || 'btn ghost', onClick: () => go('hole', { course: courseId, n: 1, round: round || null }) }, label || 'Hole maps');
 }

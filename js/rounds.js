@@ -204,19 +204,32 @@ export function screenRound() {
   const pct = st.spots ? Math.round(st.playing.length / st.spots * 100) : 0;
   setTimeout(() => markSeen(r.id), 0);
 
-  // 1. Where you stand, right at the top, with the one button you most likely need.
+  // The page follows why people open a round:
+  //   deciding  -> is there room, who's going, when do sign-ups close, and the button to join;
+  //   signed up -> am I still in, what time, who's in my foursome, the weather;
+  //   round day -> where and when to show up, directions, hole maps, and the scorecard.
+  // So the top card answers the question for where you stand, and the rest follows in that order.
+  const today = r.date === todayStr();
+  const c = S.courses[r.courseId];
+  const pin = 'M12 21s-7-6.2-7-11.5a7 7 0 0114 0C19 14.8 12 21 12 21zM12 12a2.5 2.5 0 100-5 2.5 2.5 0 000 5z';
+  const noteLine = r.notes ? h('div', { class: 'snote' }, svgIcon(pin), h('span', { style: 'white-space:pre-line' }, r.notes)) : null;
+  const dirBtn = c ? h('button', { class: 'smallbtn', onClick: () => go('course', { id: c.id }) }, today ? 'Directions' : 'Course info') : null;
+  const scoring = st.inRound && canScore(r);
   let status;
   if (st.inRound) {
     const g = currentGroups(r, st).find((x) => x.players.includes(uid));
     const mates = g ? g.players.filter((u) => u !== uid).map(firstOf) : [];
     status = h('div', { class: 'status', role: 'status' },
-      h('div', { class: 'big' }, h('span', { class: 'sicon' }, svgIcon('M5 12.5l4.5 4.5L19 7.5')), "You're in" + (g ? ': ' + fmtTime(g.time) : '')),
+      h('div', { class: 'big' }, h('span', { class: 'sicon' }, svgIcon('M5 12.5l4.5 4.5L19 7.5')), (today ? 'Today at ' : "You're in: ") + (g ? fmtTime(g.time) : '')),
       mates.length ? h('div', null, 'With ' + listNames(mates) + '.') : h('div', null, 'Your foursome fills in as people sign up.'),
-      h('div', { class: 'btns' }, calendarButton(r, st)));
+      noteLine,
+      h('div', { class: 'btns' }, today ? [dirBtn, holeMapsButton(r.courseId, scoring ? r.id : null, 'Hole maps', 'smallbtn')] : calendarButton(r, st)),
+      scoring ? h('button', { class: 'btn', onClick: () => go('scores', { id: r.id }) }, 'Enter my score') : null);
   } else if (st.onWait) {
     status = h('div', { class: 'status wait', role: 'status' },
       h('div', { class: 'big' }, h('span', { class: 'sicon' }, svgIcon('M12 7v5l3 2M12 21a9 9 0 100-18 9 9 0 000 18z')), "You're #" + (st.waiting.indexOf(uid) + 1) + ' on the waitlist'),
-      h('div', null, "You'll move up automatically if someone drops out."));
+      h('div', null, "You'll move up automatically if someone drops out."),
+      noteLine);
   } else if (closed) {
     status = h('div', { class: 'status open', role: 'status' }, h('div', { class: 'big' }, 'Sign-ups are closed'),
       h('div', { class: 'muted' }, 'They closed ' + fmtDeadline(r.deadline) + '.'),
@@ -225,7 +238,9 @@ export function screenRound() {
     const left = st.spots - st.playing.length;
     status = h('div', { class: 'status open', role: 'status' },
       h('div', { class: 'big' }, isMaybe(r) ? 'You said maybe' : st.full ? 'This round is full' : left + (left === 1 ? ' spot left' : ' spots left')),
-      h('div', { class: 'muted' }, 'Sign-ups close ' + fmtDeadline(r.deadline) + '.'),
+      h('div', null, 'Tee times ' + (r.teeTimes || []).map(fmtTime).join(', ') + '. Sign-ups close ' + fmtDeadline(r.deadline) + '.'),
+      st.playing.length ? h('div', { class: 'swho' }, faces(st.playing), h('span', null, listNames(st.playing.slice(0, 3).map(firstOf).concat(st.playing.length > 3 ? [(st.playing.length - 3) + (st.playing.length === 4 ? ' other' : ' others')] : [])) + (st.playing.length === 1 ? ' is' : ' are') + ' in.')) : null,
+      noteLine,
       h('button', { class: 'btn', onClick: () => join(r, uid) }, st.full ? 'Join the waitlist' : "I'm in"),
       isMaybe(r)
         ? h('button', { class: 'linkbtn', style: 'text-align:center', onClick: () => setMaybe(r, false) }, 'Take back my maybe')
@@ -249,47 +264,47 @@ export function screenRound() {
     isGuest(u) && (org || S.guests[u]?.host === uid) ? h('button', { class: 'linkbtn', 'aria-label': 'Edit ' + nameOf(u), onClick: () => go('guest', { id: r.id, gid: u }) }, 'Edit') : null,
     org || (isGuest(u) && S.guests[u]?.host === uid && !closed) ? h('button', { class: 'iconbtn', 'aria-label': 'Remove ' + nameOf(u), onClick: () => { if (confirm('Remove ' + nameOf(u) + ' from this round?')) leave(r, u); } }, svgIcon('M6 6l12 12M18 6L6 18')) : null);
 
-  const c = S.courses[r.courseId];
   const maybes = (S.maybes[r.id] || []).filter((u) => !st.playing.includes(u) && !st.waiting.includes(u));
   const menu = org ? h('button', { class: 'iconbtn', 'aria-label': 'Organizer menu', style: 'font-size:1.3rem;font-weight:700;letter-spacing:1px;color:var(--green)', onClick: () => roundMenu(r, st) }, '•••') : null;
   let leaveBtn = null;
-  if ((st.inRound || st.onWait) && (!closed || org)) leaveBtn = h('button', { class: 'smallbtn red', style: 'align-self:center', onClick: () => {
+  if ((st.inRound || st.onWait) && (!closed || org)) leaveBtn = h('button', { class: 'smallbtn red', onClick: () => {
     const msg = st.inRound
       ? 'Drop out of ' + fmtDay(r.date) + ' at ' + courseName(r.courseId) + '?' + (st.waiting.length ? ' The next person on the waitlist gets your spot, so if you change your mind you\'ll go to the back of the line.' : '')
       : 'Leave the waitlist for ' + fmtDay(r.date) + '? If you change your mind you\'ll go to the back of the line.';
     if (confirm(msg)) leave(r, uid);
-  } }, st.inRound ? 'Drop out of this round' : 'Leave the waitlist');
+  } }, st.inRound ? 'Drop out' : 'Leave the waitlist');
 
   // Organizers: a long waitlist means it may be worth booking another tee time.
   const nudge = org && st.waiting.length >= 3 ? h('div', { class: 'notice', style: 'display:flex;gap:10px;align-items:center' },
     h('div', { class: 'grow' }, st.waiting.length + ' people are on the waitlist. Book another tee time?'),
     h('button', { class: 'smallbtn', onClick: () => go('editRound', { id: r.id }) }, 'Add a tee time')) : null;
+  const playingList = st.playing.length ? h('div', { class: 'list' }, st.playing.map((u) => personRow(u))) : null;
   return [header(fmtDay(r.date, { weekday: 'long', month: 'short', day: 'numeric' }), courseName(r.courseId), true, menu), h('main', null,
     status,
     nudge,
     closedNote,
-    pairingsSection(r, st),
     weatherCard(r, myTime(r, st) || (r.teeTimes || [])[0] || '08:00'),
-    holeMapsButton(r.courseId, st.inRound && canScore(r) ? r.id : null, st.inRound && canScore(r) ? 'Hole maps and scorecard' : 'Hole maps'),
-    h('h2', null, 'Details'),
+    // Signed up (or organizing): your foursome comes next. Still deciding: who's going, as a plain list.
+    st.inRound || org ? pairingsSection(r, st) : playingList ? [h('h2', null, "Who's playing (" + st.playing.length + ')'), playingList] : null,
+    st.waiting.length ? [h('h2', null, 'Waitlist (moves up automatically)', infoBtn('waitlist')), h('div', { class: 'list' }, st.waiting.map((u, i) => personRow(u, '#' + (i + 1))))] : null,
+    maybes.length ? [h('h2', null, 'Maybe', infoBtn('maybe')), h('div', { class: 'list' }, maybes.map((u) => h('div', { class: 'row' }, avatar(u), h('span', { class: 'grow', style: u === uid ? 'font-weight:700' : '' }, nameOf(u)))))] : null,
+    (st.inRound || org) && st.playing.length ? h('details', { class: 'everyone', open: S.everyoneOpen, onToggle: (e) => { S.everyoneOpen = e.target.open; } },
+      h('summary', null, 'See everyone playing (' + st.playing.length + ')'), playingList) : null,
+    h('h2', null, 'Round details'),
     h('div', { class: 'card' },
       h('div', null, 'Tee times: ' + (r.teeTimes || []).map(fmtTime).join(', ')),
       h('div', { class: 'muted' }, (closed ? 'Sign-ups closed ' : 'Sign-ups close ') + fmtDeadline(r.deadline)),
-      r.notes ? h('div', { style: 'white-space:pre-line' }, r.notes) : null,
       h('div', { class: 'bar', style: 'margin-top:6px' }, h('div', { style: 'width:' + pct + '%' })),
       h('div', { style: 'font-weight:600' }, st.playing.length + ' of ' + st.spots + ' playing' + (st.waiting.length ? ' · ' + st.waiting.length + ' waiting' : '') + (maybes.length ? ' · ' + maybes.length + ' maybe' : '')),
       h('div', { class: 'btns', style: 'flex-wrap:wrap' },
-        c ? h('button', { class: 'smallbtn', onClick: () => go('course', { id: c.id }) }, 'Course info and directions') : null,
+        c ? h('button', { class: 'smallbtn', onClick: () => go('course', { id: c.id }) }, 'Directions') : null,
+        today ? null : holeMapsButton(r.courseId, null, 'Hole maps', 'smallbtn'),
         st.inRound ? null : calendarButton(r, st))),
-    st.playing.length ? h('details', { class: 'everyone', open: S.everyoneOpen, onToggle: (e) => { S.everyoneOpen = e.target.open; } },
-      h('summary', null, 'See everyone playing (' + st.playing.length + ')'),
-      h('div', { class: 'list' }, st.playing.map((u) => personRow(u)))) : null,
-    st.waiting.length ? [h('h2', null, 'Waitlist (moves up automatically)', infoBtn('waitlist')), h('div', { class: 'list' }, st.waiting.map((u, i) => personRow(u, '#' + (i + 1))))] : null,
-    maybes.length ? [h('h2', null, 'Maybe', infoBtn('maybe')), h('div', { class: 'list' }, maybes.map((u) => h('div', { class: 'row' }, avatar(u), h('span', { class: 'grow', style: u === uid ? 'font-weight:700' : '' }, nameOf(u)))))] : null,
-    !closed || org ? h('button', { class: 'btn ghost', onClick: () => go('guest', { id: r.id }) }, '+ Bring a guest') : null,
-    canScore(r) && (st.inRound || org) && st.playing.length ? h('button', { class: 'btn', onClick: () => go('scores', { id: r.id }) }, org ? 'Enter scores' : 'Enter my score') : null,
-    leaveBtn,
-    org ? h('button', { class: 'btn quiet', onClick: () => roundMenu(r, st) }, 'Organizer menu: edit, add a golfer, delete') : null,
+    org && canScore(r) && st.playing.length ? h('button', { class: 'btn', onClick: () => go('scores', { id: r.id }) }, 'Enter scores') : null,
+    // Less common actions sit together at the bottom, quietest last.
+    h('div', { class: 'btns', style: 'margin-top:6px' },
+      !closed || org ? h('button', { class: 'smallbtn', onClick: () => go('guest', { id: r.id }) }, '+ Bring a guest') : null,
+      leaveBtn),
     S.pick ? swapBar(r, st) : null)];
 }
 
