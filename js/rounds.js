@@ -212,7 +212,7 @@ export function screenRound() {
     status = h('div', { class: 'status', role: 'status' },
       h('div', { class: 'big' }, h('span', { class: 'sicon' }, svgIcon('M5 12.5l4.5 4.5L19 7.5')), "You're in" + (g ? ': ' + fmtTime(g.time) : '')),
       mates.length ? h('div', null, 'With ' + listNames(mates) + '.') : h('div', null, 'Your foursome fills in as people sign up.'),
-      SHOW_CALENDAR ? h('div', { class: 'btns' }, h('button', { class: 'smallbtn', onClick: () => addToCalendar(r, st) }, 'Add to calendar')) : null);
+      h('div', { class: 'btns' }, calendarButton(r, st)));
   } else if (st.onWait) {
     status = h('div', { class: 'status wait', role: 'status' },
       h('div', { class: 'big' }, h('span', { class: 'sicon' }, svgIcon('M12 7v5l3 2M12 21a9 9 0 100-18 9 9 0 000 18z')), "You're #" + (st.waiting.indexOf(uid) + 1) + ' on the waitlist'),
@@ -280,7 +280,7 @@ export function screenRound() {
       h('div', { style: 'font-weight:600' }, st.playing.length + ' of ' + st.spots + ' playing' + (st.waiting.length ? ' · ' + st.waiting.length + ' waiting' : '') + (maybes.length ? ' · ' + maybes.length + ' maybe' : '')),
       h('div', { class: 'btns', style: 'flex-wrap:wrap' },
         c ? h('button', { class: 'smallbtn', onClick: () => go('course', { id: c.id }) }, 'Course info and directions') : null,
-        st.inRound || !SHOW_CALENDAR ? null : h('button', { class: 'smallbtn', onClick: () => addToCalendar(r, st) }, 'Add to calendar'))),
+        st.inRound ? null : calendarButton(r, st))),
     st.playing.length ? h('details', { class: 'everyone', open: S.everyoneOpen, onToggle: (e) => { S.everyoneOpen = e.target.open; } },
       h('summary', null, 'See everyone playing (' + st.playing.length + ')'),
       h('div', { class: 'list' }, st.playing.map((u) => personRow(u)))) : null,
@@ -337,6 +337,27 @@ async function setMaybe(r, on) {
 }
 
 // ---------- Add to calendar ----------
+// Google Calendar works from the Home Screen app on both iPhone and Android: the link opens the Google
+// Calendar app or site with the round filled in. (The Apple Calendar file below stays hidden until it can
+// be served from a real web address, which iPhone needs to show its "Add event" sheet.)
+function googleCalendarUrl(r, st) {
+  const time = myTime(r, st) || (r.teeTimes || [])[0] || '08:00';
+  const [y, m, d] = r.date.split('-').map(Number), [hh, mm] = time.split(':').map(Number);
+  const pad = (n) => String(n).padStart(2, '0');
+  const stamp = (x) => x.getFullYear() + pad(x.getMonth() + 1) + pad(x.getDate()) + 'T' + pad(x.getHours()) + pad(x.getMinutes()) + '00';
+  const start = new Date(y, m - 1, d, hh, mm), end = new Date(y, m - 1, d, hh, mm + 270);
+  const c = S.courses[r.courseId];
+  const g = currentGroups(r, st).find((x) => x.players.includes(S.user.uid));
+  const details = (g ? 'Your group: ' + g.players.map(nameOf).join(', ') + '\n' : '') + (r.notes ? r.notes + '\n' : '') + 'Details: ' + appUrl();
+  const q = { action: 'TEMPLATE', text: 'Golf at ' + courseName(r.courseId), dates: stamp(start) + '/' + stamp(end), details };
+  if (c?.address) q.location = c.address;
+  if (S.settings.timeZone) q.ctz = S.settings.timeZone;
+  return 'https://calendar.google.com/calendar/render?' + new URLSearchParams(q);
+}
+function calendarButton(r, st) {
+  if (SHOW_CALENDAR) return h('button', { class: 'smallbtn', onClick: () => addToCalendar(r, st) }, 'Add to calendar');
+  return h('a', { class: 'smallbtn', style: 'display:flex;align-items:center;justify-content:center;text-decoration:none', href: googleCalendarUrl(r, st), target: '_blank', rel: 'noopener' }, 'Add to Google Calendar');
+}
 // A calendar file with the tee time, the course address, your foursome, and reminders the day before and 90 minutes before.
 function icsText(r, st) {
   const time = myTime(r, st) || (r.teeTimes || [])[0] || '08:00';

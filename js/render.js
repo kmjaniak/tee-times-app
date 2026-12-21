@@ -1,5 +1,5 @@
 // Drawing the current screen: routing, the header and the tab bar.
-import { app, h, isFormScreen, isOrganizer, me, S, svgIcon } from './core.js';
+import { app, h, hideToast, isFormScreen, isOrganizer, me, S, svgIcon } from './core.js';
 import { screenAuth, screenInstall, screenLinkEmail, screenSetup } from './signin.js';
 import { screenPending } from './invites.js';
 import { screenGuest, screenRound, screenRounds } from './rounds.js';
@@ -16,6 +16,28 @@ import { stopGps } from './satellite.js';
 // Tapping a phone alert opens ...?round=ID, which goes straight to that round once everything has loaded.
 let openRound = new URLSearchParams(location.search).get('round');
 if (openRound) history.replaceState(null, '', location.pathname);
+// The same, when the app was already open or iPhone opened it at its start page: the service worker
+// saves the tapped alert's address and also sends it to an open window.
+function openFromAlert(url) {
+  const id = new URL(url, location.href).searchParams.get('round');
+  if (!id) return;
+  openRound = id;
+  if (S.user && S.roundsLoaded) { render(true); window.scrollTo(0, 0); }
+}
+async function checkAlertTap() {
+  if (!('caches' in window)) return;
+  try {
+    const box = await caches.open('alert-tap');
+    const res = await box.match('./alert-tap');
+    if (!res) return;
+    await box.delete('./alert-tap');
+    const { url, at } = await res.json();
+    if (Date.now() - at < 5 * 60e3) openFromAlert(url);
+  } catch (e) { console.error(e); }
+}
+checkAlertTap();
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkAlertTap(); });
+navigator.serviceWorker?.addEventListener('message', (e) => { if (e.data?.type === 'alert-tap') { caches.open('alert-tap').then((b) => b.delete('./alert-tap')).catch(() => {}); openFromAlert(e.data.url); } });
 
 export function go(screen, params = {}) {
   S.history.push({ screen: S.screen, params: S.params });
@@ -42,14 +64,47 @@ export function countdownText(date, time) {
 }
 function tickCountdowns() { document.querySelectorAll('[data-countdown]').forEach((el) => { const [d, t] = el.dataset.countdown.split(' '); el.textContent = countdownText(d, t); }); }
 setInterval(tickCountdowns, 30000);
+// Screen readers (VoiceOver, TalkBack) lose their place when the page is swapped out under them. So a refresh
+// that changes nothing on screen leaves the page alone, a refresh that does change it keeps focus on the same
+// button, and moving to a new screen puts focus on its title so the new page is read out.
+const focusSig = (el) => el.tagName + '|' + (el.getAttribute('aria-label') || el.textContent.trim().slice(0, 60));
+function focusKey() {
+  const el = document.activeElement;
+  if (!el || el === document.body || !app.contains(el)) return null;
+  const sig = focusSig(el);
+  return { sig, n: [...app.querySelectorAll(el.tagName)].filter((x) => focusSig(x) === sig).indexOf(el) };
+}
+function restoreFocus(k) {
+  if (!k) return;
+  const el = [...app.querySelectorAll(k.sig.split('|')[0])].filter((x) => focusSig(x) === k.sig)[k.n];
+  el?.focus({ preventScroll: true });
+}
 export function render(force) {
   if (!force && isFormScreen()) return; // don't wipe what someone is typing
-  const view = route();
+  let view = route().flat(Infinity).filter(Boolean);
   if (S.screen !== 'hole' && S.gps.watch != null) stopGps();
-  app.replaceChildren(...view.flat(Infinity).filter(Boolean));
-  // Slide the cards in when you move to another screen, but not when the same screen refreshes with new data.
   const key = S.screen + '|' + (S.params?.id || S.params?.section || S.params?.topic || '');
-  if (key !== lastScreenKey) { lastScreenKey = key; app.querySelector('main')?.classList.add('enter'); }
+  if (key === lastScreenKey) {
+    const probe = document.createElement('div');
+    probe.append(...view);
+    probe.querySelector('h1')?.setAttribute('tabindex', '-1');
+    app.querySelector('main')?.classList.remove('enter'); // its slide-in finished long ago
+    if (probe.innerHTML === app.innerHTML) { tickCountdowns(); return; }
+    const k = focusKey();
+    app.replaceChildren(...probe.childNodes);
+    restoreFocus(k);
+  } else {
+    const moved = lastScreenKey !== '';
+    lastScreenKey = key;
+    app.replaceChildren(...view);
+    app.querySelector('h1')?.setAttribute('tabindex', '-1');
+    // Slide the cards in when you move to another screen.
+    app.querySelector('main')?.classList.add('enter');
+    if (moved) {
+      hideToast();
+      app.querySelector('h1')?.focus({ preventScroll: true });
+    }
+  }
   tickCountdowns();
   setTimeout(autoMergeRoster, 0);
 }
@@ -104,7 +159,7 @@ export function navBar(active) {
   const pending = isOrganizer() ? S.requests.length + S.feedback.filter((f) => !f.done).length : 0;
   const icons = { rounds: 'M6 21V4M6 4h11l-2.5 4L17 12H6', courses: 'M12 21s-7-6.2-7-11a7 7 0 0114 0c0 4.8-7 11-7 11zM12 12.5a2.5 2.5 0 100-5 2.5 2.5 0 000 5z', profile: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4.5 21a7.5 7.5 0 0115 0', group: 'M16 20v-1.5a3.5 3.5 0 00-3.5-3.5h-5A3.5 3.5 0 004 18.5V20M10 11.5a3.25 3.25 0 100-6.5 3.25 3.25 0 000 6.5zM20 20v-1.5a3.5 3.5 0 00-2.6-3.38M15.5 5.13a3.25 3.25 0 010 6.24' };
   const item = (key, label) => h('button', { class: active === key ? 'on' : '', onClick: () => tab(key), 'aria-current': active === key ? 'page' : null },
-    h('span', { class: 'ind' }, svgIcon(icons[key])), label,
+    h('span', { class: 'ind' }, svgIcon(icons[key])), h('span', { class: 'lbl' }, label),
     key === 'profile' && pending ? h('span', { class: 'count', 'aria-label': pending + ' need your attention' }, pending) : null);
   return h('nav', null, h('div', { class: 'inner' }, item('rounds', 'Rounds'), item('courses', 'Courses'), item('group', 'Group'), item('profile', 'Profile')));
 }

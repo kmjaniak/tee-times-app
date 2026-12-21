@@ -20,7 +20,7 @@ A golf group app: who's playing, where, and with whom. Plain JavaScript with no 
 - `logic.js`: sign-up/waitlist order and handicap-balanced foursomes, kept separate so the app and the alerts job can share it
 - `config.js`: Firebase web settings (not secret; they ship to every phone)
 - `firestore.rules`: database rules
-- `calendar.html`: the "Add to calendar" page for iPhone (the buttons are hidden in the app for now)
+- `calendar.html`: the Apple Calendar page for iPhone (hidden for now; rounds show an "Add to Google Calendar" button instead)
 - `sw.js`, `manifest.webmanifest`, `icons/`: let phones add the app to the Home Screen
 - `scripts/alerts.mjs`: the phone alerts and feedback job
 
