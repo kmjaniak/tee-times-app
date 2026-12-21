@@ -11,6 +11,7 @@ import {
 } from './core.js';
 import { render, sendWithReturn } from './render.js';
 import { autoMatchCourse } from './courses.js';
+import { recheckAlerts } from './profile.js';
 
 let unsubs = [], signupUnsubs = {}, maybeUnsubs = {};
 
@@ -126,7 +127,7 @@ function startData() {
   unsubs.push(onSnapshot(collection(db, 'members'), (snap) => {
     const first = !S.membersLoaded; // the first load replaces the "Loading…" screen, even on a form screen
     S.members = {}; snap.forEach((d) => { S.members[d.id] = d.data(); }); S.membersLoaded = true; render(first);
-    if (first) stampSeen();
+    if (first) { stampSeen(); recheckAlerts(); }
   }, onErr));
   unsubs.push(onSnapshot(collection(db, 'courses'), (snap) => {
     S.courses = {}; snap.forEach((d) => { S.courses[d.id] = { id: d.id, ...d.data() }; }); render();

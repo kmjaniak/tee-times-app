@@ -1,6 +1,6 @@
 // Minimal service worker: lets phones install the app and opens it quickly.
 // Data always comes live from Firebase; only the app's own files are cached.
-const CACHE = 'tee-times-v29';
+const CACHE = 'tee-times-v30';
 const FILES = ['./', './index.html', './app.js', './logic.js', './config.js', './manifest.webmanifest', './icons/icon-192.png',
   './js/core.js', './js/courses.js', './js/data.js', './js/group.js', './js/help.js', './js/holes.js', './js/invites.js', './js/organizer.js',
   './js/pairings.js', './js/profile.js', './js/render.js', './js/rounds.js', './js/satellite.js', './js/scores.js', './js/signin.js', './js/weather.js'];
@@ -10,7 +10,7 @@ self.addEventListener('install', (e) => {
 });
 
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== 'alert-tap').map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
 
 // Network first, so updates show up right away; fall back to the cache when offline.
@@ -33,14 +33,20 @@ self.addEventListener('push', (e) => {
   let d = {};
   try { d = e.data ? e.data.json() : {}; } catch { d = { body: e.data && e.data.text() }; }
   e.waitUntil(self.registration.showNotification(d.title || 'Tee Times', {
-    body: d.body || '', tag: d.tag || undefined, icon: 'icons/icon-192.png', badge: 'icons/icon-192.png', data: { url: d.url || './' },
+    body: d.body || '', tag: d.tag || undefined, icon: 'icons/icon-192.png', badge: 'icons/badge-96.png', data: { url: d.url || './' },
   }));
 });
+// iPhone often ignores the address when an alert opens the app, and an app already open in the background
+// wouldn't look at it anyway. So the round to open is also saved here and sent to any open window; the app
+// picks it up when it opens or comes to the front.
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
   const url = new URL(e.notification.data?.url || './', self.registration.scope).href;
-  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
-    for (const c of list) if ('focus' in c) { c.navigate(url).catch(() => {}); return c.focus(); }
+  e.waitUntil((async () => {
+    const box = await caches.open('alert-tap');
+    await box.put('./alert-tap', new Response(JSON.stringify({ url, at: Date.now() })));
+    const list = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const c of list) if ('focus' in c) { c.postMessage({ type: 'alert-tap', url }); return c.focus(); }
     return self.clients.openWindow(url);
-  }));
+  })());
 });

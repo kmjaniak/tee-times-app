@@ -71,7 +71,12 @@ export function screenAuth() {
       mode === 'link' ? linkBtn('Use a password instead', 'signin') : null,
       mode === 'signin' ? linkBtn('New here? Create account', 'signup') : null,
       mode === 'signup' ? linkBtn('Already have an account? Sign in', 'signin') : null,
-      mode === 'signin' ? h('button', { class: 'linkbtn', type: 'button', onClick: forgot }, 'Forgot password?') : null,
+      mode === 'signin' ? h('button', { class: 'linkbtn', type: 'button', onClick: () => forgot(false) }, 'Forgot password?') : null,
+      // The Home Screen app on iPhone keeps its own sign-in, apart from Safari. Someone who only ever used an
+      // emailed link has no password yet, so give them a plain way to make one.
+      iosHomeScreen() && mode !== 'link' ? h('div', { class: 'notice', style: 'display:flex;flex-direction:column;gap:10px' },
+        h('div', null, h('b', null, 'First time in this app? '), 'If you signed in before with an emailed link, you need a password here. We\'ll email you a link to set one.'),
+        h('button', { class: 'smallbtn', type: 'button', onClick: () => forgot(true) }, 'Set a password')) : null,
       mode !== 'link' ? linkBtn('Email me a sign-in link instead', 'link') : null].filter(Boolean));
     form.onsubmit = async (e) => {
       e.preventDefault(); err.textContent = ''; submit.disabled = true;
@@ -83,13 +88,18 @@ export function screenAuth() {
         else await createUserWithEmailAndPassword(auth, em, pass.value);
       } catch (e2) {
         err.textContent = friendlyError(e2); submit.disabled = false;
+        if (String(e2?.code).includes('email-already-in-use') && iosHomeScreen()) { mode = 'signin'; draw(); err.textContent = 'That email already has an account. If you\'ve never made a password, tap "Set a password" below.'; return; }
         if (String(e2?.code).includes('operation-not-allowed') && mode === 'link') { mode = 'signin'; const keep = err.textContent; draw(); err.textContent = keep; }
       }
     };
   };
-  async function forgot() {
-    if (!email.value) { err.textContent = 'Type your email first, then tap "Forgot password?"'; return; }
-    try { await sendWithReturn((o) => sendPasswordResetEmail(auth, email.value.trim(), o)); toast('If there\'s an account for that email, a reset link is on its way. Check spam too.'); }
+  async function forgot(firstTime) {
+    if (!email.value.trim()) { err.textContent = 'Type your email first, then tap "' + (firstTime ? 'Set a password' : 'Forgot password?') + '"'; email.focus(); return; }
+    err.textContent = '';
+    try {
+      await sendWithReturn((o) => sendPasswordResetEmail(auth, email.value.trim(), o));
+      toast(firstTime ? 'Check your email for a link to set your password. Pick one, then come back here and sign in with it.' : 'If there\'s an account for that email, a reset link is on its way. Check spam too.');
+    }
     catch (e) { err.textContent = friendlyError(e); }
   }
   draw();
@@ -116,8 +126,8 @@ export function screenSetup() {
 // ---------- Add to Home Screen ----------
 export function screenInstall(fromAuth) {
   const ios = isIOS();
-  const share = h('span', { class: 'glyph', 'aria-label': 'Share button' }, svgIcon('M12 3v12M7 8l5-5 5 5M5 13v7h14v-7'));
-  const dots = h('span', { class: 'glyph', 'aria-label': 'Menu button' }, svgIcon('M12 5v.5M12 12v.5M12 19v.5'));
+  const share = h('span', { class: 'glyph', role: 'img', 'aria-label': 'Share button' }, svgIcon('M12 3v12M7 8l5-5 5 5M5 13v7h14v-7'));
+  const dots = h('span', { class: 'glyph', role: 'img', 'aria-label': 'Menu button' }, svgIcon('M12 5v.5M12 12v.5M12 19v.5'));
   const step = (n, ...txt) => h('div', { class: 'step' }, h('div', { class: 'num' }, n), h('div', { class: 'txt' }, ...txt));
   const backBtn = fromAuth ? h('button', { class: 'iconbtn', 'aria-label': 'Back', onClick: () => { S.screen = 'rounds'; render(true); } }, svgIcon('M15 6l-6 6 6 6')) : null;
   const iosSteps = [

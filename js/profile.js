@@ -133,19 +133,35 @@ async function deviceId(endpoint) {
 export async function turnOnAlerts() {
   const perm = await Notification.requestPermission();
   if (perm !== 'granted') { toast(perm === 'denied' ? 'Alerts are blocked. Turn them on for Tee Times in your phone\'s Settings, then try again.' : 'Alerts are still off.'); return false; }
+  await subscribeThisPhone();
+  toast("Alerts are on. You'll hear about waitlist spots, foursomes, new rounds, and the day before you play.");
+  return true;
+}
+async function subscribeThisPhone() {
   const reg = await navigator.serviceWorker.ready;
-  const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(S.settings.vapidPublicKey) });
+  const sub = await reg.pushManager.getSubscription() || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(S.settings.vapidPublicKey) });
   const json = sub.toJSON();
   await setDoc(doc(db, 'pushDevices', await deviceId(json.endpoint)), { uid: S.user.uid, sub: { endpoint: json.endpoint, keys: json.keys }, at: serverTimestamp() });
   localStorage.setItem(pushKey(), '1');
-  toast("Alerts are on. You'll hear about waitlist spots, foursomes, new rounds, and the day before you play.");
-  return true;
+  localStorage.setItem(pushKey() + ':checked', String(Date.now()));
+}
+// Phones can drop alerts on their own (iPhone does when the app is removed and added again, for example),
+// while this phone's note still says they're on. Once a day when the app opens, check with the phone and
+// quietly sign up again. If that isn't possible, clear the note so Profile offers "Turn on alerts" again.
+export async function recheckAlerts() {
+  if (localStorage.getItem(pushKey()) !== '1') return;
+  if (!('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window) || Notification.permission !== 'granted' || !S.settings?.vapidPublicKey) {
+    localStorage.removeItem(pushKey()); return;
+  }
+  if (Date.now() - Number(localStorage.getItem(pushKey() + ':checked') || 0) < 864e5) return;
+  try { await subscribeThisPhone(); }
+  catch (e) { console.error(e); localStorage.removeItem(pushKey()); }
 }
 async function turnOffAlerts() {
   const reg = await navigator.serviceWorker.ready;
   const sub = await reg.pushManager.getSubscription();
   if (sub) { await deleteDoc(doc(db, 'pushDevices', await deviceId(sub.endpoint))).catch(() => {}); await sub.unsubscribe(); }
-  localStorage.removeItem(pushKey());
+  localStorage.removeItem(pushKey()); localStorage.removeItem(pushKey() + ':checked');
   toast('Alerts are off for this phone.');
 }
 // Which alerts a golfer wants. Saved on their profile (for all their phones); all on unless turned off.

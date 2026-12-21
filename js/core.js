@@ -146,9 +146,10 @@ export const digits = (p) => (p || '').replace(/[^\d+]/g, '');
 
 // Messages stay up long enough to read (longer ones longer), and a tap anywhere on them closes them.
 // An optional action button (like Undo) runs once and closes the message.
+export function hideToast() { document.getElementById('toast').style.display = 'none'; clearTimeout(toast._t); }
 export function toast(msg, action) {
   const t = document.getElementById('toast');
-  const hide = () => { t.style.display = 'none'; clearTimeout(toast._t); };
+  const hide = hideToast;
   t.replaceChildren(h('span', { class: 'msg' }, msg));
   if (action) t.append(h('button', { onClick: (e) => { e.stopPropagation(); hide(); action.run(); } }, action.label));
   t.onclick = hide;
@@ -157,13 +158,18 @@ export function toast(msg, action) {
 }
 // A simple menu that slides up from the bottom. items: [{ label, run, cls }] or null for a gap.
 export function sheet(title, items) {
-  const close = () => bg.remove();
+  const opener = document.activeElement;
+  const close = () => { bg.remove(); document.removeEventListener('keydown', onKey); if (opener?.isConnected) opener.focus({ preventScroll: true }); };
+  const onKey = (e) => { if (e.key === 'Escape') close(); };
   const bg = h('div', { class: 'sheet-bg', onClick: (e) => { if (e.target === bg) close(); } },
-    h('div', { class: 'sheet', role: 'dialog', 'aria-label': title },
-      h('div', { class: 'title' }, title),
+    h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
+      h('div', { class: 'title', tabindex: '-1' }, title),
       items.map((it) => it ? h('button', { class: 'btn ' + (it.cls || 'ghost'), onClick: () => { close(); it.run(); } }, it.label) : h('div', { style: 'height:10px' })),
       h('button', { class: 'btn quiet', onClick: close }, 'Cancel')));
   document.body.append(bg);
+  document.addEventListener('keydown', onKey);
+  // Move screen reader focus into the menu, so it reads the menu's title first.
+  bg.querySelector('.title').focus({ preventScroll: true });
 }
 export async function safely(fn, okMsg) {
   try { await fn(); if (okMsg) toast(okMsg); }
