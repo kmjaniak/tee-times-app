@@ -13,7 +13,7 @@ import { render, sendWithReturn } from './render.js';
 import { autoMatchCourse } from './courses.js';
 import { recheckAlerts } from './profile.js';
 
-let unsubs = [], signupUnsubs = {}, maybeUnsubs = {};
+let unsubs = [], signupUnsubs = {}, maybeUnsubs = {}, outUnsubs = {};
 
 // ---------- Data subscriptions ----------
 // New accounts can't see the group (members, phone numbers, rounds) until an organizer approves them.
@@ -24,7 +24,8 @@ onAuthStateChanged(auth, (user) => {
   unsubs.forEach((u) => u()); unsubs = [];
   Object.values(signupUnsubs).forEach((u) => u()); signupUnsubs = {};
   Object.values(maybeUnsubs).forEach((u) => u()); maybeUnsubs = {};
-  Object.assign(S, { user, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], roundsLoaded: false, signups: {}, maybes: {}, scores: {}, standings: null, guests: {}, past: null, history: [], screen: 'rounds', params: {},
+  Object.values(outUnsubs).forEach((u) => u()); outUnsubs = {};
+  Object.assign(S, { user, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], roundsLoaded: false, signups: {}, maybes: {}, outs: {}, scores: {}, standings: null, guests: {}, past: null, history: [], screen: 'rounds', params: {},
     gate: { access: undefined, self: undefined, settingsDenied: false, started: false }, requests: [], myRequest: undefined, invites: [], linkInvites: [], feedback: [], myInvite: undefined, claiming: false });
   if (!user) { render(true); return; }
   render(true);
@@ -151,6 +152,10 @@ function startData() {
     const ids = new Set(S.rounds.map((r) => r.id));
     for (const id of Object.keys(signupUnsubs)) if (!ids.has(id)) { signupUnsubs[id](); delete signupUnsubs[id]; delete S.signups[id]; }
     for (const id of Object.keys(maybeUnsubs)) if (!ids.has(id)) { maybeUnsubs[id](); delete maybeUnsubs[id]; delete S.maybes[id]; }
+    for (const id of Object.keys(outUnsubs)) if (!ids.has(id)) { outUnsubs[id](); delete outUnsubs[id]; delete S.outs[id]; }
+    for (const r of S.rounds) if (!outUnsubs[r.id]) {
+      outUnsubs[r.id] = onSnapshot(collection(db, 'rounds', r.id, 'outs'), (s2) => { S.outs[r.id] = s2.docs.map((d) => d.id); render(); }, () => { S.outs[r.id] = []; });
+    }
     for (const r of S.rounds) if (!maybeUnsubs[r.id]) {
       maybeUnsubs[r.id] = onSnapshot(collection(db, 'rounds', r.id, 'maybes'), (s2) => { S.maybes[r.id] = s2.docs.map((d) => d.id); render(); }, () => { S.maybes[r.id] = []; });
     }

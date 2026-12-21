@@ -273,6 +273,14 @@ service cloud.firestore {
           && request.resource.data.createdAt == request.time;
         allow delete: if isOrganizer() || (signedIn() && request.auth.uid == uid);
       }
+      // "Can't make it" marks: a golfer says no, so organizers know not to wait on them. Same rules as maybes.
+      match /outs/{uid} {
+        allow read: if isApproved();
+        allow create: if isApproved() && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['createdAt'])
+          && request.resource.data.createdAt == request.time;
+        allow delete: if isOrganizer() || (signedIn() && request.auth.uid == uid);
+      }
     }
   }
 }

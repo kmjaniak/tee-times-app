@@ -156,6 +156,30 @@
   .smallbtn.red { border-color: #E7B7B2; color: var(--red); }
   .wx { gap: 12px; }
   .snote { display: flex; gap: 8px; align-items: flex-start; font-weight: 600; } .snote svg { flex: none; margin-top: 2px; color: var(--green); }
+  .steps { list-style: none; margin: 0 0 4px; padding: 0; display: flex; gap: 6px; }
+  .steps li { flex: 1; display: flex; align-items: center; gap: 6px; font-size: 0.85rem; font-weight: 600; color: var(--muted); padding-top: 8px; border-top: 3px solid var(--line); }
+  .steps li.done { color: var(--green); border-color: var(--green); }
+  .steps li.now { color: var(--ink); border-color: #C9A227; }
+  .steps .num { width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 0.78rem; background: var(--line); flex: none; }
+  .steps li.done .num { background: var(--green); color: #fff; } .steps li.done .num svg { width: 14px; height: 14px; }
+  .steps li.now .num { background: #C9A227; color: #fff; }
+  .orgsteps .title { font-size: 1.1rem; font-weight: 700; }
+  .roster .rhead { display: flex; align-items: center; gap: 8px; padding: 14px 18px 6px; border-top: 1px solid var(--line); }
+  .roster > .rhead:first-child, .roster > details:first-child .rhead { border-top: 0; }
+  .rtag { white-space: nowrap; font-size: 0.8rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase; padding: 3px 9px; border-radius: 999px; }
+  .rhead.in .rtag { background: var(--tint); color: var(--green); }
+  .rhead.maybe .rtag { background: var(--warn-bg); color: var(--warn); }
+  .rhead.wait .rtag { background: #E7E6E0; color: var(--ink); }
+  .rhead.out .rtag { background: #F3E3E1; color: var(--red); }
+  .rhead.none .rtag { background: #fff; color: var(--muted); box-shadow: inset 0 0 0 1px #C9CCC8; }
+  .roster details.rin > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; padding-right: 18px; min-height: 48px; }
+  .roster details.rin > summary::-webkit-details-marker { display: none; }
+  .roster > details { border-top: 1px solid var(--line); } .roster > details:first-child { border-top: 0; }
+  .roster details.rin > summary::after { content: ''; width: 8px; height: 8px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); margin-left: 12px; flex: none; }
+  .roster details.rin[open] > summary::after { transform: rotate(225deg); }
+  .roster details.rin > summary .faces { margin-left: auto; }
+  .roster details.rin > summary .rhead { border-top: 0; padding-bottom: 14px; }
+  .inbtn { min-height: 36px; padding: 0 12px; font-size: 0.88rem; }
   .swho { display: flex; align-items: center; gap: 10px; }
   .wx-top { display: flex; align-items: center; gap: 14px; }
   .wx-icon { font-size: 1.9rem; line-height: 1; width: 52px; height: 52px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: #E3F0FB; flex: none; }

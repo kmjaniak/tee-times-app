@@ -59,8 +59,8 @@ export const svgIcon = (d, cls) => {
 export const TEES = ['Black', 'Blue', 'White', 'Gold', 'Red'];
 export const TEE_COLOR = { Black: '#1B1B1B', Blue: '#2B5FAA', White: '#FFFFFF', Gold: '#C9A227', Red: '#B3261E' };
 export const S = {
-  user: null, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], signups: {}, maybes: {}, scores: {}, standings: null, guests: {}, past: null, gate: {}, requests: [], myRequest: undefined, invites: [], linkInvites: [], feedback: [], myInvite: undefined, claiming: false,
-  screen: 'rounds', params: {}, history: [], pick: null, installPrompt: null,
+  user: null, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], signups: {}, maybes: {}, outs: {}, scores: {}, standings: null, guests: {}, past: null, gate: {}, requests: [], myRequest: undefined, invites: [], linkInvites: [], feedback: [], myInvite: undefined, claiming: false,
+  screen: 'rounds', params: {}, history: [], pick: null, rosterOpen: {}, installPrompt: null,
   maps: {}, mapLoading: {}, mapBusy: {}, mine: {}, mineLoading: {}, satState: {},
   gps: { watch: null, on: false, pos: null, listeners: new Set() }
 };
