@@ -63,7 +63,11 @@ service cloud.firestore {
         && !exists(settingsPath())
         && request.resource.data.organizers == [request.auth.token.email.lower()];
       allow update: if isOrganizer()
-        && request.resource.data.organizers.size() > 0;
+        && request.resource.data.organizers.size() > 0
+        // The group picture is a small JPEG made in the app, like profile photos.
+        && (!('logo' in request.resource.data)
+            || (request.resource.data.logo is string && request.resource.data.logo.size() < 60000
+                && request.resource.data.logo.matches('data:image/jpeg;base64,[A-Za-z0-9+/=]+')));
     }
 
     match /members/{uid} {
