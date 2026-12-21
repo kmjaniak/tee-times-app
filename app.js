@@ -906,7 +906,7 @@ function screenRound() {
     status = h('div', { class: 'status', role: 'status' },
       h('div', { class: 'big' }, h('span', { class: 'sicon' }, svgIcon('M5 12.5l4.5 4.5L19 7.5')), "You're in" + (g ? ': ' + fmtTime(g.time) : '')),
       mates.length ? h('div', null, 'With ' + listNames(mates) + '.') : h('div', null, 'Your foursome fills in as people sign up.'),
-      h('div', { class: 'btns' }, h('button', { class: 'smallbtn', onClick: () => addToCalendar(r, st) }, 'Add to calendar')));
+      SHOW_CALENDAR ? h('div', { class: 'btns' }, h('button', { class: 'smallbtn', onClick: () => addToCalendar(r, st) }, 'Add to calendar')) : null);
   } else if (st.onWait) {
     status = h('div', { class: 'status wait', role: 'status' },
       h('div', { class: 'big' }, h('span', { class: 'sicon' }, svgIcon('M12 7v5l3 2M12 21a9 9 0 100-18 9 9 0 000 18z')), "You're #" + (st.waiting.indexOf(uid) + 1) + ' on the waitlist'),
@@ -973,7 +973,7 @@ function screenRound() {
       h('div', { style: 'font-weight:600' }, st.playing.length + ' of ' + st.spots + ' playing' + (st.waiting.length ? ' · ' + st.waiting.length + ' waiting' : '') + (maybes.length ? ' · ' + maybes.length + ' maybe' : '')),
       h('div', { class: 'btns', style: 'flex-wrap:wrap' },
         c ? h('button', { class: 'smallbtn', onClick: () => go('course', { id: c.id }) }, 'Course info and directions') : null,
-        st.inRound ? null : h('button', { class: 'smallbtn', onClick: () => addToCalendar(r, st) }, 'Add to calendar'))),
+        st.inRound || !SHOW_CALENDAR ? null : h('button', { class: 'smallbtn', onClick: () => addToCalendar(r, st) }, 'Add to calendar'))),
     st.playing.length ? h('details', { class: 'everyone', open: S.everyoneOpen, onToggle: (e) => { S.everyoneOpen = e.target.open; } },
       h('summary', null, 'See everyone playing (' + st.playing.length + ')'),
       h('div', { class: 'list' }, st.playing.map((u) => personRow(u)))) : null,
@@ -1238,6 +1238,8 @@ function icsText(r, st) {
     ...alarm('-PT90M', 'Tee time at ' + fmtTime(time)),
     'END:VEVENT', 'END:VCALENDAR'].filter(Boolean).join('\r\n');
 }
+// Hidden for now: the Apple Calendar button doesn't work from the Home Screen app on iPhone.
+const SHOW_CALENDAR = false;
 function addToCalendar(r, st) {
   const ics = icsText(r, st);
   // iPhone ignores calendar files made inside the app (especially the Home Screen app), so open a small page
@@ -1287,7 +1289,7 @@ const HELP = [
   ['guests', 'Can I bring a guest?', 'Yes. Open the round and tap "Bring a guest" before sign-ups close. Your guest takes a spot like anyone else, or goes on the waitlist if the round is full. You can edit or remove them.'],
   ['foursomes', 'How are the foursomes picked?', 'The app spreads players across the tee times so each group has a similar average handicap, and keeps guests with whoever brought them. Organizers can tap two names to swap them, or tap Shuffle for a new mix (with Undo).'],
   ['partner', 'Can I always play with the same person?', 'Yes. On Profile, pick them under "Like to play with." When you are both in a round, you go in the same group.'],
-  ['calendar', 'How do I add a round to my calendar?', 'Tap "Add to calendar" on the round. On iPhone a page opens with Apple Calendar and Google Calendar buttons. The event has reminders the evening before and 90 minutes ahead.'],
+  SHOW_CALENDAR && ['calendar', 'How do I add a round to my calendar?', 'Tap "Add to calendar" on the round. On iPhone a page opens with Apple Calendar and Google Calendar buttons. The event has reminders the evening before and 90 minutes ahead.'],
   ['alerts', 'What phone alerts can I get?', 'Moving up from the waitlist, foursomes being set or changed, a new round, and a reminder the evening before. Turn each one on or off on Profile under Phone alerts. On iPhone, alerts only work once the app is on your Home Screen.'],
   ['scores', 'How do I enter my score?', 'On the day of the round, open it and tap "Enter my score." For an earlier round, go to Past rounds. Organizers can enter anyone\'s score.'],
   ['handicap', 'How is my handicap estimate worked out?', "The official way: each score is compared with the course rating and slope for your tees (the app looks those up for each course by itself), and your best recent rounds are averaged. It only sees rounds entered here, so your handicap app may show a different number. If you like the estimate, tap \"Use it on my profile\" so the foursomes balance with it."],
@@ -1301,7 +1303,7 @@ function screenHelp() {
   const topic = S.params.topic;
   if (topic) setTimeout(() => document.getElementById('help-' + topic)?.scrollIntoView({ block: 'center' }), 0);
   return [header('Help', 'How it works', true), h('main', null,
-    h('div', { class: 'list' }, HELP.map(([id, q, a]) => h('details', { class: 'faq', id: 'help-' + id, open: id === topic },
+    h('div', { class: 'list' }, HELP.filter(Boolean).map(([id, q, a]) => h('details', { class: 'faq', id: 'help-' + id, open: id === topic },
       h('summary', null, q), h('div', { class: 'ans' }, a)))),
     h('button', { class: 'btn ghost', onClick: () => go('feedback') }, "Didn't find it? Ask the organizers"))];
 }
