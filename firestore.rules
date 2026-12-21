@@ -185,6 +185,30 @@ service cloud.firestore {
       allow write: if isOrganizer();
     }
 
+    // Hole maps for a course, looked up in OpenStreetMap by an organizer's phone and saved as one JSON text.
+    match /courseMaps/{courseId} {
+      allow read: if isApproved();
+      allow create, update: if isOrganizer()
+        && request.resource.data.keys().hasOnly(['data', 'osm', 'at'])
+        && request.resource.data.data is string && request.resource.data.data.size() < 900000
+        && request.resource.data.osm is string && request.resource.data.osm.size() <= 40
+        && request.resource.data.at == request.time;
+      allow delete: if isOrganizer();
+    }
+
+    // Each golfer's own hole notes and hole-by-hole scores at one course. Nobody else can read them.
+    match /myHoles/{id} {
+      allow read: if isApproved() && (resource == null || resource.data.uid == request.auth.uid);
+      allow create, update: if isApproved()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.courseId is string
+        && id == request.auth.uid + '_' + request.resource.data.courseId
+        && request.resource.data.keys().hasOnly(['uid', 'courseId', 'notes', 'scores', 'dates'])
+        && request.resource.data.notes is map && request.resource.data.scores is map && request.resource.data.dates is map
+        && (resource == null || resource.data.uid == request.auth.uid);
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
+    }
+
     match /rounds/{roundId} {
       allow read: if isApproved();
       allow write: if isOrganizer();

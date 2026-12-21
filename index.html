@@ -210,6 +210,32 @@
   main.enter > *:nth-child(n+6) { animation-delay: .2s; }
   header { transition: none; }
   @media (prefers-reduced-motion: reduce) { main.enter > *, .nextcard .countdown::before { animation: none; } .round, .nextcard { transition: none; } }
+  /* Hole maps: one hole drawn like a yardage book page, tee at the bottom, green at the top. */
+  .holestrip { display: flex; gap: 6px; overflow-x: auto; padding: 2px 2px 6px; margin: 0 -16px; padding-left: 16px; padding-right: 16px; scrollbar-width: none; }
+  .holestrip::-webkit-scrollbar { display: none; }
+  .holestrip button { flex-shrink: 0; width: 40px; height: 40px; border-radius: 50%; border: 0; background: var(--card); box-shadow: var(--lift); font-weight: 600; color: var(--ink); font-variant-numeric: tabular-nums; }
+  .holestrip button.on { background: var(--hero); color: #fff; }
+  .holemap { position: relative; border-radius: 20px; overflow: hidden; box-shadow: var(--float); background: #CFE3C1; touch-action: pan-y; }
+  .holesvg { display: block; width: 100%; height: auto; aspect-ratio: 3 / 4; }
+  .holechips { position: absolute; left: 12px; top: 12px; display: flex; gap: 6px; flex-wrap: wrap; }
+  .holechips span { background: rgba(255,255,255,.92); border-radius: 999px; padding: 5px 11px; font-size: 0.85rem; font-weight: 700; color: var(--ink); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+  .h-rough { fill: #CFE3C1; }
+  .h-strip { fill: none; stroke: #A9D598; stroke-linecap: round; stroke-linejoin: round; }
+  .h-fairway { fill: #A9D598; }
+  .h-water { fill: #8DC6EA; stroke: #5FA6D3; stroke-width: 1; vector-effect: non-scaling-stroke; }
+  .h-tee { fill: #9AD08C; stroke: #5E9F62; stroke-width: 1; vector-effect: non-scaling-stroke; }
+  .h-green { fill: #79C47C; stroke: #4C9A55; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
+  .h-bunker { fill: #F3E8C9; stroke: #D9C795; stroke-width: 1; vector-effect: non-scaling-stroke; }
+  .h-line { fill: none; stroke: #fff; stroke-width: 1.6; stroke-dasharray: 5 5; vector-effect: non-scaling-stroke; opacity: .9; }
+  .h-teedot { fill: #fff; stroke: var(--hero); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+  .h-flag line { stroke: var(--ink); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+  .h-flag path { fill: #D64535; } .h-flag circle { fill: var(--ink); }
+  .stepper { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+  .stepper button { width: 44px; height: 44px; border-radius: 50%; border: 0; background: var(--tint); color: var(--hero); font-size: 1.4rem; font-weight: 600; line-height: 1; }
+  .stepper span { min-width: 40px; text-align: center; font-size: 1.6rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .histline { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); text-align: center; gap: 8px; }
+  .histline b { display: block; font-size: 1.5rem; letter-spacing: -.02em; }
+  .histline span { font-size: 0.8rem; color: var(--muted); }
   .center { min-height: 60vh; display: flex; align-items: center; justify-content: center; color: var(--muted); }
   .brand { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 32px 20px 28px; text-align: center; background: var(--hero); color: #fff; border-radius: 20px; }
   .brand .muted { color: #A9C8B6; }
