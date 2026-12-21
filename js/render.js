@@ -5,7 +5,7 @@ import { screenPending } from './invites.js';
 import { screenGuest, screenRound, screenRounds } from './rounds.js';
 import { screenCourse, screenCourses, screenEditCourse } from './courses.js';
 import { screenHelp } from './help.js';
-import { screenEditRound } from './pairings.js';
+import { screenEditRound, screenFoursomes } from './pairings.js';
 import { screenHistory, screenScores, screenStandings } from './scores.js';
 import { screenFeedback, screenProfile } from './profile.js';
 import { autoMergeRoster, screenOrganizers } from './organizer.js';
@@ -128,6 +128,7 @@ function route() {
   }
   switch (S.screen) {
     case 'round': return screenRound();
+    case 'foursomes': return screenFoursomes();
     case 'editRound': return screenEditRound();
     case 'courses': return screenCourses();
     case 'group': return screenGroup();

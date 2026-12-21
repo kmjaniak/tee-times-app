@@ -13,7 +13,7 @@ import { back, countdownText, go, header, navBar, render, tab } from './render.j
 import { appUrl } from './invites.js';
 import { weatherCard, wxChip } from './weather.js';
 import { infoBtn } from './help.js';
-import { approveFoursomes, copyPairings, currentGroups, foursomesSet, foursomesShared, myGroup, pairingsSection, swapBar, textPlayers, unapproveFoursomes } from './pairings.js';
+import { copyPairings, currentGroups, foursomesSet, myGroup, pairingsSection, roundStep, stepTrack, textPlayers } from './pairings.js';
 import { canScore } from './scores.js';
 import { pushKey, turnOnAlerts } from './profile.js';
 import { holeMapsButton } from './holes.js';
@@ -291,18 +291,16 @@ export function screenRound() {
   const nudge = org && st.waiting.length >= 3 ? h('div', { class: 'notice', style: 'display:flex;gap:10px;align-items:center' },
     h('div', { class: 'grow' }, st.waiting.length + ' people are on the waitlist. Book another tee time?'),
     h('button', { class: 'smallbtn', onClick: () => go('editRound', { id: r.id }) }, 'Add a tee time')) : null;
-  // The foursomes are the lede: organizers always see them (draft or approved) first, golfers once approved.
-  const showFoursomesFirst = org || (st.inRound && foursomesSet(r));
   return [header(fmtDay(r.date, { weekday: 'long', month: 'short', day: 'numeric' }), courseName(r.courseId), true, menu), h('main', null,
     status,
     nudge,
     closedNote,
+    // Same order for everyone, every time: you, weather, organizer steps, foursomes, who's coming, details.
+    weatherCard(r, myTime(r, st) || (r.teeTimes || [])[0] || '08:00'),
     org ? organizerSteps(r, st, closed) : null,
-    org ? null : weatherCard(r, myTime(r, st) || (r.teeTimes || [])[0] || '08:00'),
     // Foursomes come first once they matter to you: approved and you're in, or you're organizing past sign-ups.
-    showFoursomesFirst ? pairingsSection(r, st) : null,
-    roster(r, st, maybes, { org, uid, closed, personRow, collapseIn: showFoursomesFirst && st.playing.length > 0 }),
-    org ? weatherCard(r, myTime(r, st) || (r.teeTimes || [])[0] || '08:00') : null,
+    foursomesSet(r) ? pairingsSection(r, st) : null,
+    roster(r, st, maybes, { org, uid, closed, personRow, collapseIn: foursomesSet(r) && st.playing.length > 0 }),
     h('h2', null, 'Round details'),
     h('div', { class: 'card' },
       h('div', null, 'Tee times: ' + (r.teeTimes || []).map(fmtTime).join(', ')),
@@ -315,7 +313,7 @@ export function screenRound() {
     // Less common actions sit together at the bottom, quietest last.
     h('div', { class: 'btns', style: 'margin-top:6px' },
       leaveBtn),
-    S.pick ? swapBar(r, st) : null)];
+    null)];
 }
 
 // Who's coming, in one card: In, Maybe and Waitlist for everyone, plus No reply for organizers, who can
@@ -350,35 +348,30 @@ function roster(r, st, maybes, { org, uid, closed, personRow, collapseIn }) {
 //   2. Foursomes: check the draft (swap or shuffle), then approve it so golfers see their tee times.
 //   3. Share: send the foursomes to the group text. Changing them later brings this step back.
 function organizerSteps(r, st, closed) {
-  const set = foursomesSet(r), shared = foursomesShared(r);
-  const step = !closed && !set ? 1 : !set ? 2 : !shared ? 3 : 4;
-  const names = ['Sign-ups', 'Foursomes', 'Share'];
-  const track = h('ol', { class: 'steps' }, names.map((n, i) => h('li', { class: i + 1 < step ? 'done' : i + 1 === step ? 'now' : '', 'aria-current': i + 1 === step ? 'step' : null },
-    h('span', { class: 'num', 'aria-hidden': 'true' }, i + 1 < step ? svgIcon('M5 12.5l4.5 4.5L19 7.5') : String(i + 1)), h('span', null, n))));
+  const set = foursomesSet(r), step = roundStep(r, closed);
   const count = st.playing.length + ' of ' + st.spots + ' playing' + (st.waiting.length ? ', ' + st.waiting.length + ' waiting' : '');
+  const open = (label, cls) => h('button', { class: cls || 'linkbtn', style: cls ? null : 'text-align:center', onClick: () => go('foursomes', { id: r.id }) }, label);
   let title, text, actions;
   if (step === 1) {
     title = 'Sign-ups are open';
-    text = count + '. They close ' + fmtDeadline(r.deadline) + ". To add someone who doesn't use the app, tap + In next to their name below.";
-    actions = [h('button', { class: 'btn ghost', onClick: () => closeSignups(r) }, 'Close sign-ups now')];
+    text = count + '. They close ' + fmtDeadline(r.deadline) + ". To add someone who doesn't use the app, tap + In next to their name in Who's coming.";
+    actions = [h('button', { class: 'btn ghost', onClick: () => closeSignups(r) }, 'Close sign-ups now'), st.playing.length ? open('Preview the foursomes') : null];
   } else if (step === 2) {
-    title = 'Check the foursomes';
-    text = (closed ? 'Sign-ups are closed: ' : 'Sign-ups are still open: ') + count + '. The draft below is balanced by handicap. Swap names if you like, then approve it. Golfers can\'t see it until you do.';
-    actions = [h('button', { class: 'btn', disabled: st.playing.length ? null : true, onClick: () => approveFoursomes(r, st) }, 'Approve foursomes'),
-      closed ? h('button', { class: 'linkbtn', style: 'text-align:center', onClick: () => go('editRound', { id: r.id }) }, 'Reopen sign-ups') : null];
+    title = 'Set the foursomes';
+    text = 'Sign-ups are closed: ' + count + '. Check the draft foursomes, swap names if you like, and approve them. Golfers can\'t see them until you do.';
+    actions = [open('Check and approve foursomes', 'btn'),
+      h('button', { class: 'linkbtn', style: 'text-align:center', onClick: () => go('editRound', { id: r.id }) }, 'Reopen sign-ups')];
   } else if (step === 3) {
     title = r.pairings.sharedAt ? 'The foursomes changed' : 'Share the foursomes';
-    text = (r.pairings.sharedAt ? 'Golfers see the new foursomes in the app. ' : 'Golfers see them in the app now, and anyone with alerts on gets their tee time. ') + 'Send them to the group text too, so everyone has them.';
+    text = 'Golfers see them in the app' + (r.pairings.sharedAt ? '.' : ', and anyone with alerts on gets their tee time.') + ' Send them to the group text too, so everyone has them.';
     actions = [h('button', { class: 'btn', onClick: () => textPlayers(r, st) }, 'Share in a group text'),
-      h('div', { class: 'btns' }, h('button', { class: 'smallbtn', onClick: () => copyPairings(r, st) }, 'Copy instead'),
-        h('button', { class: 'smallbtn', onClick: () => unapproveFoursomes(r) }, 'Back to draft'))];
+      h('div', { class: 'btns' }, h('button', { class: 'smallbtn', onClick: () => copyPairings(r, st) }, 'Copy instead'), open('Edit foursomes', 'smallbtn'))];
   } else {
     title = 'All set';
     text = 'The foursomes are approved and shared. If you change them, you\'ll be asked to share again.';
-    actions = [h('div', { class: 'btns' }, h('button', { class: 'smallbtn', onClick: () => textPlayers(r, st) }, 'Share again'),
-      h('button', { class: 'smallbtn', onClick: () => unapproveFoursomes(r) }, 'Back to draft'))];
+    actions = [h('div', { class: 'btns' }, h('button', { class: 'smallbtn', onClick: () => textPlayers(r, st) }, 'Share again'), open('Edit foursomes', 'smallbtn'))];
   }
-  return [h('h2', null, 'Organizer'), h('div', { class: 'card orgsteps' }, track, h('div', { class: 'title' }, title), h('div', null, text), actions)];
+  return [h('h2', null, 'Organizer'), h('div', { class: 'card orgsteps' }, stepTrack(step), h('div', { class: 'title' }, title), h('div', null, text), actions)];
 }
 async function closeSignups(r) {
   if (!confirm('Close sign-ups now? Golfers can\'t sign up or drop out in the app after this. You can still add or remove people.')) return;

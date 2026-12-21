@@ -5,9 +5,10 @@ import {
 import { balancedGroups, computeGroups, keepPartnersTogether, partnerPairsFor } from '../logic.js';
 import {
   avatar, courseName, db, digits, fmtDay, fmtHcp, fmtTime, friendlyError, h, hcpOf, isGuest, isIOS,
-  isOrganizer, nameOf, parseDay, S, safely, svgIcon, toast
+  isClosed, isOrganizer, nameOf, parseDay, S, safely, svgIcon, toast
 } from './core.js';
-import { back, header, render } from './render.js';
+import { back, go, header, render } from './render.js';
+import { roundState } from './data.js';
 import { smsHref } from './rounds.js';
 import { infoBtn } from './help.js';
 
@@ -31,16 +32,22 @@ export function myGroup(r, st, uid = S.user.uid) {
 const millis = (t) => t ? t.toMillis() : Date.now();
 export const foursomesShared = (r) => foursomesSet(r) && 'sharedAt' in r.pairings && millis(r.pairings.sharedAt) >= millis(r.pairings.updatedAt);
 
-export function pairingsSection(r, st) {
-  const org = isOrganizer();
-  if (!st.playing.length) return org ? h('div', { class: 'muted' }, 'Foursomes fill in here as people sign up.') : null;
-  const set = foursomesSet(r);
-  if (!org && !set) return null;
+// Where a round stands for organizers: 1 sign-ups open, 2 set the foursomes, 3 share them, 4 all done.
+export const roundStep = (r, closed) => !foursomesSet(r) ? (closed ? 2 : 1) : foursomesShared(r) ? 4 : 3;
+export function stepTrack(step) {
+  const names = ['Sign-ups', 'Foursomes', 'Share'];
+  return h('ol', { class: 'steps' }, names.map((n, i) => h('li', { class: i + 1 < step ? 'done' : i + 1 === step ? 'now' : '', 'aria-current': i + 1 === step ? 'step' : null },
+    h('span', { class: 'num', 'aria-hidden': 'true' }, i + 1 < step ? svgIcon('M5 12.5l4.5 4.5L19 7.5') : String(i + 1)), h('span', null, n))));
+}
+
+// The foursomes on the round page (read-only), or on the organizers' Foursomes screen (edit: true),
+// where tapping names swaps them.
+export function pairingsSection(r, st, edit = false) {
+  const org = isOrganizer() && edit;
+  if (!st.playing.length) return edit ? h('div', { class: 'muted' }, 'Foursomes fill in here as people sign up.') : null;
   const groups = currentGroups(r, st);
-  const out = [h('h2', null, set ? 'Foursomes' : 'Foursomes (draft)', infoBtn('foursomes'))];
-  if (org) {
-    out.push(h('div', { class: 'muted small' }, (set ? '' : "Only organizers see this draft. It balances handicaps as people sign up, keeping guests and partners together. ") + 'To change it, tap a name, then another name to swap, or an open spot to move them.'));
-  }
+  const out = edit ? [] : [h('h2', null, 'Foursomes', infoBtn('foursomes'),
+    isOrganizer() ? h('button', { class: 'linkbtn', style: 'margin-left:auto;font-size:0.95rem', onClick: () => go('foursomes', { id: r.id }) }, 'Edit') : null)];
   // Your own group comes first and is outlined; the rest follow in tee-time order.
   const order = groups.map((g, gi) => gi);
   const mineAt = groups.findIndex((g) => g.players.includes(S.user.uid));
@@ -65,6 +72,30 @@ export function pairingsSection(r, st) {
   }
   if (org) out.push(h('button', { class: 'btn quiet', onClick: () => shuffle(r, st) }, 'Shuffle for a different mix'));
   return out;
+}
+
+// Organizers set the foursomes here, away from the long round page: check the draft, swap or shuffle,
+// approve, then share. The round page links here from its Organizer card and the Foursomes Edit link.
+export function screenFoursomes() {
+  const r = S.rounds.find((x) => x.id === S.params.id);
+  if (!r || !isOrganizer()) return [header('Foursomes', 'Not found', true), h('main', null, h('div', { class: 'card' }, 'This round was removed or is in the past.'))];
+  const st = roundState(r), closed = isClosed(r), set = foursomesSet(r);
+  const intro = set
+    ? h('div', { class: 'card' }, h('div', { class: 'title' }, 'Approved'),
+      h('div', null, 'Golfers see these foursomes in the app. Changes you make here show right away, and anyone with alerts on hears about their new tee time.'),
+      h('button', { class: 'btn', onClick: () => textPlayers(r, st) }, 'Share in a group text'),
+      h('div', { class: 'btns' }, h('button', { class: 'smallbtn', onClick: () => copyPairings(r, st) }, 'Copy instead'),
+        h('button', { class: 'smallbtn', onClick: () => unapproveFoursomes(r) }, 'Back to draft')))
+    : h('div', { class: 'card' }, h('div', { class: 'title' }, 'Draft'),
+      h('div', null, 'Balanced by handicap, with guests and partners kept together. Golfers can\'t see it until you approve it.'),
+      closed ? null : h('div', { class: 'muted small' }, 'Sign-ups are still open, so new sign-ups join the draft as they come in.'));
+  return [header(fmtDay(r.date, { weekday: 'long', month: 'short', day: 'numeric' }), 'Foursomes', true), h('main', null,
+    stepTrack(roundStep(r, closed)),
+    intro,
+    st.playing.length ? h('div', { class: 'muted small' }, 'To change them, tap a name, then another name to swap, or an open spot to move them.') : null,
+    pairingsSection(r, st, true),
+    set ? null : h('button', { class: 'btn', disabled: st.playing.length ? null : true, onClick: () => approveFoursomes(r, st) }, 'Approve foursomes'),
+    S.pick ? swapBar(r, st) : null)];
 }
 // While moving someone, a bar at the bottom says what's happening and offers Cancel.
 export function swapBar(r, st) {
