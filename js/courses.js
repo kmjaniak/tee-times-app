@@ -1,0 +1,275 @@
+// Courses: the list, a course page, editing, and course details from OpenGolfAPI.
+import {
+  addDoc, collection, deleteDoc, doc, updateDoc
+} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
+import {
+  db, digits, fmtDay, fmtTime, h, isIOS, isOrganizer, S, safely, svgIcon, TEE_COLOR, teeOf, toast
+} from './core.js';
+import { roundState } from './data.js';
+import { back, go, header, navBar, tab } from './render.js';
+import { newCode } from './invites.js';
+import { myTime } from './rounds.js';
+import { findHoleMaps, holeMapsButton } from './holes.js';
+
+// ---------- Course details from OpenGolfAPI ----------
+// OpenGolfAPI is a free, open database of US golf courses (OpenStreetMap data, ODbL license), no key
+// needed. When adding or editing a course, an organizer can look the course up and the app saves its
+// tees (rating, slope, yardage), par, hole-by-hole scorecard and a few facts on the course.
+const OG = 'https://api.opengolfapi.org';
+const OG_CREDIT = 'Course data © OpenStreetMap contributors (ODbL) via OpenGolfAPI';
+const ogSearch = async (q) => (await (await fetch(OG + '/v1/courses/search?q=' + encodeURIComponent(q))).json()).courses || [];
+// Keep just what the app shows, without empty values.
+function ogTrim(d) {
+  const num = (v) => (typeof v === 'number' && isFinite(v) ? v : null);
+  return {
+    id: d.id, name: d.course_name || d.club_name || '', par: num(d.par), holes: num(d.holes), yardage: num(d.yardage),
+    type: d.type || null, architect: d.architect || null, yearBuilt: num(d.year_built),
+    tees: (d.tees || []).filter((t) => t.tee_name).map((t) => ({ name: t.tee_name, color: (t.tee_color || '').toLowerCase(), gender: t.gender || '', rating: num(t.course_rating), slope: num(t.slope), par: num(t.par), yardage: num(t.yardage) })),
+    scorecard: (d.holes_data || []).map((x) => ({ n: x.number, par: num(x.par), hcp: num(x.handicap_index), yards: x.yardages || {} })),
+    facilities: Object.entries(d.facilities || {}).filter(([, v]) => v === true).map(([k]) => k.replace(/_/g, ' ')),
+  };
+}
+async function ogDetail(id) {
+  const d = await (await fetch(OG + '/api/v1/courses/' + encodeURIComponent(id))).json();
+  return { og: ogTrim(d), lat: d.lat ?? null, lng: d.lng ?? null, phone: d.phone || '', website: d.website || '', city: d.city || '', state: d.state || '' };
+}
+// The lookup box on the course form. onPick gets the saved details.
+function ogLookup(nameInput, onPick) {
+  const box = h('div', { style: 'display:flex;flex-direction:column;gap:8px' });
+  const results = h('div', { class: 'list' }); results.hidden = true;
+  const btn = h('button', { class: 'btn ghost', type: 'button', onClick: async () => {
+    const q = nameInput.value.trim();
+    if (q.length < 3) { toast('Type the course name first.'); return; }
+    btn.disabled = true; btn.textContent = 'Looking…';
+    try {
+      const list = await ogSearch(q);
+      results.replaceChildren(...(list.length ? list.slice(0, 6).map((x) => h('button', { type: 'button', class: 'row hubrow', onClick: async () => {
+        results.hidden = true;
+        try { const det = await ogDetail(x.id); onPick(det); }
+        catch (e) { console.error(e); toast("Couldn't get that course's scorecard. Try again later."); }
+      } }, h('div', { class: 'grow' }, h('div', { style: 'font-weight:600' }, x.course_name || x.name), h('div', { class: 'muted small' }, [x.city, x.state].filter(Boolean).join(', ') + (x.par ? ' · par ' + x.par : ''))))) 
+        : [h('div', { class: 'row muted small' }, 'No match in the open course database. Try a shorter name, like just "Baytowne".')]));
+      results.hidden = false;
+    } catch (e) { console.error(e); toast("The course database isn't answering right now. Try again later."); }
+    btn.disabled = false; btn.textContent = 'Get scorecard and tees';
+  } }, 'Get scorecard and tees');
+  box.append(btn, results);
+  return box;
+}
+// Looks a course up in the course database by itself (organizers' phones, once per course) and saves the
+// match when it's clearly the same course: close to its map position, or the only result in its state.
+const ogTried = new Set();
+export async function autoMatchCourse(c) {
+  if (!c?.id || c.og || ogTried.has(c.id) || !isOrganizer() || !c.name) return;
+  ogTried.add(c.id);
+  try {
+    const list = await ogSearch(c.name.replace(/\b(golf|country|club|course|resort|cc|the)\b/gi, ' ').replace(/\s+/g, ' ').trim() || c.name);
+    const st = ((c.address || '').match(/\b([A-Z]{2})\b(?:\s+\d{5})?\s*$/) || [])[1];
+    const km = (x) => c.lat == null ? Infinity : Math.hypot((x.latitude - c.lat) * 111, (x.longitude - c.lng) * 111 * Math.cos(c.lat * Math.PI / 180));
+    const near = list.filter((x) => km(x) < 3).sort((a, b) => km(a) - km(b));
+    const inState = st ? list.filter((x) => x.state === st) : [];
+    const pick = near[0] || (inState.length === 1 ? inState[0] : null) || (list.length === 1 && !st ? list[0] : null);
+    if (!pick) return;
+    const det = await ogDetail(pick.id);
+    const upd = { og: det.og };
+    if (c.lat == null && det.lat != null) Object.assign(upd, { lat: det.lat, lng: det.lng });
+    await updateDoc(doc(db, 'courses', c.id), upd);
+  } catch (e) { console.error(e); }
+}
+// The tee set that best matches a golfer's tee color (men's ratings first), if the course has tee data.
+export function teeFor(c, uid) {
+  const tees = c?.og?.tees || [];
+  const want = teeOf(uid).toLowerCase();
+  const ok = (t) => t.rating && t.slope;
+  return tees.find((t) => ok(t) && t.color === want && /^m/i.test(t.gender)) || tees.find((t) => ok(t) && t.color === want) || null;
+}
+export const yds = (n) => n == null ? '–' : n.toLocaleString('en-US');
+function courseFacts(c) {
+  const og = c.og;
+  if (!og) return null;
+  const facts = [og.holes && og.holes + ' holes', og.par && 'par ' + og.par, og.yardage && yds(og.yardage) + ' yards', og.type, og.architect && 'designed by ' + og.architect, og.yearBuilt && 'built ' + og.yearBuilt].filter(Boolean);
+  const tees = og.tees.filter((t) => t.yardage || t.rating);
+  const holes = og.scorecard.filter((x) => x.par);
+  const colors = [...new Set(holes.flatMap((x) => Object.keys(x.yards)))];
+  const mine = teeFor(c, S.user.uid)?.color || teeOf(S.user.uid).toLowerCase();
+  const col = colors.includes(mine) ? mine : colors[0];
+  return [
+    facts.length ? h('div', { class: 'card' }, h('div', null, facts.join(' · ')),
+      og.facilities.length ? h('div', { class: 'muted small' }, 'Has: ' + og.facilities.join(', ')) : null) : null,
+    tees.length ? [h('h2', null, 'Tees'), h('div', { class: 'list' }, tees.map((t) => h('div', { class: 'row' },
+      h('span', { class: 'dot', style: 'background:' + (TEE_COLOR[t.name] || TEE_COLOR[t.color.charAt(0).toUpperCase() + t.color.slice(1)] || '#ccc') }),
+      h('span', { class: 'grow', style: t.color === mine ? 'font-weight:700' : '' }, t.name + (t.gender && !/^m/i.test(t.gender) ? ' (' + t.gender.toLowerCase() + ')' : '')),
+      h('span', { class: 'muted small' }, yds(t.yardage) + ' yds' + (t.rating ? ' · ' + t.rating.toFixed(1) + ' / ' + (t.slope ?? '–') : '')))))] : null,
+    holes.length ? h('details', { class: 'everyone' }, h('summary', null, 'Scorecard' + (col ? ' (' + col + ' tees)' : '')),
+      h('div', { class: 'list' }, holes.map((x) => h('div', { class: 'row', style: 'min-height:40px;padding:8px 14px' },
+        h('b', { style: 'width:28px' }, x.n), h('span', { class: 'grow' }, 'Par ' + x.par + (x.hcp ? ' · hcp ' + x.hcp : '')), h('span', { class: 'muted small' }, col && x.yards[col] ? x.yards[col] + ' yds' : ''))))) : null,
+    h('div', { class: 'muted small' }, OG_CREDIT + '. Community data, so it may be incomplete.')];
+}
+
+// ---------- Courses ----------
+export function screenCourses() {
+  const list = Object.values(S.courses).sort((a, b) => a.name.localeCompare(b.name));
+  return [header('Where we play', 'Courses'), h('main', null,
+    list.length ? h('div', { class: 'list' }, list.map((c) => h('button', { class: 'row', style: 'width:100%;background:none;border-left:0;border-right:0;border-bottom:0;text-align:left', onClick: () => go('course', { id: c.id }) },
+      h('div', { class: 'grow' }, h('div', { class: 'title' }, c.name), c.address ? h('div', { class: 'muted small' }, c.address) : null),
+      svgIcon('M9 6l6 6-6 6'))))
+      : h('div', { class: 'card' }, h('div', { class: 'muted' }, isOrganizer() ? 'Add the courses your group plays.' : 'No courses added yet.')),
+    isOrganizer() ? h('button', { class: 'btn dashed', onClick: () => go('editCourse', {}) }, '+ Add a course') : null), navBar('courses')];
+}
+export function screenCourse() {
+  const c = S.courses[S.params.id];
+  if (!c) return [header('Course', 'Not found', true), h('main', null)];
+  const mapUrl = (isIOS() ? 'https://maps.apple.com/?q=' : 'https://www.google.com/maps/search/?api=1&query=') + encodeURIComponent(c.address || c.name);
+  const site = c.website && /^https?:\/\//i.test(c.website) ? c.website : (c.website ? 'https://' + c.website : '');
+  if (!c.og) setTimeout(() => autoMatchCourse(c), 0);
+  return [header('Course', c.name, true), h('main', null,
+    h('div', { class: 'card' },
+      c.address ? h('div', null, c.address) : null,
+      c.phone ? h('div', { class: 'muted' }, c.phone) : null,
+      c.notes ? h('div', { style: 'white-space:pre-line' }, c.notes) : null),
+    courseFacts(c),
+    h('div', { class: 'btns' },
+      h('a', { class: 'btn ghost', style: 'display:flex;align-items:center;justify-content:center;text-decoration:none', href: mapUrl, target: '_blank', rel: 'noopener' }, 'Directions'),
+      c.phone ? h('a', { class: 'btn ghost', style: 'display:flex;align-items:center;justify-content:center;text-decoration:none', href: 'tel:' + digits(c.phone) }, 'Call') : null,
+      site ? h('a', { class: 'btn ghost', style: 'display:flex;align-items:center;justify-content:center;text-decoration:none', href: site, target: '_blank', rel: 'noopener' }, 'Website') : null),
+    holeMapsButton(c.id),
+    upcomingAt(c.id),
+    isOrganizer() ? h('div', { class: 'card' },
+      h('div', { class: 'title' }, 'Hole maps'),
+      h('div', { class: 'muted small' }, S.maps[c.id] ? S.maps[c.id].holes.length + ' holes from OpenStreetMap. Refresh to pick up changes people have made there.'
+        : S.maps[c.id] === null ? 'Look this course up in OpenStreetMap. If volunteers have mapped its holes, everyone gets a map of each one.' : 'Checking…'),
+      h('button', { class: 'smallbtn', style: 'align-self:flex-start', disabled: !!S.mapBusy[c.id] || S.maps[c.id] === undefined, onClick: () => findHoleMaps(c) },
+        S.mapBusy[c.id] ? 'Looking…' : S.maps[c.id] ? 'Refresh hole maps' : 'Find hole maps')) : null,
+    isOrganizer() ? h('button', { class: 'btn quiet', onClick: () => go('editCourse', { id: c.id }) }, 'Edit course') : null)];
+}
+function upcomingAt(courseId) {
+  const list = S.rounds.filter((r) => r.courseId === courseId);
+  if (!list.length) return h('div', { class: 'muted small' }, 'No upcoming rounds here.');
+  return [h('h2', null, 'Upcoming rounds here'), h('div', { class: 'list' }, list.map((r) => {
+    const st = roundState(r);
+    const t = st.inRound ? myTime(r, st) : null;
+    return h('button', { class: 'row hubrow', onClick: () => go('round', { id: r.id }) },
+      h('div', { class: 'grow' }, h('div', { style: 'font-weight:600' }, fmtDay(r.date, { weekday: 'long', month: 'short', day: 'numeric' })),
+        h('div', { class: 'muted small' }, st.inRound ? "You're in" + (t ? ' · ' + fmtTime(t) : '') : st.onWait ? "You're on the waitlist" : st.playing.length + ' of ' + st.spots + ' playing')),
+      svgIcon('M9 6l6 6-6 6'));
+  }))];
+}
+export function screenEditCourse() {
+  const c = S.params.id ? S.courses[S.params.id] : null;
+  const f = (ph, v, type) => h('input', { placeholder: ph, value: v || '', type: type || 'text' });
+  const name = f(S.settings?.placesKey ? 'Start typing to search Google' : 'Oak Ridge Country Club', c?.name), address = f('Street, city', c?.address), phone = f('Pro shop phone', c?.phone, 'tel'), website = f('Website', c?.website, 'url');
+  const notes = h('textarea', { placeholder: 'Green fees, cart rules, dress code' }, c?.notes || '');
+  const geo = { lat: c?.lat ?? null, lng: c?.lng ?? null, address: c?.address || '' }; // map position, for the weather
+  let og = c?.og || null;
+  const ogNote = h('div', { class: 'muted small' });
+  const drawOg = () => {
+    ogNote.textContent = og ? 'Scorecard and tees saved from the open course database: ' + og.name + (og.tees.length ? ' (' + og.tees.length + ' tees)' : '') + '.' : '';
+  };
+  const err = h('div', { class: 'err' });
+  drawOg();
+  return [header(c ? 'Edit course' : 'New course', c ? c.name : 'Add a course', true), h('main', null,
+    h('div', { class: 'card' },
+      h('label', null, 'Name', name), S.settings?.placesKey ? courseSearch(name, { name, address, phone, website, geo }) : null, h('label', null, 'Address', address), h('label', null, 'Phone', phone), h('label', null, 'Website', website), h('label', null, 'Notes', notes),
+      ogLookup(name, (det) => {
+        og = det.og;
+        if (!phone.value && det.phone) phone.value = det.phone;
+        if (!website.value && det.website) website.value = det.website;
+        if (!address.value && det.city) address.value = [det.city, det.state].filter(Boolean).join(', ');
+        if (geo.lat == null && det.lat != null) Object.assign(geo, { lat: det.lat, lng: det.lng, address: address.value });
+        drawOg();
+        toast('Got the scorecard' + (og.tees.length ? ' and ' + og.tees.length + ' tees' : '') + '. Tap Save course to keep it.');
+      }),
+      ogNote,
+
+      err,
+      h('button', { class: 'btn', onClick: () => {
+        if (!name.value.trim()) { err.textContent = 'Give the course a name.'; return; }
+        const moved = address.value.trim() !== geo.address; // typed a new address by hand: look the position up again later
+        const data = { name: name.value.trim(), address: address.value.trim(), phone: phone.value.trim(), website: website.value.trim(), notes: notes.value.trim(),
+          lat: moved ? null : geo.lat, lng: moved ? null : geo.lng, og };
+        safely(async () => {
+          let id = c?.id;
+          if (c) await updateDoc(doc(db, 'courses', c.id), data); else id = (await addDoc(collection(db, 'courses'), data)).id;
+          if (!data.og) autoMatchCourse({ id, ...data });
+          if (!S.maps[id]) findHoleMaps({ id, ...data }, true);
+          back();
+        }, 'Course saved.');
+      } }, 'Save course'),
+      c ? h('button', { class: 'btn danger', onClick: () => { if (confirm('Delete ' + c.name + '?')) safely(async () => { await deleteDoc(doc(db, 'courses', c.id)); tab('courses'); }, 'Course deleted.'); } }, 'Delete course') : null))];
+}
+
+// Course search: suggestions from Google Places as you type a name; picking one fills in the details.
+// The key is pasted by an organizer in Organizer tools (kept in the database, not in the code), and only
+// works from this site. Google bills per request, so searches wait for a pause in typing and need 3+ letters.
+const PLACES = 'https://places.googleapis.com/v1/';
+function courseSearch(input, fields) {
+  const box = h('div', { class: 'list', style: 'margin-top:-6px' });
+  box.hidden = true;
+  let timer = 0, seq = 0, session = newCode(), picked = false;
+  const placesFetch = async (path, opts = {}) => {
+    const r = await fetch(PLACES + path, { ...opts, headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': S.settings.placesKey, ...(opts.headers || {}) } });
+    if (!r.ok) throw new Error('places ' + r.status);
+    return r.json();
+  };
+  const show = (rows) => { box.replaceChildren(...rows); box.hidden = !rows.length; };
+  const pick = async (p) => {
+    show([]); picked = true; input.value = p.structuredFormat?.mainText?.text || p.text?.text || input.value;
+    try {
+      const d = await placesFetch('places/' + encodeURIComponent(p.placeId) + '?sessionToken=' + session, { headers: { 'X-Goog-FieldMask': 'displayName,formattedAddress,nationalPhoneNumber,websiteUri,location' } });
+      if (d.displayName?.text) fields.name.value = d.displayName.text;
+      if (d.formattedAddress) fields.address.value = d.formattedAddress.replace(/, (USA|United States)$/, '');
+      if (d.nationalPhoneNumber) fields.phone.value = d.nationalPhoneNumber;
+      if (d.websiteUri) fields.website.value = d.websiteUri;
+      if (d.location && fields.geo) Object.assign(fields.geo, { lat: d.location.latitude, lng: d.location.longitude, address: fields.address.value });
+      toast('Filled in from Google. Check it over, then tap Save course.');
+    } catch (e) { console.error(e); toast("Couldn't get that course's details. You can type them in."); }
+    session = newCode(); // a new search session after each pick
+  };
+  input.addEventListener('input', () => {
+    clearTimeout(timer); picked = false;
+    const q = input.value.trim();
+    if (q.length < 3) { show([]); return; }
+    timer = setTimeout(async () => {
+      const mine = ++seq;
+      try {
+        const res = await placesFetch('places:autocomplete', { method: 'POST', body: JSON.stringify({ input: q, includedRegionCodes: ['us'], sessionToken: session }) });
+        if (mine !== seq || picked) return;
+        // Any matching place (many country clubs aren't filed as golf courses), golf-related ones first.
+        const golfy = (p) => (p.types || []).some((t) => /golf|country_club|sports_club/.test(t)) || /golf|country club|\bcc\b|links/i.test(p.text?.text || '');
+        const list = (res.suggestions || []).map((x) => x.placePrediction).filter(Boolean)
+          .sort((a, b) => golfy(b) - golfy(a)).slice(0, 5);
+        show(list.map((p) => h('button', { type: 'button', class: 'row', style: 'width:100%;background:none;border-left:0;border-right:0;border-bottom:0;text-align:left', onClick: () => pick(p) },
+          h('div', { class: 'grow' }, h('div', { style: 'font-weight:600' }, p.structuredFormat?.mainText?.text || p.text?.text || ''),
+            p.structuredFormat?.secondaryText?.text ? h('div', { class: 'muted small' }, p.structuredFormat.secondaryText.text) : null))));
+      } catch (e) {
+        console.error(e);
+        if (mine === seq) show([h('div', { class: 'row muted small' }, "Course search isn't working right now (it may have hit today's limit). Type the details in instead.")]);
+      }
+    }, 400);
+  });
+  return box;
+}
+// Satellite photos for hole maps come from Mapbox. Its public key (starts with pk.) is safe to keep in the
+// database; it should be limited to this site in the Mapbox account.
+export function mapboxKeyCard() {
+  const key = h('input', { autocomplete: 'off', placeholder: 'pk.…', value: S.settings.mapboxKey || '' });
+  const err = h('div', { class: 'err' });
+  return [h('h2', null, 'Satellite hole maps'),
+    h('div', { class: 'card' },
+      h('div', { class: 'muted small' }, 'Paste a Mapbox public token (it starts with pk.) to show hole maps on satellite photos with zoom and GPS yardage. Without one, holes are drawn as simple maps.'),
+      h('label', null, 'Mapbox token', key), err,
+      h('button', { class: 'btn ghost', onClick: () => {
+        const v = key.value.trim();
+        if (v && !/^pk\.[A-Za-z0-9._-]{20,300}$/.test(v)) { err.textContent = 'That doesn\'t look like a public token. It should start with pk.'; return; }
+        err.textContent = '';
+        safely(() => updateDoc(doc(db, 'settings', 'app'), { mapboxKey: v }), v ? 'Saved. Open any hole map to see it.' : 'Satellite maps turned off.');
+      } }, 'Save token'))];
+}
+export function placesKeyCard() {
+  const key = h('input', { autocomplete: 'off', placeholder: 'Paste the Google API key', value: S.settings.placesKey || '' });
+  return [h('h2', null, 'Course search'),
+    h('div', { class: 'card' },
+      h('div', { class: 'muted small' }, 'With a Google Places API key, typing a course name when adding a course suggests matches and fills in the address, phone and website.'),
+      h('label', null, 'Google API key', key),
+      h('button', { class: 'btn ghost', onClick: () => safely(() => updateDoc(doc(db, 'settings', 'app'), { placesKey: key.value.trim() }), key.value.trim() ? 'Saved. Try it under Courses › Add a course.' : 'Course search turned off.') }, 'Save key'))];
+}

@@ -1,0 +1,186 @@
+// Shared setup: Firebase, the DOM helper, app state and small helpers used by every screen.
+import { firebaseConfig } from '../config.js';
+import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js';
+import { getAuth } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
+import { getFirestore } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
+
+// ---------- Setup check ----------
+export const app = document.getElementById('app');
+if (!firebaseConfig.apiKey || firebaseConfig.apiKey.includes('PASTE')) {
+  app.replaceChildren(h('main', null,
+    h('div', { class: 'brand' }, h('img', { src: 'icons/icon-192.png', alt: '' }), h('h1', null, 'Almost there')),
+    h('div', { class: 'card' }, h('div', null, 'This app is not connected to Firebase yet. Open config.js and paste your Firebase settings (Step 3 in the setup guide).'))));
+  throw new Error('Firebase config missing');
+}
+
+const fb = initializeApp(firebaseConfig);
+export const auth = getAuth(fb);
+export const db = getFirestore(fb);
+
+// Invite links look like ...?invite=CODE. Keep the code until this person signs up, then tidy the address bar.
+{
+  const code = new URLSearchParams(location.search).get('invite');
+  if (code && /^[A-Za-z0-9_-]{16,64}$/.test(code)) localStorage.setItem('inviteCode', code);
+  if (code) history.replaceState(null, '', location.pathname);
+}
+export const inviteCode = () => localStorage.getItem('inviteCode');
+
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+
+// ---------- Tiny DOM helper (never uses innerHTML, so names can't inject code) ----------
+export function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  if (props) for (const [k, v] of Object.entries(props)) {
+    if (v == null || v === false) continue;
+    if (k === 'class') el.className = v;
+    else if (k === 'style') el.style.cssText = v;
+    else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
+    else if (k === 'value') el.value = v;
+    else el.setAttribute(k, v === true ? '' : v);
+  }
+  for (const kid of kids.flat(Infinity)) {
+    if (kid == null || kid === false) continue;
+    el.append(kid instanceof Node ? kid : String(kid));
+  }
+  return el;
+}
+export const svgIcon = (d, cls) => {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  if (cls) s.setAttribute('class', cls);
+  s.setAttribute('width', '18'); s.setAttribute('height', '18'); s.setAttribute('viewBox', '0 0 24 24');
+  s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor'); s.setAttribute('stroke-width', '2');
+  s.setAttribute('stroke-linecap', 'round'); s.setAttribute('stroke-linejoin', 'round');
+  s.setAttribute('aria-hidden', 'true');
+  const p = document.createElementNS('http://www.w3.org/2000/svg', 'path'); p.setAttribute('d', d); s.append(p);
+  return s;
+};
+
+// ---------- State ----------
+export const TEES = ['Black', 'Blue', 'White', 'Gold', 'Red'];
+export const TEE_COLOR = { Black: '#1B1B1B', Blue: '#2B5FAA', White: '#FFFFFF', Gold: '#C9A227', Red: '#B3261E' };
+export const S = {
+  user: null, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], signups: {}, maybes: {}, scores: {}, standings: null, guests: {}, past: null, gate: {}, requests: [], myRequest: undefined, invites: [], linkInvites: [], feedback: [], myInvite: undefined, claiming: false,
+  screen: 'rounds', params: {}, history: [], pick: null, installPrompt: null,
+  maps: {}, mapLoading: {}, mapBusy: {}, mine: {}, mineLoading: {}, satState: {},
+  gps: { watch: null, on: false, pos: null, listeners: new Set() }
+};
+const FORM_SCREENS = new Set(['scores', 'feedback', 'editGolfer', 'profile', 'editRound', 'editCourse', 'setup', 'guest', 'pending', 'hole']);
+// Organizer tools pages with text boxes are protected too; the menu, requests and golfer list update live.
+export const isFormScreen = () => FORM_SCREENS.has(S.screen) || (S.screen === 'organizers' && ['invites', 'organizers', 'settings'].includes(S.params.section));
+
+window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.installPrompt = e; });
+
+// ---------- Helpers ----------
+export const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+export const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+export const me = () => S.members[S.user?.uid];
+// Listed as an organizer by email. The powers also need that email confirmed (the database rules check both).
+export const listedOrganizer = () => !!(S.user && S.settings && (S.settings.organizers || []).includes((S.user.email || '').toLowerCase()));
+export const isOrganizer = () => listedOrganizer() && !!S.user.emailVerified;
+// Guests are sign-ups whose id starts with "guest_"; their name and handicap live on the sign-up itself.
+export const isGuest = (uid) => String(uid).startsWith('guest_');
+// Golfers an organizer added by hand (no login yet) have ids starting with "m_".
+export const isRoster = (uid) => String(uid).startsWith('m_');
+export const nameOf = (uid) => S.members[uid]?.name || S.guests[uid]?.name || 'Someone';
+export const firstOf = (uid) => nameOf(uid).split(' ')[0];
+export const hcpRaw = (uid) => (isGuest(uid) ? S.guests[uid]?.handicap : S.members[uid]?.handicap) ?? '';
+export const hcpOf = (uid) => { const v = parseFloat(hcpRaw(uid)); return isNaN(v) ? 20 : v; };
+// Handicaps always show with one decimal (14.0, 9.5), or a dash when nobody entered one.
+const fmtNum = (v) => { const n = parseFloat(v); return isNaN(n) ? '–' : n.toFixed(1); };
+export const fmtHcp = (uid) => fmtNum(hcpRaw(uid));
+export const initialsOf = (uid) => nameOf(uid).split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
+// Soft background + darker text pairs, so each golfer's initials get their own steady color.
+const AVATAR_COLORS = [['#DCEBE0', '#1F5A3E'], ['#E8E1F2', '#4F3B7A'], ['#FCE6D4', '#8A4512'], ['#DDE9F6', '#234E7A'], ['#F6DEDF', '#8A2C33'], ['#EFE7CF', '#6B5410'], ['#D9EEEC', '#1D5E58']];
+// Up to four faces in an overlapping row, then "+N".
+export const faces = (uids) => h('span', { class: 'faces', 'aria-hidden': 'true' }, uids.slice(0, 4).map((u) => avatar(u, 'sm')), uids.length > 4 ? h('span', { class: 'avatar sm more' }, '+' + (uids.length - 4)) : null);
+// A member's photo, or their initials in a circle. Photos are small JPEG thumbnails stored on the member's profile.
+export function avatar(uid, size) {
+  const cls = 'avatar' + (size ? ' ' + size : '');
+  const photo = S.members[uid]?.photo;
+  if (photo) return h('img', { class: cls, src: photo, alt: '' });
+  const [bg, fg] = AVATAR_COLORS[[...String(uid)].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7) % AVATAR_COLORS.length];
+  return h('span', { class: cls, style: 'background:' + bg + ';color:' + fg, 'aria-hidden': 'true' }, initialsOf(uid));
+}
+// Shrink a picked photo to a 160x160 center-cropped JPEG (about 10 KB) so it fits on the profile for free.
+export function shrinkPhoto(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const n = 160, c = document.createElement('canvas'); c.width = n; c.height = n;
+      const side = Math.min(img.naturalWidth, img.naturalHeight);
+      c.getContext('2d').drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, n, n);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL('image/jpeg', 0.8));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Couldn't read that photo. Try a different one.")); };
+    img.src = url;
+  });
+}
+export const teeOf = (uid) => S.members[uid]?.tee || S.guests[uid]?.tee || 'White';
+export const todayStr = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+export const parseDay = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+export const fmtDay = (s, opts) => parseDay(s).toLocaleDateString('en-US', opts || { weekday: 'short', month: 'short', day: 'numeric' });
+// One time style everywhere: "8:20 am", "6:00 pm".
+export const fmtTime = (t) => { const [hh, mm] = t.split(':').map(Number); const ap = hh >= 12 ? 'pm' : 'am'; return ((hh + 11) % 12 + 1) + ':' + String(mm).padStart(2, '0') + ' ' + ap; };
+const fmtClock = (d) => fmtTime(d.getHours() + ':' + d.getMinutes());
+// "Monday at 6:00 pm (in 2 days)". Dates more than a week away also get the month and day.
+export function fmtDeadline(ts) {
+  if (!ts) return '';
+  const d = ts.toDate(), now = new Date();
+  const midnight = (x) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const days = Math.round((midnight(d) - midnight(now)) / 864e5);
+  const day = days === 0 ? 'today' : days === 1 ? 'tomorrow' : days === -1 ? 'yesterday'
+    : d.toLocaleDateString('en-US', Math.abs(days) < 7 ? { weekday: 'long' } : { weekday: 'long', month: 'short', day: 'numeric' });
+  let when = day + ' at ' + fmtClock(d);
+  if (d > now) {
+    const hrs = (d - now) / 36e5;
+    const rel = hrs < 1 ? 'in ' + Math.max(1, Math.round(hrs * 60)) + ' min' : hrs < 24 ? 'in ' + Math.round(hrs) + (Math.round(hrs) === 1 ? ' hour' : ' hours') : days >= 2 ? 'in ' + days + ' days' : '';
+    if (rel) when += ' (' + rel + ')';
+  }
+  return when;
+}
+export const isClosed = (r) => r.deadline && r.deadline.toDate() <= new Date();
+export const courseName = (id) => S.courses[id]?.name || 'Course TBD';
+export const digits = (p) => (p || '').replace(/[^\d+]/g, '');
+
+// Messages stay up long enough to read (longer ones longer), and a tap anywhere on them closes them.
+// An optional action button (like Undo) runs once and closes the message.
+export function toast(msg, action) {
+  const t = document.getElementById('toast');
+  const hide = () => { t.style.display = 'none'; clearTimeout(toast._t); };
+  t.replaceChildren(h('span', { class: 'msg' }, msg));
+  if (action) t.append(h('button', { onClick: (e) => { e.stopPropagation(); hide(); action.run(); } }, action.label));
+  t.onclick = hide;
+  t.style.display = 'flex';
+  clearTimeout(toast._t); toast._t = setTimeout(hide, Math.min(10000, Math.max(5500, msg.length * 70)) + (action ? 3000 : 0));
+}
+// A simple menu that slides up from the bottom. items: [{ label, run, cls }] or null for a gap.
+export function sheet(title, items) {
+  const close = () => bg.remove();
+  const bg = h('div', { class: 'sheet-bg', onClick: (e) => { if (e.target === bg) close(); } },
+    h('div', { class: 'sheet', role: 'dialog', 'aria-label': title },
+      h('div', { class: 'title' }, title),
+      items.map((it) => it ? h('button', { class: 'btn ' + (it.cls || 'ghost'), onClick: () => { close(); it.run(); } }, it.label) : h('div', { style: 'height:10px' })),
+      h('button', { class: 'btn quiet', onClick: close }, 'Cancel')));
+  document.body.append(bg);
+}
+export async function safely(fn, okMsg) {
+  try { await fn(); if (okMsg) toast(okMsg); }
+  catch (e) { console.error(e); toast(friendlyError(e)); }
+}
+export function friendlyError(e) {
+  const c = e?.code || '';
+  if (c.includes('permission-denied')) return "That isn't allowed. Sign-ups may be closed, or only organizers can do this.";
+  if (c.includes('wrong-password') || c.includes('invalid-credential')) return 'That email and password don\'t match.';
+  if (c.includes('user-not-found')) return 'No account with that email. Tap "Create account".';
+  if (c.includes('email-already-in-use')) return 'That email already has an account. Tap "Sign in" instead.';
+  if (c.includes('weak-password')) return 'Use a password with at least 6 characters.';
+  if (c.includes('invalid-email')) return 'That email doesn\'t look right.';
+  if (c.includes('operation-not-allowed')) return "Email sign-in links aren't turned on yet. Use a password for now.";
+  if (c.includes('invalid-action-code') || c.includes('expired-action-code')) return 'That sign-in link expired or was already used. Send yourself a new one.';
+  if (c.includes('network')) return 'No connection. Try again in a moment.';
+  return 'Something went wrong. Please try again.';
+}
+// Hidden for now: the Apple Calendar button doesn't work from the Home Screen app on iPhone.
+export const SHOW_CALENDAR = false;

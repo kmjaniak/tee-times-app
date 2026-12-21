@@ -14,7 +14,9 @@ A golf group app: who's playing, where, and with whom. Plain JavaScript with no 
 
 ## Files
 
-- `index.html`, `app.js`: the app's screens (all styles live in `index.html`)
+- `index.html`: the page and all of the app's styles
+- `app.js`: the starting point; it loads the files in `js/`
+- `js/`: the app's code, one file per area: `core.js` (Firebase, the DOM helper, shared state and helpers), `data.js` (live data), `render.js` (routing, header, tab bar), and `signin`, `invites`, `rounds`, `pairings`, `courses`, `weather`, `scores`, `profile`, `organizer`, `group`, `holes`, `satellite` and `help`
 - `logic.js`: sign-up/waitlist order and handicap-balanced foursomes, kept separate so the app and the alerts job can share it
 - `config.js`: Firebase web settings (not secret; they ship to every phone)
 - `firestore.rules`: database rules

@@ -1,0 +1,117 @@
+// Drawing the current screen: routing, the header and the tab bar.
+import { app, h, isFormScreen, isOrganizer, me, S, svgIcon } from './core.js';
+import { screenAuth, screenInstall, screenLinkEmail, screenSetup } from './signin.js';
+import { screenPending } from './invites.js';
+import { screenGuest, screenRound, screenRounds } from './rounds.js';
+import { screenCourse, screenCourses, screenEditCourse } from './courses.js';
+import { screenHelp } from './help.js';
+import { screenEditRound } from './pairings.js';
+import { screenHistory, screenScores, screenStandings } from './scores.js';
+import { screenFeedback, screenProfile } from './profile.js';
+import { autoMergeRoster, screenOrganizers } from './organizer.js';
+import { screenEditGolfer, screenGroup } from './group.js';
+import { screenHole } from './holes.js';
+import { stopGps } from './satellite.js';
+
+// Tapping a phone alert opens ...?round=ID, which goes straight to that round once everything has loaded.
+let openRound = new URLSearchParams(location.search).get('round');
+if (openRound) history.replaceState(null, '', location.pathname);
+
+export function go(screen, params = {}) {
+  S.history.push({ screen: S.screen, params: S.params });
+  S.screen = screen; S.params = params; S.pick = null;
+  render(true); window.scrollTo(0, 0);
+}
+export function back() {
+  const prev = S.history.pop() || { screen: 'rounds', params: {} };
+  S.screen = prev.screen; S.params = prev.params; S.pick = null;
+  render(true); window.scrollTo(0, 0);
+}
+export function tab(screen) { S.history = []; S.screen = screen; S.params = {}; S.pick = null; render(true); window.scrollTo(0, 0); }
+
+// ---------- Render ----------
+let lastScreenKey = '';
+// "Tees off in 2 days, 4 hours": counted from the round's date and tee time, refreshed every 30 seconds.
+export function countdownText(date, time) {
+  const [y, m, d] = date.split('-').map(Number), [hh, mm] = (time || '08:00').split(':').map(Number);
+  const mins = Math.round((new Date(y, m - 1, d, hh, mm) - Date.now()) / 60000);
+  if (mins <= 0) return mins > -300 ? 'On the course now' : '';
+  const days = Math.floor(mins / 1440), hrs = Math.floor((mins % 1440) / 60), min = mins % 60;
+  const part = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+  return 'Tees off in ' + (days ? part(days, 'day') + (hrs ? ', ' + part(hrs, 'hour') : '') : hrs ? part(hrs, 'hour') + (min ? ', ' + part(min, 'minute') : '') : part(min, 'minute'));
+}
+function tickCountdowns() { document.querySelectorAll('[data-countdown]').forEach((el) => { const [d, t] = el.dataset.countdown.split(' '); el.textContent = countdownText(d, t); }); }
+setInterval(tickCountdowns, 30000);
+export function render(force) {
+  if (!force && isFormScreen()) return; // don't wipe what someone is typing
+  const view = route();
+  if (S.screen !== 'hole' && S.gps.watch != null) stopGps();
+  app.replaceChildren(...view.flat(Infinity).filter(Boolean));
+  // Slide the cards in when you move to another screen, but not when the same screen refreshes with new data.
+  const key = S.screen + '|' + (S.params?.id || S.params?.section || S.params?.topic || '');
+  if (key !== lastScreenKey) { lastScreenKey = key; app.querySelector('main')?.classList.add('enter'); }
+  tickCountdowns();
+  setTimeout(autoMergeRoster, 0);
+}
+
+function route() {
+  if (!S.user && S.linkSignIn === 'working') return [h('div', { class: 'center' }, 'Signing you in…')];
+  if (!S.user && S.linkSignIn === 'needEmail') return screenLinkEmail();
+  if (!S.user) return screenAuth();
+  if (!S.gate.started) {
+    const g = S.gate;
+    if (g.access === undefined || g.self === undefined || (S.settings === undefined && !g.settingsDenied) || S.myRequest === undefined || S.myInvite === undefined) return [h('div', { class: 'center' }, 'Loading…')];
+    if (S.settings === null) { S.screen = 'setup'; return screenSetup(); }
+    S.screen = 'pending'; return screenPending();
+  }
+  if (S.settings === undefined || !S.membersLoaded) return [h('div', { class: 'center' }, 'Loading…')];
+  if (S.settings === null) { S.screen = 'setup'; return screenSetup(); }
+  if (!me() && S.screen !== 'install') { S.screen = 'profile'; return screenProfile(true); }
+  if (openRound && S.roundsLoaded) {
+    if (S.rounds.some((x) => x.id === openRound)) { S.history = [{ screen: 'rounds', params: {} }]; S.screen = 'round'; S.params = { id: openRound }; }
+    openRound = null;
+  }
+  switch (S.screen) {
+    case 'round': return screenRound();
+    case 'editRound': return screenEditRound();
+    case 'courses': return screenCourses();
+    case 'group': return screenGroup();
+    case 'course': return screenCourse();
+    case 'editCourse': return screenEditCourse();
+    case 'profile': return screenProfile(false);
+    case 'organizers': return screenOrganizers();
+    case 'guest': return screenGuest();
+    case 'editGolfer': return screenEditGolfer();
+    case 'pending': return screenRounds();
+    case 'install': return screenInstall();
+    case 'history': return screenHistory();
+    case 'feedback': return screenFeedback();
+    case 'help': return screenHelp();
+    case 'scores': return screenScores();
+    case 'standings': return screenStandings();
+    case 'hole': return screenHole();
+    default: return screenRounds();
+  }
+}
+
+export function header(kicker, title, withBack, right, cls) {
+  return h('header', cls ? { class: cls } : null,
+    withBack ? h('button', { class: 'iconbtn', 'aria-label': 'Back', onClick: back }, svgIcon('M15 6l-6 6 6 6')) : null,
+    h('div', { class: 'titles' }, h('div', { class: 'kicker' }, kicker), h('h1', null, title)), right || null);
+}
+// Organizers see a red count on the Profile tab while someone is waiting to be approved or there's new feedback.
+export function navBar(active) {
+  const pending = isOrganizer() ? S.requests.length + S.feedback.filter((f) => !f.done).length : 0;
+  const icons = { rounds: 'M6 21V4M6 4h11l-2.5 4L17 12H6', courses: 'M12 21s-7-6.2-7-11a7 7 0 0114 0c0 4.8-7 11-7 11zM12 12.5a2.5 2.5 0 100-5 2.5 2.5 0 000 5z', profile: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4.5 21a7.5 7.5 0 0115 0', group: 'M16 20v-1.5a3.5 3.5 0 00-3.5-3.5h-5A3.5 3.5 0 004 18.5V20M10 11.5a3.25 3.25 0 100-6.5 3.25 3.25 0 000 6.5zM20 20v-1.5a3.5 3.5 0 00-2.6-3.38M15.5 5.13a3.25 3.25 0 010 6.24' };
+  const item = (key, label) => h('button', { class: active === key ? 'on' : '', onClick: () => tab(key), 'aria-current': active === key ? 'page' : null },
+    h('span', { class: 'ind' }, svgIcon(icons[key])), label,
+    key === 'profile' && pending ? h('span', { class: 'count', 'aria-label': pending + ' need your attention' }, pending) : null);
+  return h('nav', null, h('div', { class: 'inner' }, item('rounds', 'Rounds'), item('courses', 'Courses'), item('group', 'Group'), item('profile', 'Profile')));
+}
+
+// Emails from Firebase (password reset, confirm email) get a "Continue" button back to this app.
+// If Firebase refuses the return address (site not on its allowed list), send the email without it.
+export async function sendWithReturn(send) {
+  try { await send({ url: location.origin + location.pathname }); }
+  catch (e) { if (/continue-uri|unauthorized-domain|invalid-continue/i.test(e?.code || '')) await send(undefined); else throw e; }
+}

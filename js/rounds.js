@@ -1,0 +1,438 @@
+// The rounds list, a round, signing up, guests and adding to calendar.
+import {
+  collection, deleteDoc, deleteField, doc, getDocs, limit, orderBy, query, serverTimestamp, setDoc, updateDoc,
+  where, writeBatch
+} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
+import {
+  avatar, courseName, db, digits, faces, firstOf, fmtDay, fmtDeadline, fmtHcp, fmtTime, h, isClosed, isGuest,
+  isIOS, isOrganizer, isStandalone, me, nameOf, parseDay, S, safely, sheet, SHOW_CALENDAR, shrinkPhoto,
+  svgIcon, TEE_COLOR, teeOf, TEES, toast, todayStr
+} from './core.js';
+import { roundState } from './data.js';
+import { back, countdownText, go, header, navBar, render, tab } from './render.js';
+import { appUrl } from './invites.js';
+import { weatherCard, wxChip } from './weather.js';
+import { infoBtn } from './help.js';
+import { currentGroups, pairingsSection, swapBar, textPlayers } from './pairings.js';
+import { canScore } from './scores.js';
+import { pushKey, turnOnAlerts } from './profile.js';
+import { holeMapsButton } from './holes.js';
+
+// ---------- Rounds ----------
+// "What changed since you last looked": compares each round with what this phone saw last time.
+// No server needed; it's worked out when the app opens. Stored per golfer on this phone only.
+const seenKey = () => 'seen:' + S.user.uid;
+function roundSnapshot() {
+  const out = {};
+  for (const r of S.rounds) {
+    const st = roundState(r);
+    out[r.id] = { s: st.inRound ? 'in' : st.onWait ? 'wait' : 'none', t: st.inRound ? myTime(r, st) : null };
+  }
+  return out;
+}
+function allSignupsLoaded() { return S.roundsLoaded && S.rounds.every((r) => S.signups[r.id]); }
+function whatsNew() {
+  if (!allSignupsLoaded()) return [];
+  const now = roundSnapshot();
+  let seen;
+  try { seen = JSON.parse(localStorage.getItem(seenKey()) || 'null'); } catch { seen = null; }
+  if (!seen) { localStorage.setItem(seenKey(), JSON.stringify(now)); return []; } // first visit on this phone: nothing is "new"
+  const news = [];
+  for (const r of S.rounds) {
+    const a = seen[r.id], b = now[r.id];
+    const when = fmtDay(r.date) + ' at ' + courseName(r.courseId);
+    if (!a) news.push({ id: r.id, text: 'New round: ' + when + '.' });
+    else if (a.s === 'wait' && b.s === 'in') news.push({ id: r.id, text: 'Good news: you moved off the waitlist for ' + when + '. Your tee time is ' + fmtTime(b.t) + '.' });
+    else if (a.s === 'in' && b.s === 'none') news.push({ id: r.id, text: "You're no longer signed up for " + when + '.' });
+    else if (a.s === 'in' && b.s === 'in' && a.t && b.t && a.t !== b.t) news.push({ id: r.id, text: 'Your tee time for ' + when + ' changed to ' + fmtTime(b.t) + '.' });
+  }
+  return news;
+}
+function markSeen(roundId) {
+  if (!allSignupsLoaded()) return;
+  const now = roundSnapshot();
+  let seen; try { seen = JSON.parse(localStorage.getItem(seenKey()) || '{}'); } catch { seen = {}; }
+  if (roundId) seen[roundId] = now[roundId]; else seen = now;
+  localStorage.setItem(seenKey(), JSON.stringify(seen));
+}
+
+// Which tee time a golfer has, from the foursomes (null if they're not playing).
+export function myTime(r, st, uid = S.user.uid) {
+  const g = currentGroups(r, st).find((x) => x.players.includes(uid));
+  return g ? g.time : null;
+}
+const listNames = (names) => names.length <= 1 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
+
+export function screenRounds() {
+  const banner = (!isStandalone() && localStorage.getItem('hideInstall') !== '1')
+    ? h('div', { class: 'install' },
+        h('div', { class: 'grow' }, h('div', { style: 'font-weight:700' }, 'Put this app on your phone'), h('div', { class: 'small' }, 'Two taps, then it opens like any app.')),
+        h('button', { onClick: () => go('install') }, 'Show me'),
+        h('button', { class: 'x', 'aria-label': 'Hide', onClick: () => { localStorage.setItem('hideInstall', '1'); render(true); } }, '×'))
+    : null;
+  const news = whatsNew();
+  const newsBox = news.length ? h('div', { class: 'news', role: 'status' },
+    h('div', { class: 'grow' }, news.map((n) => h('div', null, n.text))),
+    h('button', { class: 'smallbtn', onClick: () => { markSeen(); render(true); } }, 'Got it')) : null;
+  const waiting = isOrganizer() && S.requests.length ? h('div', { class: 'news', style: 'background:var(--warn-bg)' },
+    h('div', { class: 'grow' }, S.requests.length === 1 ? (S.requests[0].name || 'Someone') + ' is asking to join.' : S.requests.length + ' people are asking to join.'),
+    h('button', { class: 'smallbtn', onClick: () => go('organizers', { section: 'requests' }) }, 'Review')) : null;
+  const chev = () => svgIcon('M9 6l6 6-6 6', 'chev');
+  const dateCol = (date, past) => {
+    const d = parseDay(date);
+    return h('div', { class: 'datebox' + (past ? ' past' : ''), 'aria-hidden': 'true' },
+      h('div', { class: 'm' }, d.toLocaleDateString('en-US', { month: 'short' }).toUpperCase()),
+      h('div', { class: 'n' }, d.getDate()),
+      h('div', { class: 'd' }, d.toLocaleDateString('en-US', { weekday: 'short' })));
+  };
+  const cards = S.rounds.map((r) => {
+    const st = roundState(r);
+    let status, tone = '';
+    if (st.inRound) { const t = myTime(r, st); status = "You're in" + (t ? ' · ' + fmtTime(t) : ''); }
+    else if (st.onWait) { status = "You're #" + (st.waiting.indexOf(S.user.uid) + 1) + ' on the waitlist'; tone = ' warn'; }
+    else if (isClosed(r)) { status = 'Sign-ups closed'; tone = ' closed'; }
+    else if (isMaybe(r)) status = 'You said maybe';
+    else if (st.full) { status = 'Full · ' + st.waiting.length + ' waiting'; tone = ' warn'; }
+    else { const left = st.spots - st.playing.length; status = left + (left === 1 ? ' spot' : ' spots') + ' left'; tone = ' warn'; }
+    const d = parseDay(r.date);
+    const times = r.teeTimes || [];
+    return h('button', { class: 'round', onClick: () => go('round', { id: r.id }) },
+      h('span', { class: 'sr' }, d.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' }) + '. '),
+      dateCol(r.date),
+      h('div', { style: 'flex:1;min-width:0' },
+        h('div', { class: 'title' }, courseName(r.courseId)),
+        h('div', { class: 'muted small', style: 'margin-top:2px' }, times.length + ' tee time' + (times.length === 1 ? '' : 's') + ' · ' + st.playing.length + ' of ' + st.spots + ' playing'),
+        h('div', { class: 'rstat' + tone }, status)),
+      chev());
+  });
+  // Top of the home screen: the group (and its logo), a greeting, and a white card floating over the
+  // header with your next tee time, or the next round you could sign up for, or a note that nothing is posted.
+  const mine = S.rounds.find((r) => roundState(r).inRound);
+  const next = mine || S.rounds[0];
+  let nextCard;
+  if (next) {
+    const st = roundState(next), t = mine ? myTime(next, st) : (next.teeTimes || [])[0], d = parseDay(next.date);
+    const g = mine ? currentGroups(next, st).find((x) => x.players.includes(S.user.uid)) : null;
+    const mates = g ? g.players.filter((u) => u !== S.user.uid) : [];
+    const [hh, mm] = (t || '').split(':').map(Number);
+    const clock = t ? ((hh % 12) || 12) + ':' + String(mm).padStart(2, '0') : '';
+    const left = st.spots - st.playing.length;
+    nextCard = h('button', { class: 'nextcard', onClick: () => go('round', { id: next.id }) },
+      h('div', { class: 'top' }, h('span', null, mine ? 'Next tee time' : 'Next round'),
+        h('span', { class: 'countdown', 'data-countdown': next.date + ' ' + (t || '08:00') }, countdownText(next.date, t))),
+      h('div', { class: 'when' }, clock ? h('b', null, clock) : null, clock ? h('span', null, hh < 12 ? 'am' : 'pm') : null,
+        h('span', { class: clock ? 'day' : '' }, d.toLocaleDateString('en-US', { weekday: 'long' }) + (mine ? '' : ', ' + d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })))),
+      h('div', { class: 'where' }, courseName(next.courseId)),
+      h('div', { class: 'foot' },
+        h('span', { style: 'display:contents' }, mine ? (mates.length ? [faces(mates), h('span', null, listNames(mates.map(firstOf)))] : h('span', null, st.playing.length + ' of ' + st.spots + ' playing'))
+          : h('span', { style: 'color:var(--green);font-weight:600' }, isClosed(next) ? 'Sign-ups closed' : st.full ? 'Full · join the waitlist' : left + (left === 1 ? ' spot' : ' spots') + ' left · tap to sign up')),
+        wxChip(next, t)));
+  } else nextCard = S.roundsLoaded ? emptyNextCard() : h('div', { class: 'nextcard empty', style: 'min-height:200px' });
+  const hr = new Date().getHours();
+  const hello = (hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening') + (me()?.name ? ', ' + firstOf(S.user.uid) : '');
+  const logo = S.settings.logo ? h('img', { class: 'grouplogo', src: S.settings.logo, alt: (S.settings.groupName || 'Group') + ' logo' }) : null;
+  if (!next && S.lastRound === undefined) setTimeout(loadLastRound, 0);
+  const last = !next && S.lastRound ? S.lastRound : null;
+  return [header(S.settings.groupName || 'Our golf group', hello, false, logo, 'overlap'), h('main', null,
+    nextCard,
+    banner,
+    waiting,
+    newsBox,
+    cards.length ? h('h2', null, 'Upcoming') : null,
+    cards.length ? h('div', { class: 'rounds' }, cards) : null,
+    last ? h('h2', null, 'Last time out') : null,
+    last ? h('div', { class: 'rounds' }, h('button', { class: 'round', onClick: () => { S.past = null; go('history'); } },
+      h('span', { class: 'sr' }, 'Last round: ' + fmtDay(last.date, { weekday: 'long', month: 'short', day: 'numeric' }) + '. '),
+      dateCol(last.date, true),
+      h('div', { style: 'flex:1;min-width:0' }, h('div', { class: 'title' }, courseName(last.courseId)), h('div', { class: 'muted small', style: 'margin-top:2px' }, 'See who played and the scores')),
+      chev())) : null,
+    isOrganizer() && next ? h('button', { class: 'btn dashed', onClick: () => go('editRound', {}) }, '+ New round') : null,
+    h('div', { style: 'display:flex;justify-content:center;gap:28px' },
+      h('button', { class: 'linkbtn', onClick: () => { S.past = null; go('history'); } }, 'Past rounds'),
+      h('button', { class: 'linkbtn', onClick: () => { S.standings = null; go('standings'); } }, 'Standings'),
+      h('button', { class: 'linkbtn', onClick: () => go('help') }, 'Help'))), navBar('rounds')];
+}
+
+// Nothing posted yet: say so, and offer what helps. Organizers get "Add a round"; golfers can turn on
+// an alert for new rounds (or, on an iPhone, learn to put the app on the Home Screen first).
+function emptyNextCard() {
+  const body = [h('div', { class: 'caltile', 'aria-hidden': 'true' }, h('div', null, 'TEE'), h('div', null, '?')),
+    h('div', { class: 'big' }, 'Nothing on the calendar')];
+  const can = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const on = can && localStorage.getItem(pushKey()) === '1' && Notification.permission === 'granted';
+  const bell = svgIcon('M6 8a6 6 0 0112 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 003.4 0');
+  if (isOrganizer()) body.push(h('div', { class: 'muted', style: 'margin-top:6px' }, 'Add the next round once you have tee times booked.'),
+    h('button', { class: 'btn', onClick: () => go('editRound', {}) }, '+ Add a round'));
+  else {
+    body.push(h('div', { class: 'muted', style: 'margin-top:6px' }, 'When the organizer posts the next round, it shows up right here.'));
+    if (on && me()?.alerts?.newRound !== false) body.push(h('div', { class: 'small', style: 'margin-top:14px;font-weight:600;color:var(--green)' }, "You'll get an alert when it's posted."));
+    else if (on) body.push(h('button', { class: 'btn', onClick: () => safely(() => updateDoc(doc(db, 'members', S.user.uid), { 'alerts.newRound': true }), "You'll get an alert when the next round is posted.") }, bell, "Notify me when it's posted"));
+    else if (can && S.settings.vapidPublicKey && Notification.permission !== 'denied') body.push(h('button', { class: 'btn', onClick: () => safely(async () => {
+      if (await turnOnAlerts()) { if (me()?.alerts?.newRound === false) await updateDoc(doc(db, 'members', S.user.uid), { 'alerts.newRound': true }); render(true); }
+    }) }, bell, "Notify me when it's posted"));
+    else if (isIOS() && !isStandalone()) body.push(h('button', { class: 'btn', onClick: () => go('install') }, bell, 'Get alerts on my phone'));
+  }
+  return h('div', { class: 'nextcard empty' }, body);
+}
+// The most recent past round, for the empty home screen. Loaded once, only when nothing is upcoming.
+async function loadLastRound() {
+  S.lastRound = null;
+  try {
+    const snap = await getDocs(query(collection(db, 'rounds'), where('date', '<', todayStr()), orderBy('date', 'desc'), limit(1)));
+    S.lastRound = snap.empty ? null : { id: snap.docs[0].id, ...snap.docs[0].data() };
+  } catch (e) { console.error(e); }
+  if (S.screen === 'rounds' || !S.screen) render();
+}
+
+// The organizer to contact about a round: whoever posted it if they have a phone, otherwise any organizer with one.
+function organizerContact(r) {
+  const orgs = S.settings.organizers || [];
+  const withPhone = (u) => S.members[u]?.phone && orgs.includes(S.members[u].email) ? u : null;
+  const u = withPhone(r.createdBy) || Object.keys(S.members).find(withPhone);
+  return u ? { name: firstOf(u), phone: digits(S.members[u].phone) } : null;
+}
+const isMaybe = (r, uid = S.user.uid) => (S.maybes[r.id] || []).includes(uid);
+export const smsHref = (nums, body) => isIOS() ? 'sms:/open?addresses=' + nums.join(',') + (body ? '&body=' + encodeURIComponent(body) : '') : 'sms:' + nums.join(',') + (body ? '?body=' + encodeURIComponent(body) : '');
+
+export function screenRound() {
+  const r = S.rounds.find((x) => x.id === S.params.id);
+  if (!r) return [header('Round', 'Not found', true), h('main', null, h('div', { class: 'card' }, 'This round was removed or is in the past.'))];
+  const st = roundState(r);
+  const closed = isClosed(r);
+  const org = isOrganizer();
+  const uid = S.user.uid;
+  const pct = st.spots ? Math.round(st.playing.length / st.spots * 100) : 0;
+  setTimeout(() => markSeen(r.id), 0);
+
+  // 1. Where you stand, right at the top, with the one button you most likely need.
+  let status;
+  if (st.inRound) {
+    const g = currentGroups(r, st).find((x) => x.players.includes(uid));
+    const mates = g ? g.players.filter((u) => u !== uid).map(firstOf) : [];
+    status = h('div', { class: 'status', role: 'status' },
+      h('div', { class: 'big' }, h('span', { class: 'sicon' }, svgIcon('M5 12.5l4.5 4.5L19 7.5')), "You're in" + (g ? ': ' + fmtTime(g.time) : '')),
+      mates.length ? h('div', null, 'With ' + listNames(mates) + '.') : h('div', null, 'Your foursome fills in as people sign up.'),
+      SHOW_CALENDAR ? h('div', { class: 'btns' }, h('button', { class: 'smallbtn', onClick: () => addToCalendar(r, st) }, 'Add to calendar')) : null);
+  } else if (st.onWait) {
+    status = h('div', { class: 'status wait', role: 'status' },
+      h('div', { class: 'big' }, h('span', { class: 'sicon' }, svgIcon('M12 7v5l3 2M12 21a9 9 0 100-18 9 9 0 000 18z')), "You're #" + (st.waiting.indexOf(uid) + 1) + ' on the waitlist'),
+      h('div', null, "You'll move up automatically if someone drops out."));
+  } else if (closed) {
+    status = h('div', { class: 'status open', role: 'status' }, h('div', { class: 'big' }, 'Sign-ups are closed'),
+      h('div', { class: 'muted' }, 'They closed ' + fmtDeadline(r.deadline) + '.'),
+      org ? h('div', { class: 'muted small' }, 'As an organizer you can still add golfers from the ••• menu.') : null);
+  } else {
+    const left = st.spots - st.playing.length;
+    status = h('div', { class: 'status open', role: 'status' },
+      h('div', { class: 'big' }, isMaybe(r) ? 'You said maybe' : st.full ? 'This round is full' : left + (left === 1 ? ' spot left' : ' spots left')),
+      h('div', { class: 'muted' }, 'Sign-ups close ' + fmtDeadline(r.deadline) + '.'),
+      h('button', { class: 'btn', onClick: () => join(r, uid) }, st.full ? 'Join the waitlist' : "I'm in"),
+      isMaybe(r)
+        ? h('button', { class: 'linkbtn', style: 'text-align:center', onClick: () => setMaybe(r, false) }, 'Take back my maybe')
+        : h('button', { class: 'linkbtn', style: 'text-align:center', onClick: () => setMaybe(r, true) }, "Maybe: I'm not sure yet"));
+  }
+
+  // After the deadline, golfers can't drop out themselves, so say why and who to text.
+  const oc = organizerContact(r);
+  const closedNote = closed && !org && (st.inRound || st.onWait) ? h('div', { class: 'notice', style: 'display:flex;flex-direction:column;gap:10px' },
+    h('div', null, 'Sign-ups are closed, so you can\'t drop out in the app. To drop out, text ' + (oc ? oc.name : 'the organizer') + '.'),
+    oc ? h('div', { class: 'btns' },
+      h('a', { class: 'smallbtn', style: 'display:flex;align-items:center;justify-content:center;text-decoration:none', href: smsHref([oc.phone], "I can't make it on " + fmtDay(r.date) + ' at ' + courseName(r.courseId) + '.') }, 'Text ' + oc.name),
+      h('a', { class: 'smallbtn', style: 'display:flex;align-items:center;justify-content:center;text-decoration:none', href: 'tel:' + oc.phone }, 'Call')) : null) : null;
+
+  const personRow = (u, extra) => h('div', { class: 'row' },
+    avatar(u),
+    h('span', { class: 'dot', style: 'background:' + TEE_COLOR[teeOf(u)] }),
+    h('span', { class: 'grow', style: u === uid ? 'font-weight:700' : '' }, extra ? extra + ' ' : '', nameOf(u),
+      isGuest(u) ? h('span', { class: 'muted small' }, ' · guest of ' + firstOf(S.guests[u]?.host)) : null),
+    h('span', { class: 'muted small' }, 'Hcp ' + fmtHcp(u) + ' · ' + teeOf(u)),
+    isGuest(u) && (org || S.guests[u]?.host === uid) ? h('button', { class: 'linkbtn', 'aria-label': 'Edit ' + nameOf(u), onClick: () => go('guest', { id: r.id, gid: u }) }, 'Edit') : null,
+    org || (isGuest(u) && S.guests[u]?.host === uid && !closed) ? h('button', { class: 'iconbtn', 'aria-label': 'Remove ' + nameOf(u), onClick: () => { if (confirm('Remove ' + nameOf(u) + ' from this round?')) leave(r, u); } }, svgIcon('M6 6l12 12M18 6L6 18')) : null);
+
+  const c = S.courses[r.courseId];
+  const maybes = (S.maybes[r.id] || []).filter((u) => !st.playing.includes(u) && !st.waiting.includes(u));
+  const menu = org ? h('button', { class: 'iconbtn', 'aria-label': 'Organizer menu', style: 'font-size:1.3rem;font-weight:700;letter-spacing:1px;color:var(--green)', onClick: () => roundMenu(r, st) }, '•••') : null;
+  let leaveBtn = null;
+  if ((st.inRound || st.onWait) && (!closed || org)) leaveBtn = h('button', { class: 'smallbtn red', style: 'align-self:center', onClick: () => {
+    const msg = st.inRound
+      ? 'Drop out of ' + fmtDay(r.date) + ' at ' + courseName(r.courseId) + '?' + (st.waiting.length ? ' The next person on the waitlist gets your spot, so if you change your mind you\'ll go to the back of the line.' : '')
+      : 'Leave the waitlist for ' + fmtDay(r.date) + '? If you change your mind you\'ll go to the back of the line.';
+    if (confirm(msg)) leave(r, uid);
+  } }, st.inRound ? 'Drop out of this round' : 'Leave the waitlist');
+
+  // Organizers: a long waitlist means it may be worth booking another tee time.
+  const nudge = org && st.waiting.length >= 3 ? h('div', { class: 'notice', style: 'display:flex;gap:10px;align-items:center' },
+    h('div', { class: 'grow' }, st.waiting.length + ' people are on the waitlist. Book another tee time?'),
+    h('button', { class: 'smallbtn', onClick: () => go('editRound', { id: r.id }) }, 'Add a tee time')) : null;
+  return [header(fmtDay(r.date, { weekday: 'long', month: 'short', day: 'numeric' }), courseName(r.courseId), true, menu), h('main', null,
+    status,
+    nudge,
+    closedNote,
+    pairingsSection(r, st),
+    weatherCard(r, myTime(r, st) || (r.teeTimes || [])[0] || '08:00'),
+    holeMapsButton(r.courseId, st.inRound && canScore(r) ? r.id : null, st.inRound && canScore(r) ? 'Hole maps and scorecard' : 'Hole maps'),
+    h('h2', null, 'Details'),
+    h('div', { class: 'card' },
+      h('div', null, 'Tee times: ' + (r.teeTimes || []).map(fmtTime).join(', ')),
+      h('div', { class: 'muted' }, (closed ? 'Sign-ups closed ' : 'Sign-ups close ') + fmtDeadline(r.deadline)),
+      r.notes ? h('div', { style: 'white-space:pre-line' }, r.notes) : null,
+      h('div', { class: 'bar', style: 'margin-top:6px' }, h('div', { style: 'width:' + pct + '%' })),
+      h('div', { style: 'font-weight:600' }, st.playing.length + ' of ' + st.spots + ' playing' + (st.waiting.length ? ' · ' + st.waiting.length + ' waiting' : '') + (maybes.length ? ' · ' + maybes.length + ' maybe' : '')),
+      h('div', { class: 'btns', style: 'flex-wrap:wrap' },
+        c ? h('button', { class: 'smallbtn', onClick: () => go('course', { id: c.id }) }, 'Course info and directions') : null,
+        st.inRound || !SHOW_CALENDAR ? null : h('button', { class: 'smallbtn', onClick: () => addToCalendar(r, st) }, 'Add to calendar'))),
+    st.playing.length ? h('details', { class: 'everyone', open: S.everyoneOpen, onToggle: (e) => { S.everyoneOpen = e.target.open; } },
+      h('summary', null, 'See everyone playing (' + st.playing.length + ')'),
+      h('div', { class: 'list' }, st.playing.map((u) => personRow(u)))) : null,
+    st.waiting.length ? [h('h2', null, 'Waitlist (moves up automatically)', infoBtn('waitlist')), h('div', { class: 'list' }, st.waiting.map((u, i) => personRow(u, '#' + (i + 1))))] : null,
+    maybes.length ? [h('h2', null, 'Maybe', infoBtn('maybe')), h('div', { class: 'list' }, maybes.map((u) => h('div', { class: 'row' }, avatar(u), h('span', { class: 'grow', style: u === uid ? 'font-weight:700' : '' }, nameOf(u)))))] : null,
+    !closed || org ? h('button', { class: 'btn ghost', onClick: () => go('guest', { id: r.id }) }, '+ Bring a guest') : null,
+    canScore(r) && (st.inRound || org) && st.playing.length ? h('button', { class: 'btn', onClick: () => go('scores', { id: r.id }) }, org ? 'Enter scores' : 'Enter my score') : null,
+    leaveBtn,
+    org ? h('button', { class: 'btn quiet', onClick: () => roundMenu(r, st) }, 'Organizer menu: edit, add a golfer, delete') : null,
+    S.pick ? swapBar(r, st) : null)];
+}
+
+// The ••• menu on a round, for organizers. Delete sits apart at the bottom.
+function roundMenu(r, st) {
+  sheet('Organizer menu', [
+    { label: 'Edit round', run: () => go('editRound', { id: r.id }) },
+    { label: 'Add a golfer to this round', run: () => addGolferSheet(r, st) },
+    { label: 'Text everyone playing', run: () => textPlayers(r, st, '') },
+    null,
+    { label: 'Delete round', cls: 'danger', run: async () => {
+      if (!confirm('Delete this round and all its sign-ups? This cannot be undone.')) return;
+      await safely(async () => {
+        const b = writeBatch(db);
+        for (const sub of ['signups', 'maybes', 'scores']) (await getDocs(collection(db, 'rounds', r.id, sub))).forEach((d) => b.delete(d.ref));
+        b.delete(doc(db, 'rounds', r.id)); await b.commit();
+        tab('rounds');
+      }, 'Round deleted.');
+    } },
+  ]);
+}
+function addGolferSheet(r, st) {
+  const others = Object.entries(S.members).filter(([u]) => !st.playing.includes(u) && !st.waiting.includes(u))
+    .sort((a, b) => (a[1].name || '').localeCompare(b[1].name || ''));
+  if (!others.length) { toast('Everyone in the group is already in this round.'); return; }
+  sheet('Add a golfer', others.map(([u, m]) => ({ label: m.name || 'Someone', run: () => join(r, u) })));
+}
+
+export async function join(r, uid) {
+  const b = writeBatch(db);
+  b.set(doc(db, 'rounds', r.id, 'signups', uid), { createdAt: serverTimestamp() });
+  if (isMaybe(r, uid)) b.delete(doc(db, 'rounds', r.id, 'maybes', uid));
+  const who = uid === S.user.uid ? null : nameOf(uid);
+  await safely(() => b.commit(), roundState(r).full
+    ? (who ? who + ' is on the waitlist.' : "You're on the waitlist. You'll move up if someone drops.")
+    : (who ? who + ' is in.' : "You're in!"));
+}
+export async function leave(r, uid) {
+  await safely(() => deleteDoc(doc(db, 'rounds', r.id, 'signups', uid)), uid === S.user.uid ? "You're out. The next person on the waitlist moves up." : 'Removed from the round.');
+}
+// "Maybe" doesn't hold a spot; it just lets the organizer know who might come.
+async function setMaybe(r, on) {
+  const ref = doc(db, 'rounds', r.id, 'maybes', S.user.uid);
+  await safely(() => on ? setDoc(ref, { createdAt: serverTimestamp() }) : deleteDoc(ref), on ? "Marked as maybe. This doesn't hold a spot: tap I'm in when you know." : 'Maybe removed.');
+}
+
+// ---------- Add to calendar ----------
+// A calendar file with the tee time, the course address, your foursome, and reminders the day before and 90 minutes before.
+function icsText(r, st) {
+  const time = myTime(r, st) || (r.teeTimes || [])[0] || '08:00';
+  const [y, m, d] = r.date.split('-'), [hh, mm] = time.split(':');
+  const esc = (s) => String(s).replace(/\\/g, '\\\\').replace(/[,;]/g, (c) => '\\' + c).replace(/\n/g, '\\n');
+  const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+  const c = S.courses[r.courseId];
+  const g = currentGroups(r, st).find((x) => x.players.includes(S.user.uid));
+  const desc = (g ? 'Your group: ' + g.players.map(nameOf).join(', ') + '\n' : '') + (r.notes ? r.notes + '\n' : '') + 'Details: ' + appUrl();
+  const alarm = (trig, text) => ['BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:' + trig, 'DESCRIPTION:' + esc(text), 'END:VALARM'];
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Tee Times//EN', 'BEGIN:VEVENT',
+    'UID:round-' + r.id + '@tee-times', 'DTSTAMP:' + stamp,
+    'DTSTART:' + y + m + d + 'T' + hh.padStart(2, '0') + mm.padStart(2, '0') + '00', 'DURATION:PT4H30M',
+    'SUMMARY:' + esc('Golf at ' + courseName(r.courseId)),
+    c?.address ? 'LOCATION:' + esc(c.address) : null,
+    'DESCRIPTION:' + esc(desc),
+    ...alarm('-P1D', 'Golf tomorrow at ' + fmtTime(time) + ', ' + courseName(r.courseId)),
+    ...alarm('-PT90M', 'Tee time at ' + fmtTime(time)),
+    'END:VEVENT', 'END:VCALENDAR'].filter(Boolean).join('\r\n');
+}
+function addToCalendar(r, st) {
+  const ics = icsText(r, st);
+  // iPhone ignores calendar files made inside the app (especially the Home Screen app), so open a small page
+  // that makes them in Safari, with Apple and Google Calendar buttons. The details ride after "#", so they
+  // stay on the phone and never reach a server.
+  if (isIOS()) {
+    const c = S.courses[r.courseId];
+    const g = currentGroups(r, st).find((x) => x.players.includes(S.user.uid));
+    const notes = (g ? 'Your group: ' + g.players.map(nameOf).join(', ') + '\n' : '') + (r.notes ? r.notes + '\n' : '') + 'Details: ' + appUrl();
+    const q = new URLSearchParams({ id: r.id, date: r.date, time: (myTime(r, st) || (r.teeTimes || [])[0] || '08:00').padStart(5, '0'), course: courseName(r.courseId), addr: c?.address || '', notes });
+    window.open(new URL('calendar.html#' + q, location.href).href, '_blank');
+    return;
+  }
+  const url = URL.createObjectURL(new Blob([ics], { type: 'text/calendar' }));
+  const a = h('a', { href: url, download: 'tee-time-' + r.date + '.ics' }); document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  toast('Calendar file downloaded. Open it to add the round to your calendar.');
+}
+
+// Group photo or logo: organizers pick a picture; it's shrunk to a small square and shown at the top of the home screen.
+export function logoCard() {
+  const picker = h('input', { type: 'file', accept: 'image/*', style: 'display:none' });
+  picker.addEventListener('change', async () => {
+    const f = picker.files[0]; if (!f) return;
+    try { const logo = await shrinkPhoto(f); await safely(() => updateDoc(doc(db, 'settings', 'app'), { logo }), 'Group picture updated.'); render(true); }
+    catch (e) { toast(e.message); }
+  });
+  const cur = S.settings.logo;
+  return h('div', { class: 'card' },
+    h('div', { class: 'title' }, 'Group photo or logo'),
+    h('div', { style: 'display:flex;align-items:center;gap:14px' },
+      cur ? h('img', { src: cur, alt: 'Current group picture', style: 'width:72px;height:72px;object-fit:cover;border-radius:50%' })
+        : h('div', { class: 'muted small', style: 'width:72px;height:72px;border-radius:50%;border:1.5px dashed #B9C2BC;display:flex;align-items:center;justify-content:center;text-align:center' }, 'None'),
+      h('div', { style: 'display:flex;flex-direction:column;gap:6px;flex:1' },
+        h('button', { class: 'btn ghost', type: 'button', onClick: () => picker.click() }, cur ? 'Change picture' : 'Add a picture'),
+        cur ? h('button', { class: 'linkbtn', type: 'button', onClick: () => safely(async () => { await updateDoc(doc(db, 'settings', 'app'), { logo: deleteField() }); render(true); }, 'Removed.') }, 'Remove picture') : null)),
+    h('div', { class: 'muted small' }, 'Shows at the top of the home screen for everyone in the group. It\'s cropped to a square.'),
+    picker);
+}
+
+// ---------- Guests ----------
+// A guest takes a spot like anyone else, in sign-up order, and is listed as "guest of" whoever added them.
+export function screenGuest() {
+  const r = S.rounds.find((x) => x.id === S.params.id);
+  if (!r) return [header('Guest', 'Not found', true), h('main', null, h('div', { class: 'card' }, 'This round was removed or is in the past.'))];
+  const gid = S.params.gid;
+  const g = gid ? S.guests[gid] : null;
+  if (gid && !g) return [header('Guest', 'Not found', true), h('main', null, h('div', { class: 'card' }, 'This guest was removed.'))];
+  const st = roundState(r);
+  const name = h('input', { autocomplete: 'off', placeholder: 'First and last name', value: g?.name || '' });
+  const hcp = h('input', { inputmode: 'decimal', placeholder: 'Optional', value: g?.handicap ?? '' });
+  const phone = h('input', { type: 'tel', autocomplete: 'off', placeholder: 'Optional', value: g?.phone || '' });
+  const tee = h('select', null, TEES.map((t) => h('option', { value: t, selected: t === (g?.tee || teeOf(S.user.uid)) ? true : null }, t)));
+  return [header(g ? 'Edit guest' : 'Bring a guest', fmtDay(r.date) + ' · ' + courseName(r.courseId), true), h('main', null,
+    h('div', { class: 'card' },
+      h('label', null, "Guest's name", name),
+      h('label', null, 'Handicap', hcp),
+      h('label', null, 'Tees', tee),
+      h('label', null, 'Mobile number', phone),
+      h('div', { class: 'muted small', style: 'margin-top:-2px' }, 'So they get the foursomes in the group text.'),
+      g ? null : h('div', { class: 'muted small' }, st.full ? 'This round is full, so your guest goes on the waitlist.' : 'Your guest takes one of the open spots.'),
+      h('button', { class: 'btn', onClick: () => {
+        const n = name.value.trim();
+        if (!n) { toast("Type your guest's name."); return; }
+        const v = hcp.value.toString().trim();
+        if (v && isNaN(parseFloat(v))) { toast('Handicap should be a number, or leave it blank.'); return; }
+        const data = { name: n, handicap: v, tee: tee.value, phone: phone.value.trim() };
+        if (g) {
+          safely(async () => { await updateDoc(doc(db, 'rounds', r.id, 'signups', gid), data); back(); }, 'Guest updated.');
+          return;
+        }
+        const id = 'guest_' + S.user.uid.slice(0, 8) + '_' + Date.now().toString(36);
+        const full = st.full;
+        safely(async () => {
+          await setDoc(doc(db, 'rounds', r.id, 'signups', id), { createdAt: serverTimestamp(), guest: true, ...data, host: S.user.uid });
+          back();
+        }, full ? n + ' is on the waitlist.' : n + ' is in!');
+      } }, g ? 'Save guest' : 'Add guest')))];
+}
