@@ -50,11 +50,12 @@ const devices = {}; // uid -> [{ id, sub }]
   const x = d.data();
   if (x.uid && members[x.uid] && x.sub?.endpoint) (devices[x.uid] ||= []).push({ id: d.id, sub: x.sub });
 });
+const orgUids = Object.keys(members).filter((u) => members[u].email && (settings.organizers || []).includes(members[u].email));
 const metaRef = db.doc('alertState/_meta');
 const firstRun = !(await metaRef.get()).exists;
 
 const outbox = []; // { uid, title, body, roundId }
-// type is one of waitlist, foursomes, newRound, reminder; golfers can turn each one off in their profile.
+// type is one of waitlist, foursomes, newRound, reminder, nudge (organizers); golfers can turn each one off in their profile.
 const send = (type, uid, body, roundId) => { if (devices[uid] && members[uid]?.alerts?.[type] !== false) outbox.push({ uid, body, roundId }); };
 
 const rounds = await db.collection('rounds').where('date', '>=', today).get();
@@ -91,6 +92,10 @@ for (const rd of rounds.docs) {
     if (pairingsAt && pairingsAt !== prev.pairingsAt && now - pairingsAt > 10 * 60e3) {
       for (const u of playing) { send('foursomes', u, 'Foursomes for ' + where + ': you tee off at ' + withWho(u) + '.', r.id); told.add(u); }
       next.pairingsAt = pairingsAt;
+    }
+    // Organizers: the waitlist just reached 3, so maybe book another tee time.
+    if (waiting.length >= 3 && (prev.waiting || []).length < 3) {
+      for (const u of orgUids) send('nudge', u, waiting.length + ' people are on the waitlist for ' + where + '. Book another tee time? Add it with ••• › Edit round.', r.id);
     }
     const stillEditing = pairingsAt !== next.pairingsAt; // the foursomes alert will cover tee time changes
     for (const u of playing) {
