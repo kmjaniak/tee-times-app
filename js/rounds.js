@@ -214,6 +214,8 @@ export function screenRound() {
   const noteLine = r.notes ? h('div', { class: 'snote' }, svgIcon(pin), h('span', { style: 'white-space:pre-line' }, r.notes)) : null;
   const dirBtn = c ? h('button', { class: 'smallbtn', onClick: () => go('course', { id: c.id }) }, today ? 'Directions' : 'Course info') : null;
   const scoring = st.inRound && canScore(r);
+  // Bringing a guest is part of saying you're coming (a guest takes a spot), so it sits with I'm in.
+  const guestBtn = !closed || org ? h('button', { class: 'smallbtn', onClick: () => go('guest', { id: r.id }) }, '+ Bring a guest') : null;
   let status;
   if (st.inRound) {
     const g = myGroup(r, st);
@@ -223,7 +225,7 @@ export function screenRound() {
       g ? (mates.length ? h('div', null, 'With ' + listNames(mates) + '.') : null)
         : h('div', null, org ? 'Your tee time shows here once you approve the foursomes.' : 'Your tee time and foursome show here once the organizer sets them' + (closed ? '.' : ', after sign-ups close.')),
       noteLine,
-      h('div', { class: 'btns' }, today ? [dirBtn, holeMapsButton(r.courseId, scoring ? r.id : null, 'Hole maps', 'smallbtn')] : calendarButton(r, st)),
+      h('div', { class: 'btns' }, today ? [dirBtn, holeMapsButton(r.courseId, scoring ? r.id : null, 'Hole maps', 'smallbtn')] : [calendarButton(r, st), guestBtn]),
       scoring ? h('button', { class: 'btn', onClick: () => go('scores', { id: r.id }) }, 'Enter my score') : null);
   } else if (st.onWait) {
     status = h('div', { class: 'status wait', role: 'status' },
@@ -233,7 +235,8 @@ export function screenRound() {
   } else if (closed) {
     status = h('div', { class: 'status open', role: 'status' }, h('div', { class: 'big' }, 'Sign-ups are closed'),
       h('div', { class: 'muted' }, 'They closed ' + fmtDeadline(r.deadline) + '.'),
-      org ? h('div', { class: 'muted small' }, 'As an organizer you can still add golfers from the ••• menu.') : null);
+      org ? h('div', { class: 'muted small' }, 'As an organizer you can still put golfers in from Who\'s coming, or bring a guest.') : null,
+      org ? h('div', { class: 'btns' }, guestBtn) : null);
   } else {
     const left = st.spots - st.playing.length;
     status = h('div', { class: 'status open', role: 'status' },
@@ -242,9 +245,10 @@ export function screenRound() {
       st.playing.length ? h('div', { class: 'swho' }, faces(st.playing), h('span', null, listNames(st.playing.slice(0, 3).map(firstOf).concat(st.playing.length > 3 ? [(st.playing.length - 3) + (st.playing.length === 4 ? ' other' : ' others')] : [])) + (st.playing.length === 1 ? ' is' : ' are') + ' in.')) : null,
       noteLine,
       h('button', { class: 'btn', onClick: () => join(r, uid) }, st.full ? 'Join the waitlist' : "I'm in"),
-      isMaybe(r)
-        ? h('button', { class: 'linkbtn', style: 'text-align:center', onClick: () => setMaybe(r, false) }, 'Take back my maybe')
-        : h('button', { class: 'linkbtn', style: 'text-align:center', onClick: () => setMaybe(r, true) }, "Maybe: I'm not sure yet"));
+      h('div', { class: 'btns' }, isMaybe(r)
+        ? h('button', { class: 'smallbtn', onClick: () => setMaybe(r, false) }, 'Take back maybe')
+        : h('button', { class: 'smallbtn', onClick: () => setMaybe(r, true) }, 'Maybe'),
+      guestBtn));
   }
 
   // After the deadline, golfers can't drop out themselves, so say why and who to text.
@@ -300,7 +304,6 @@ export function screenRound() {
     org && canScore(r) && st.playing.length ? h('button', { class: 'btn', onClick: () => go('scores', { id: r.id }) }, 'Enter scores') : null,
     // Less common actions sit together at the bottom, quietest last.
     h('div', { class: 'btns', style: 'margin-top:6px' },
-      !closed || org ? h('button', { class: 'smallbtn', onClick: () => go('guest', { id: r.id }) }, '+ Bring a guest') : null,
       leaveBtn),
     S.pick ? swapBar(r, st) : null)];
 }
