@@ -119,18 +119,26 @@ let filed = 0;
 const GH_TOKEN = process.env.GITHUB_TOKEN, GH_REPO = process.env.GITHUB_REPOSITORY;
 if (GH_TOKEN && GH_REPO && !DRY) {
   const KIND = { bug: ['Problem', 'bug'], idea: ['Idea', 'enhancement'], other: ['Feedback', 'question'] };
-  for (const d of (await db.collection('feedback').get()).docs) {
+  // At most 3 issues per run (every 15 minutes) and one per person, so a flood of feedback can't spam the public repo.
+  const MAX_ISSUES = 3, senders = new Set();
+  for (const d of (await db.collection('feedback').orderBy('at').get()).docs) {
     const f = d.data();
     if (f.issue || !f.text) continue;
+    if (filed >= MAX_ISSUES) break;
+    if (senders.has(f.uid)) continue;
+    senders.add(f.uid);
     const [word, label] = KIND[f.kind] || KIND.other;
-    const safe = String(f.text).replace(/@/g, '@\u200b'); // no accidental @mentions
-    const first = safe.split('\n')[0];
+    const text = String(f.text).slice(0, 2000);
+    const first = text.split('\n')[0].replace(/@/g, '@\u200b').replace(/[\u0000-\u001f]/g, ' '); // no accidental @mentions
+    // The text goes in a plain-text block, so links, pictures and mentions in it don't render on the public page.
+    const block = '~~~text\n' + text.replace(/~~~/g, '~ ~ ~') + '\n~~~';
+    const device = String(f.device || '').slice(0, 100).replace(/[^\w ,.()-]/g, '');
     const res = await fetch((process.env.GITHUB_API_URL || 'https://api.github.com') + '/repos/' + GH_REPO + '/issues', {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + GH_TOKEN, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' },
       body: JSON.stringify({
         title: word + ': ' + (first.length > 70 ? first.slice(0, 67) + '…' : first),
-        body: safe.split('\n').map((l) => '> ' + l).join('\n') + '\n\n' + (f.device ? 'Device: ' + f.device + '\n' : '') + '_Sent from the feedback form in the app. The sender\'s name is kept private; organizers can see it in Organizer tools > Feedback._',
+        body: block + '\n\n' + (device ? 'Device: ' + device + '\n\n' : '') + '_Sent from the feedback form in the app. The sender\'s name is kept private; organizers can see it in Organizer tools > Feedback._',
         labels: [label],
       }),
     });
