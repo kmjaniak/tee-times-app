@@ -1,6 +1,6 @@
 // Minimal service worker: lets phones install the app and opens it quickly.
 // Data always comes live from Firebase; only the app's own files are cached.
-const CACHE = 'tee-times-v16';
+const CACHE = 'tee-times-v18';
 const FILES = ['./', './index.html', './app.js', './logic.js', './config.js', './manifest.webmanifest', './icons/icon-192.png'];
 
 self.addEventListener('install', (e) => {
@@ -15,8 +15,10 @@ self.addEventListener('activate', (e) => {
 self.addEventListener('fetch', (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== location.origin) return;
+  // no-cache: always check with the server, so a new version shows up right away instead of after
+  // GitHub Pages' 10-minute browser cache runs out.
   e.respondWith(
-    fetch(e.request).then((res) => {
+    fetch(e.request.url, { cache: 'no-cache', credentials: 'same-origin' }).then((res) => {
       const copy = res.clone();
       caches.open(CACHE).then((c) => c.put(e.request, copy));
       return res;
