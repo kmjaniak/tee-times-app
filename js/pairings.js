@@ -20,15 +20,26 @@ import { infoBtn } from './help.js';
 export function currentGroups(r, st) {
   return computeGroups(r, st.playing, hcpOf, partnerPairs(st.playing));
 }
+// Golfers see the foursomes (and their tee time) once an organizer approves them. Until then they're a draft
+// that only organizers see. Rounds saved before approval existed have published: true, so they stay visible.
+export const foursomesSet = (r) => !!r.pairings?.published;
+// Your foursome, or null while the foursomes are still a draft.
+export function myGroup(r, st, uid = S.user.uid) {
+  return foursomesSet(r) ? currentGroups(r, st).find((x) => x.players.includes(uid)) || null : null;
+}
+// Shared since the last change? sharedAt is null for a moment while the server stamps it, which counts as just now.
+const millis = (t) => t ? t.toMillis() : Date.now();
+export const foursomesShared = (r) => foursomesSet(r) && 'sharedAt' in r.pairings && millis(r.pairings.sharedAt) >= millis(r.pairings.updatedAt);
+
 export function pairingsSection(r, st) {
   const org = isOrganizer();
-  if (!st.playing.length) return h('div', { class: 'muted' }, 'Foursomes fill in here as people sign up.');
+  if (!st.playing.length) return org ? h('div', { class: 'muted' }, 'Foursomes fill in here as people sign up.') : null;
+  const set = foursomesSet(r);
+  if (!org && !set) return null;
   const groups = currentGroups(r, st);
-  const out = [h('h2', null, 'Foursomes', infoBtn('foursomes'))];
+  const out = [h('h2', null, set ? 'Foursomes' : 'Foursomes (draft)', infoBtn('foursomes'))];
   if (org) {
-    out.push(h('div', { class: 'muted small' }, 'Groups balance handicaps by themselves as people sign up, keeping guests and partner requests together. To change them, tap a name, then tap another name to swap, or an open spot to move them.'));
-  } else {
-    out.push(h('div', { class: 'muted small' }, 'Balanced by handicap as people sign up. The organizer may change these before the round.'));
+    out.push(h('div', { class: 'muted small' }, (set ? '' : "Only organizers see this draft. It balances handicaps as people sign up, keeping guests and partners together. ") + 'To change it, tap a name, then another name to swap, or an open spot to move them.'));
   }
   // Your own group comes first and is outlined; the rest follow in tee-time order.
   const order = groups.map((g, gi) => gi);
@@ -52,9 +63,7 @@ export function pairingsSection(r, st) {
         h('span', { class: 'muted small' }, g.players.length + (g.players.length === 1 ? ' player' : ' players') + (g.players.length ? ' · avg hcp ' + avg.toFixed(1) : ''))),
       h('div', { class: 'players' }, rows)));
   }
-  out.push(h('button', { class: 'btn', onClick: () => textPlayers(r, st) }, 'Share in a group text'),
-    h('div', { class: 'btns' }, h('button', { class: 'smallbtn', onClick: () => copyPairings(r, st) }, 'Copy foursomes'),
-      org ? h('button', { class: 'smallbtn', onClick: () => shuffle(r, st) }, 'Shuffle') : null));
+  if (org) out.push(h('button', { class: 'btn quiet', onClick: () => shuffle(r, st) }, 'Shuffle for a different mix'));
   return out;
 }
 // While moving someone, a bar at the bottom says what's happening and offers Cancel.
@@ -72,7 +81,8 @@ async function savePairings(r, groups, msg) {
   const before = r.pairings?.groups ? r.pairings : null;
   const ref = doc(db, 'rounds', r.id);
   try {
-    await updateDoc(ref, { pairings: { groups, published: true, updatedAt: serverTimestamp() } });
+    // Changes keep the foursomes approved (or a draft) as they were. Approved changes alert golfers again.
+    await updateDoc(ref, { pairings: { ...(r.pairings || {}), groups, published: foursomesSet(r), updatedAt: serverTimestamp() } });
     toast(msg || 'Foursomes updated.', { label: 'Undo', run: () => safely(() => updateDoc(ref, { pairings: before ? before : deleteField() }), 'Put back the way it was.') });
   } catch (e) { console.error(e); toast(friendlyError(e)); }
 }
@@ -105,9 +115,23 @@ function pairingsText(r, st) {
   lines.push('', 'Details: ' + location.origin + location.pathname);
   return lines.join('\n');
 }
-async function copyPairings(r, st) {
-  try { await navigator.clipboard.writeText(pairingsText(r, st)); toast('Copied. Paste it into your group text.'); }
+export async function copyPairings(r, st) {
+  try { await navigator.clipboard.writeText(pairingsText(r, st)); toast('Copied. Paste it into your group text.'); markShared(r); }
   catch { toast('Couldn\'t copy on this phone.'); }
+}
+// Approving shows the foursomes to golfers in the app, and the alerts job tells each of them their tee time.
+export function approveFoursomes(r, st) {
+  const groups = currentGroups(r, st);
+  safely(() => updateDoc(doc(db, 'rounds', r.id), { pairings: { groups, published: true, updatedAt: serverTimestamp() } }),
+    'Foursomes approved. Golfers can see them now.');
+}
+export function unapproveFoursomes(r) {
+  if (!confirm('Hide the foursomes from golfers and go back to a draft?')) return;
+  safely(() => updateDoc(doc(db, 'rounds', r.id), { 'pairings.published': false, 'pairings.sharedAt': deleteField() }), 'Back to a draft.');
+}
+// Remember that the organizer sent the foursomes to the group, so the steps can show it's done.
+function markShared(r) {
+  if (isOrganizer() && foursomesSet(r)) updateDoc(doc(db, 'rounds', r.id), { 'pairings.sharedAt': serverTimestamp() }).catch((e) => console.error(e));
 }
 // A group text to everyone playing. With no text given it fills in the foursomes; '' opens a blank message.
 export function textPlayers(r, st, text) {
@@ -118,6 +142,7 @@ export function textPlayers(r, st, text) {
     copyPairings(r, st); return;
   }
   if (!nums.length) { toast('No phone numbers saved yet. Golfers add theirs on the Profile tab.'); return; }
+  if (text === undefined) markShared(r);
   location.href = smsHref(nums, text === undefined ? pairingsText(r, st) : text);
 }
 

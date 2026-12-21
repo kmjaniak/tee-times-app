@@ -156,6 +156,14 @@
   .smallbtn.red { border-color: #E7B7B2; color: var(--red); }
   .wx { gap: 12px; }
   .snote { display: flex; gap: 8px; align-items: flex-start; font-weight: 600; } .snote svg { flex: none; margin-top: 2px; color: var(--green); }
+  .steps { list-style: none; margin: 0 0 4px; padding: 0; display: flex; gap: 6px; }
+  .steps li { flex: 1; display: flex; align-items: center; gap: 6px; font-size: 0.85rem; font-weight: 600; color: var(--muted); padding-top: 8px; border-top: 3px solid var(--line); }
+  .steps li.done { color: var(--green); border-color: var(--green); }
+  .steps li.now { color: var(--ink); border-color: #C9A227; }
+  .steps .num { width: 22px; height: 22px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 0.78rem; background: var(--line); flex: none; }
+  .steps li.done .num { background: var(--green); color: #fff; } .steps li.done .num svg { width: 14px; height: 14px; }
+  .steps li.now .num { background: #C9A227; color: #fff; }
+  .orgsteps .title { font-size: 1.1rem; font-weight: 700; }
   .swho { display: flex; align-items: center; gap: 10px; }
   .wx-top { display: flex; align-items: center; gap: 14px; }
   .wx-icon { font-size: 1.9rem; line-height: 1; width: 52px; height: 52px; border-radius: 50%; display: flex; align-items: center; justify-content: center; background: #E3F0FB; flex: none; }

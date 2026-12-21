@@ -1,6 +1,6 @@
 // The rounds list, a round, signing up, guests and adding to calendar.
 import {
-  collection, deleteDoc, deleteField, doc, getDocs, limit, orderBy, query, serverTimestamp, setDoc, updateDoc,
+  collection, deleteDoc, deleteField, doc, getDocs, limit, orderBy, query, serverTimestamp, setDoc, Timestamp, updateDoc,
   where, writeBatch
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import {
@@ -13,7 +13,7 @@ import { back, countdownText, go, header, navBar, render, tab } from './render.j
 import { appUrl } from './invites.js';
 import { weatherCard, wxChip } from './weather.js';
 import { infoBtn } from './help.js';
-import { currentGroups, pairingsSection, swapBar, textPlayers } from './pairings.js';
+import { approveFoursomes, copyPairings, currentGroups, foursomesSet, foursomesShared, myGroup, pairingsSection, swapBar, textPlayers, unapproveFoursomes } from './pairings.js';
 import { canScore } from './scores.js';
 import { pushKey, turnOnAlerts } from './profile.js';
 import { holeMapsButton } from './holes.js';
@@ -58,7 +58,7 @@ function markSeen(roundId) {
 
 // Which tee time a golfer has, from the foursomes (null if they're not playing).
 export function myTime(r, st, uid = S.user.uid) {
-  const g = currentGroups(r, st).find((x) => x.players.includes(uid));
+  const g = myGroup(r, st, uid);
   return g ? g.time : null;
 }
 const listNames = (names) => names.length <= 1 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
@@ -112,7 +112,7 @@ export function screenRounds() {
   let nextCard;
   if (next) {
     const st = roundState(next), t = mine ? myTime(next, st) : (next.teeTimes || [])[0], d = parseDay(next.date);
-    const g = mine ? currentGroups(next, st).find((x) => x.players.includes(S.user.uid)) : null;
+    const g = mine ? myGroup(next, st) : null;
     const mates = g ? g.players.filter((u) => u !== S.user.uid) : [];
     const [hh, mm] = (t || '').split(':').map(Number);
     const clock = t ? ((hh % 12) || 12) + ':' + String(mm).padStart(2, '0') : '';
@@ -217,11 +217,12 @@ export function screenRound() {
   const scoring = st.inRound && canScore(r);
   let status;
   if (st.inRound) {
-    const g = currentGroups(r, st).find((x) => x.players.includes(uid));
+    const g = myGroup(r, st);
     const mates = g ? g.players.filter((u) => u !== uid).map(firstOf) : [];
     status = h('div', { class: 'status', role: 'status' },
-      h('div', { class: 'big' }, h('span', { class: 'sicon' }, svgIcon('M5 12.5l4.5 4.5L19 7.5')), (today ? 'Today at ' : "You're in: ") + (g ? fmtTime(g.time) : '')),
-      mates.length ? h('div', null, 'With ' + listNames(mates) + '.') : h('div', null, 'Your foursome fills in as people sign up.'),
+      h('div', { class: 'big' }, h('span', { class: 'sicon' }, svgIcon('M5 12.5l4.5 4.5L19 7.5')), g ? (today ? 'Today at ' : "You're in: ") + fmtTime(g.time) : (today ? "You're playing today" : "You're in")),
+      g ? (mates.length ? h('div', null, 'With ' + listNames(mates) + '.') : null)
+        : h('div', null, org ? 'Your tee time shows here once you approve the foursomes.' : 'Your tee time and foursome show here once the organizer sets them' + (closed ? '.' : ', after sign-ups close.')),
       noteLine,
       h('div', { class: 'btns' }, today ? [dirBtn, holeMapsButton(r.courseId, scoring ? r.id : null, 'Hole maps', 'smallbtn')] : calendarButton(r, st)),
       scoring ? h('button', { class: 'btn', onClick: () => go('scores', { id: r.id }) }, 'Enter my score') : null);
@@ -283,12 +284,13 @@ export function screenRound() {
     status,
     nudge,
     closedNote,
+    org ? organizerSteps(r, st, closed) : null,
     weatherCard(r, myTime(r, st) || (r.teeTimes || [])[0] || '08:00'),
     // Signed up (or organizing): your foursome comes next. Still deciding: who's going, as a plain list.
-    st.inRound || org ? pairingsSection(r, st) : playingList ? [h('h2', null, "Who's playing (" + st.playing.length + ')'), playingList] : null,
+    org || (st.inRound && foursomesSet(r)) ? pairingsSection(r, st) : playingList ? [h('h2', null, "Who's playing (" + st.playing.length + ')'), playingList] : null,
     st.waiting.length ? [h('h2', null, 'Waitlist (moves up automatically)', infoBtn('waitlist')), h('div', { class: 'list' }, st.waiting.map((u, i) => personRow(u, '#' + (i + 1))))] : null,
     maybes.length ? [h('h2', null, 'Maybe', infoBtn('maybe')), h('div', { class: 'list' }, maybes.map((u) => h('div', { class: 'row' }, avatar(u), h('span', { class: 'grow', style: u === uid ? 'font-weight:700' : '' }, nameOf(u)))))] : null,
-    (st.inRound || org) && st.playing.length ? h('details', { class: 'everyone', open: S.everyoneOpen, onToggle: (e) => { S.everyoneOpen = e.target.open; } },
+    (org || (st.inRound && foursomesSet(r))) && st.playing.length ? h('details', { class: 'everyone', open: S.everyoneOpen, onToggle: (e) => { S.everyoneOpen = e.target.open; } },
       h('summary', null, 'See everyone playing (' + st.playing.length + ')'), playingList) : null,
     h('h2', null, 'Round details'),
     h('div', { class: 'card' },
@@ -306,6 +308,48 @@ export function screenRound() {
       !closed || org ? h('button', { class: 'smallbtn', onClick: () => go('guest', { id: r.id }) }, '+ Bring a guest') : null,
       leaveBtn),
     S.pick ? swapBar(r, st) : null)];
+}
+
+// Organizers run a round in three steps, shown as a card that says what to do next:
+//   1. Sign-ups: watch people say "I'm in", add golfers who don't use the app, then close sign-ups.
+//   2. Foursomes: check the draft (swap or shuffle), then approve it so golfers see their tee times.
+//   3. Share: send the foursomes to the group text. Changing them later brings this step back.
+function organizerSteps(r, st, closed) {
+  const set = foursomesSet(r), shared = foursomesShared(r);
+  const step = !closed && !set ? 1 : !set ? 2 : !shared ? 3 : 4;
+  const names = ['Sign-ups', 'Foursomes', 'Share'];
+  const track = h('ol', { class: 'steps' }, names.map((n, i) => h('li', { class: i + 1 < step ? 'done' : i + 1 === step ? 'now' : '', 'aria-current': i + 1 === step ? 'step' : null },
+    h('span', { class: 'num', 'aria-hidden': 'true' }, i + 1 < step ? svgIcon('M5 12.5l4.5 4.5L19 7.5') : String(i + 1)), h('span', null, n))));
+  const count = st.playing.length + ' of ' + st.spots + ' playing' + (st.waiting.length ? ', ' + st.waiting.length + ' waiting' : '');
+  let title, text, actions;
+  if (step === 1) {
+    title = 'Sign-ups are open';
+    text = count + '. They close ' + fmtDeadline(r.deadline) + '. Add golfers who don\'t use the app here too.';
+    actions = [h('div', { class: 'btns' },
+      h('button', { class: 'smallbtn', onClick: () => addGolferSheet(r, st) }, 'Add a golfer'),
+      h('button', { class: 'smallbtn', onClick: () => closeSignups(r) }, 'Close sign-ups'))];
+  } else if (step === 2) {
+    title = 'Check the foursomes';
+    text = (closed ? 'Sign-ups are closed: ' : 'Sign-ups are still open: ') + count + '. The draft below is balanced by handicap. Swap names if you like, then approve it. Golfers can\'t see it until you do.';
+    actions = [h('button', { class: 'btn', disabled: st.playing.length ? null : true, onClick: () => approveFoursomes(r, st) }, 'Approve foursomes'),
+      closed ? h('button', { class: 'linkbtn', style: 'text-align:center', onClick: () => go('editRound', { id: r.id }) }, 'Reopen sign-ups') : null];
+  } else if (step === 3) {
+    title = r.pairings.sharedAt ? 'The foursomes changed' : 'Share the foursomes';
+    text = (r.pairings.sharedAt ? 'Golfers see the new foursomes in the app. ' : 'Golfers see them in the app now, and anyone with alerts on gets their tee time. ') + 'Send them to the group text too, so everyone has them.';
+    actions = [h('button', { class: 'btn', onClick: () => textPlayers(r, st) }, 'Share in a group text'),
+      h('div', { class: 'btns' }, h('button', { class: 'smallbtn', onClick: () => copyPairings(r, st) }, 'Copy instead'),
+        h('button', { class: 'smallbtn', onClick: () => unapproveFoursomes(r) }, 'Back to draft'))];
+  } else {
+    title = 'All set';
+    text = 'The foursomes are approved and shared. If you change them, you\'ll be asked to share again.';
+    actions = [h('div', { class: 'btns' }, h('button', { class: 'smallbtn', onClick: () => textPlayers(r, st) }, 'Share again'),
+      h('button', { class: 'smallbtn', onClick: () => unapproveFoursomes(r) }, 'Back to draft'))];
+  }
+  return [h('h2', null, 'Organizer'), h('div', { class: 'card orgsteps' }, track, h('div', { class: 'title' }, title), h('div', null, text), actions)];
+}
+async function closeSignups(r) {
+  if (!confirm('Close sign-ups now? Golfers can\'t sign up or drop out in the app after this. You can still add or remove people.')) return;
+  await safely(() => updateDoc(doc(db, 'rounds', r.id), { deadline: Timestamp.now() }), 'Sign-ups closed. Next, check the foursomes.');
 }
 
 // The ••• menu on a round, for organizers. Delete sits apart at the bottom.
@@ -362,7 +406,7 @@ function googleCalendarUrl(r, st) {
   const stamp = (x) => x.getFullYear() + pad(x.getMonth() + 1) + pad(x.getDate()) + 'T' + pad(x.getHours()) + pad(x.getMinutes()) + '00';
   const start = new Date(y, m - 1, d, hh, mm), end = new Date(y, m - 1, d, hh, mm + 270);
   const c = S.courses[r.courseId];
-  const g = currentGroups(r, st).find((x) => x.players.includes(S.user.uid));
+  const g = myGroup(r, st);
   const details = (g ? 'Your group: ' + g.players.map(nameOf).join(', ') + '\n' : '') + (r.notes ? r.notes + '\n' : '') + 'Details: ' + appUrl();
   const q = { action: 'TEMPLATE', text: 'Golf at ' + courseName(r.courseId), dates: stamp(start) + '/' + stamp(end), details };
   if (c?.address) q.location = c.address;
@@ -380,7 +424,7 @@ function icsText(r, st) {
   const esc = (s) => String(s).replace(/\\/g, '\\\\').replace(/[,;]/g, (c) => '\\' + c).replace(/\n/g, '\\n');
   const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
   const c = S.courses[r.courseId];
-  const g = currentGroups(r, st).find((x) => x.players.includes(S.user.uid));
+  const g = myGroup(r, st);
   const desc = (g ? 'Your group: ' + g.players.map(nameOf).join(', ') + '\n' : '') + (r.notes ? r.notes + '\n' : '') + 'Details: ' + appUrl();
   const alarm = (trig, text) => ['BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:' + trig, 'DESCRIPTION:' + esc(text), 'END:VALARM'];
   return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Tee Times//EN', 'BEGIN:VEVENT',
@@ -400,7 +444,7 @@ function addToCalendar(r, st) {
   // stay on the phone and never reach a server.
   if (isIOS()) {
     const c = S.courses[r.courseId];
-    const g = currentGroups(r, st).find((x) => x.players.includes(S.user.uid));
+    const g = myGroup(r, st);
     const notes = (g ? 'Your group: ' + g.players.map(nameOf).join(', ') + '\n' : '') + (r.notes ? r.notes + '\n' : '') + 'Details: ' + appUrl();
     const q = new URLSearchParams({ id: r.id, date: r.date, time: (myTime(r, st) || (r.teeTimes || [])[0] || '08:00').padStart(5, '0'), course: courseName(r.courseId), addr: c?.address || '', notes });
     window.open(new URL('calendar.html#' + q, location.href).href, '_blank');

@@ -81,7 +81,9 @@ for (const rd of rounds.docs) {
 
   const stateRef = db.doc('alertState/' + r.id);
   const prev = (await stateRef.get()).data();
-  const pairingsAt = r.pairings?.updatedAt ? r.pairings.updatedAt.toMillis() : 0;
+  // Only approved foursomes count. A draft is for organizers, so it sends no alerts and no tee time changes.
+  const published = !!r.pairings?.published;
+  const pairingsAt = published && r.pairings.updatedAt ? r.pairings.updatedAt.toMillis() : 0;
   const next = { playing, waiting, times, pairingsAt: prev ? prev.pairingsAt : pairingsAt, reminded: prev ? !!prev.reminded : false, at: now };
 
   if (!prev) {
@@ -97,16 +99,16 @@ for (const rd of rounds.docs) {
     if (waiting.length >= 3 && (prev.waiting || []).length < 3) {
       for (const u of orgUids) send('nudge', u, waiting.length + ' people are on the waitlist for ' + where + '. Book another tee time? Add it with ••• › Edit round.', r.id);
     }
-    const stillEditing = pairingsAt !== next.pairingsAt; // the foursomes alert will cover tee time changes
+    const stillEditing = !published || pairingsAt !== next.pairingsAt; // the foursomes alert will cover tee time changes
     for (const u of playing) {
       if (told.has(u)) continue;
-      if ((prev.waiting || []).includes(u)) { send('waitlist', u, "A spot opened up: you're in for " + where + '. Tee time ' + withWho(u) + '.', r.id); told.add(u); }
+      if ((prev.waiting || []).includes(u)) { send('waitlist', u, "A spot opened up: you're in for " + where + '.' + (published ? ' Tee time ' + withWho(u) + '.' : ''), r.id); told.add(u); }
       else if (prev.times?.[u] && prev.times[u] !== times[u] && !stillEditing) { send('foursomes', u, 'Your tee time for ' + where + ' is now ' + withWho(u) + '.', r.id); told.add(u); }
     }
   }
   // The evening before.
   if (r.date === tomorrow && hourNow >= 16 && !next.reminded) {
-    if (!firstRun) for (const u of playing) send('reminder', u, 'Golf tomorrow: ' + where + ', ' + withWho(u) + '.', r.id);
+    if (!firstRun) for (const u of playing) send('reminder', u, 'Golf tomorrow: ' + where + (published ? ', ' + withWho(u) : '') + '.', r.id);
     next.reminded = true;
   }
   batch.set(stateRef, next);
