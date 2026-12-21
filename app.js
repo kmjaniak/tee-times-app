@@ -1365,7 +1365,7 @@ function screenFeedback() {
   const text = h('textarea', { rows: 6, maxlength: 2000, placeholder: 'What happened, or what would you like? For a problem, say what you tapped and what you expected.' });
   return [header('Profile', 'Send feedback', true), h('main', null,
     h('div', { class: 'card' },
-      h('div', { class: 'muted small' }, 'This goes to the organizers. Your name is included so they can follow up.'),
+      h('div', { class: 'muted small' }, "The organizers see your message and your name, so they can follow up. Your message (without your name) is also posted on the app's public GitHub page so it can be fixed, so please leave out anything private."),
       kinds,
       h('label', null, 'Your message', text),
       h('button', { class: 'btn', onClick: () => {
@@ -1388,6 +1388,7 @@ function feedbackSection() {
       h('span', { class: 'muted small' }, (f.name || 'Someone') + (f.at ? ' · ' + f.at.toDate().toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : ''))),
     h('div', { style: 'white-space:pre-line' }, f.text),
     f.device ? h('div', { class: 'muted small' }, f.device) : null,
+    f.issue ? h('a', { class: 'small', href: 'https://github.com/kmjaniak/tee-times-app/issues/' + f.issue, target: '_blank', rel: 'noopener' }, 'GitHub issue #' + f.issue) : null,
     h('div', { style: 'display:flex;gap:16px' },
       h('button', { class: 'smallbtn', onClick: () => safely(() => updateDoc(doc(db, 'feedback', f.id), { done: !f.done })) }, f.done ? 'Mark not done' : 'Mark done'),
       h('button', { class: 'smallbtn red', onClick: () => { if (confirm('Delete this feedback?')) safely(() => deleteDoc(doc(db, 'feedback', f.id)), 'Deleted.'); } }, 'Delete'))));

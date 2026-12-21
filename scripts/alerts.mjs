@@ -4,6 +4,7 @@
 //  - the foursomes were set or changed (after the organizer has stopped editing for 10 minutes)
 //  - a new round was posted
 //  - the evening before you play (after 4 pm in the group's time zone)
+// It also posts new feedback from the app as GitHub issues (without the sender's name).
 // What it saw last time is kept in alertState/{roundId}, which the app can't read or write.
 // On its very first run it only records the current state, so nobody gets a pile of old news.
 import admin from 'firebase-admin';
@@ -107,6 +108,34 @@ for (const rd of rounds.docs) {
 }
 batch.set(metaRef, { lastRun: now, ...(firstRun ? { firstRun: now } : {}) }, { merge: true });
 
+// Feedback from the app's form becomes a GitHub issue, without the sender's name (the repo is public).
+// The issue number is saved back on the feedback so it's only posted once.
+let filed = 0;
+const GH_TOKEN = process.env.GITHUB_TOKEN, GH_REPO = process.env.GITHUB_REPOSITORY;
+if (GH_TOKEN && GH_REPO && !DRY) {
+  const KIND = { bug: ['Problem', 'bug'], idea: ['Idea', 'enhancement'], other: ['Feedback', 'question'] };
+  for (const d of (await db.collection('feedback').get()).docs) {
+    const f = d.data();
+    if (f.issue || !f.text) continue;
+    const [word, label] = KIND[f.kind] || KIND.other;
+    const safe = String(f.text).replace(/@/g, '@\u200b'); // no accidental @mentions
+    const first = safe.split('\n')[0];
+    const res = await fetch((process.env.GITHUB_API_URL || 'https://api.github.com') + '/repos/' + GH_REPO + '/issues', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + GH_TOKEN, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        title: word + ': ' + (first.length > 70 ? first.slice(0, 67) + '…' : first),
+        body: safe.split('\n').map((l) => '> ' + l).join('\n') + '\n\n' + (f.device ? 'Device: ' + f.device + '\n' : '') + '_Sent from the feedback form in the app. The sender\'s name is kept private; organizers can see it in Organizer tools > Feedback._',
+        labels: [label],
+      }),
+    });
+    if (!res.ok) { console.error('Could not file issue', res.status, await res.text()); break; }
+    const issue = await res.json();
+    await d.ref.update({ issue: issue.number });
+    filed++;
+  }
+}
+
 let sent = 0, gone = 0;
 for (const m of outbox) {
   for (const d of devices[m.uid]) {
@@ -121,5 +150,5 @@ for (const m of outbox) {
   }
 }
 await batch.commit();
-console.log((firstRun ? 'First run: recorded the current rounds. ' : '') + 'Checked ' + rounds.size + ' rounds, sent ' + sent + ' alerts' + (gone ? ', removed ' + gone + ' old phones' : '') + '.');
+console.log((firstRun ? 'First run: recorded the current rounds. ' : '') + 'Checked ' + rounds.size + ' rounds, sent ' + sent + ' alerts' + (filed ? ', filed ' + filed + ' feedback issues' : '') + (gone ? ', removed ' + gone + ' old phones' : '') + '.');
 process.exit(0);
