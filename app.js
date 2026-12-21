@@ -83,7 +83,9 @@ window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.in
 const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
 const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const me = () => S.members[S.user?.uid];
-const isOrganizer = () => !!(S.user && S.settings && (S.settings.organizers || []).includes((S.user.email || '').toLowerCase()));
+// Listed as an organizer by email. The powers also need that email confirmed (the database rules check both).
+const listedOrganizer = () => !!(S.user && S.settings && (S.settings.organizers || []).includes((S.user.email || '').toLowerCase()));
+const isOrganizer = () => listedOrganizer() && !!S.user.emailVerified;
 // Guests are sign-ups whose id starts with "guest_"; their name and handicap live on the sign-up itself.
 const isGuest = (uid) => String(uid).startsWith('guest_');
 // Golfers an organizer added by hand (no login yet) have ids starting with "m_".
@@ -255,6 +257,18 @@ async function claimLinkInvite() {
     S.claiming = false; render(true);
     toast('That invite link was already used or removed. Ask the organizer for a new one, or ask to join below.');
   }
+}
+// An organizer whose email isn't confirmed yet (a password account) confirms it once to unlock organizer tools.
+function confirmOrganizerCard(maybe) {
+  return h('div', { class: 'notice', style: 'display:flex;flex-direction:column;gap:10px' },
+    maybe ? h('div', null, h('b', null, 'Are you an organizer? '), 'Organizers need to confirm their email first. Tap a link we email to ' + S.user.email + ', then come back.')
+      : h('div', null, h('b', null, 'Confirm your email to use organizer tools. '), "You're listed as an organizer. To keep anyone else from using your email, we need you to tap a link we email to " + S.user.email + '.'),
+    h('div', { class: 'btns' },
+      h('button', { class: 'smallbtn', onClick: () => safely(() => sendWithReturn((o) => sendEmailVerification(auth.currentUser, o)), 'Sent. Check your email (and spam).') }, 'Email me the link'),
+      h('button', { class: 'smallbtn solid', onClick: async () => {
+        const u = auth.currentUser; await reload(u); await u.getIdToken(true);
+        if (u.emailVerified) location.reload(); else toast('Not confirmed yet. Tap the link in the email first.');
+      } }, 'I tapped it')));
 }
 async function recheckVerified() {
   const u = auth.currentUser; if (!u) return;
@@ -548,6 +562,8 @@ function screenPending() {
         }, 'Sent. An organizer will approve you soon.');
       } }, 'Ask to join'),
       h('div', { class: 'muted small' }, 'Signed in as ' + (S.user.email || ''))),
+    // An organizer on a password account that isn't confirmed yet lands here until they confirm their email.
+    S.user.emailVerified ? null : confirmOrganizerCard(true),
     h('button', { class: 'btn quiet', onClick: () => signOut(auth) }, 'Sign out'))];
 }
 async function approveRequest(rq) {
@@ -1672,7 +1688,7 @@ function screenProfile(firstTime) {
     if (!name.value.trim()) { err.textContent = 'Please add your name so the group knows who you are.'; return; }
     const v = hcp.value === '' ? null : Math.round(parseFloat(hcp.value) * 10) / 10;
     safely(async () => {
-      await setDoc(doc(db, 'members', S.user.uid), { name: name.value.trim(), phone: phone.value.trim(), handicap: v, tee, partner: partner.value || null, photo, email: (S.user.email || '').toLowerCase() }, { merge: true });
+      await setDoc(doc(db, 'members', S.user.uid), { name: name.value.trim(), phone: phone.value.trim(), handicap: v, tee, partner: partner.value || null, photo, ...(S.user.emailVerified ? { email: (S.user.email || '').toLowerCase() } : {}) }, { merge: true });
       if (firstTime) tab('rounds');
     }, firstTime ? 'Welcome! Here are the upcoming rounds.' : 'Profile saved.');
   };
@@ -1692,6 +1708,7 @@ function screenProfile(firstTime) {
     firstTime ? null : h('button', { class: 'btn ghost', onClick: () => go('feedback') }, 'Send feedback or report a problem'),
     !firstTime && !isStandalone() ? h('button', { class: 'btn ghost', onClick: () => go('install') }, 'Add this app to your Home Screen') : null,
     !firstTime && isOrganizer() ? h('button', { class: 'btn ghost', onClick: () => go('organizers') }, 'Organizer tools') : null,
+    !firstTime && listedOrganizer() && !isOrganizer() ? confirmOrganizerCard() : null,
     !firstTime ? h('div', { class: 'muted small', style: 'text-align:center' }, 'Signed in as ' + (S.user.email || '')) : null,
     h('button', { class: 'btn quiet', onClick: () => signOut(auth) }, 'Sign out')), firstTime ? null : navBar('profile')];
 }

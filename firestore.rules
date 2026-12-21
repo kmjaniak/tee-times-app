@@ -13,6 +13,10 @@ rules_version = '2';
 //    and can add or remove guests they bring (until the deadline).
 //  - Organizers (listed in the app's Organizer tools) manage rounds, courses, pairings and anyone's sign-up.
 //  - The alerts job's own records (alertState, serverOnly) have no rules here, so no app user can read them.
+//  - Organizer powers need a confirmed email. Otherwise someone could create a password account
+//    with the email of an organizer who hasn't signed up yet, and get their powers.
+//  - Every write is limited to the fields the app actually uses, with length limits, so nobody can
+//    stuff extra data in, claim someone else's email, or push the alerts job into spamming GitHub.
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -28,8 +32,19 @@ service cloud.firestore {
     function isOrganizer() {
       return signedIn()
         && request.auth.token.email != null
+        && request.auth.token.email_verified == true
         && exists(settingsPath())
         && request.auth.token.email.lower() in get(settingsPath()).data.organizers;
+    }
+
+    // An optional text field is missing, empty (null), or a string of at most max characters.
+    function shortText(d, key, max) {
+      return !(key in d) || d[key] == null || (d[key] is string && d[key].size() <= max);
+    }
+
+    // Only these keys may change, comparing the new doc with the old one (or with nothing, when creating).
+    function onlyChanges(keys) {
+      return request.resource.data.diff(resource == null ? {} : resource.data).affectedKeys().hasOnly(keys);
     }
 
     function isApproved() {
@@ -54,11 +69,26 @@ service cloud.firestore {
     match /members/{uid} {
       allow read: if isApproved() || (signedIn() && request.auth.uid == uid);
       // A new golfer can make their profile only after an organizer approves them.
-      allow create: if (isOrganizer()
-        || (signedIn() && request.auth.uid == uid
-            && exists(/databases/$(database)/documents/access/$(uid)))) && photoOk();
-      allow update: if signedIn() && (request.auth.uid == uid || isOrganizer()) && photoOk();
+      allow create: if ((isOrganizer() && request.auth.uid != uid)
+        || (signedIn() && request.auth.uid == uid && ownProfileOk()
+            && (isOrganizer() || exists(/databases/$(database)/documents/access/$(uid))))) && photoOk();
+      allow update: if signedIn()
+        && ((request.auth.uid == uid && ownProfileOk()) || (isOrganizer() && request.auth.uid != uid))
+        && photoOk();
       allow delete: if isOrganizer();
+
+      // Your own profile: only the fields the profile screen saves, sensible lengths, and the email
+      // can only be your own confirmed email (the app matches people and organizers by it).
+      function ownProfileOk() {
+        let d = request.resource.data;
+        return onlyChanges(['name', 'phone', 'handicap', 'tee', 'partner', 'photo', 'email', 'alerts'])
+          && shortText(d, 'name', 80) && shortText(d, 'phone', 30) && shortText(d, 'tee', 20) && shortText(d, 'partner', 128)
+          && (!('handicap' in d) || d.handicap == null || d.handicap is number)
+          && (!('alerts' in d) || d.alerts is map)
+          && (onlyChanges(['name', 'phone', 'handicap', 'tee', 'partner', 'photo', 'alerts'])
+              || d.email == ''
+              || (request.auth.token.email_verified == true && d.email == request.auth.token.email.lower()));
+      }
 
       // Profile photos are small JPEG thumbnails made in the app; anything else is refused.
       function photoOk() {
@@ -114,7 +144,9 @@ service cloud.firestore {
       allow create: if signedIn() && request.auth.uid == uid
         && request.resource.data.keys().hasOnly(['name', 'email', 'createdAt'])
         && request.resource.data.name is string && request.resource.data.name.size() > 0
-        && request.resource.data.name.size() <= 80;
+        && request.resource.data.name.size() <= 80
+        // The email organizers see is the account's real email, so nobody can pose as someone else.
+        && request.resource.data.email == request.auth.token.email.lower();
       allow delete: if isOrganizer() || (signedIn() && request.auth.uid == uid);
     }
 
@@ -125,6 +157,8 @@ service cloud.firestore {
       allow create, update: if isApproved()
         && request.resource.data.uid == request.auth.uid
         && request.resource.data.keys().hasOnly(['uid', 'sub', 'at'])
+        && request.resource.data.sub is map
+        && request.resource.data.sub.endpoint is string && request.resource.data.sub.endpoint.matches('https://.{10,1000}')
         && (resource == null || resource.data.uid == request.auth.uid);
     }
 
@@ -136,6 +170,7 @@ service cloud.firestore {
         && request.resource.data.kind in ['bug', 'idea', 'other']
         && request.resource.data.text is string
         && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 2000
+        && shortText(request.resource.data, 'name', 80) && shortText(request.resource.data, 'device', 100)
         && request.resource.data.at == request.time;
       allow read, delete: if isOrganizer();
       allow update: if isOrganizer() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['done']);
@@ -159,16 +194,24 @@ service cloud.firestore {
           return uid.matches('guest_.*');
         }
         allow read: if isApproved();
+        function guestOk() {
+          let d = request.resource.data;
+          return d.name is string && d.name.size() > 0 && d.name.size() <= 80
+            && shortText(d, 'phone', 30) && shortText(d, 'tee', 20)
+            && (!('handicap' in d) || d.handicap == null || d.handicap is number || (d.handicap is string && d.handicap.size() <= 10));
+        }
+        // Sign-ups line up by createdAt (the waitlist order), and it must be the server's clock.
         allow create: if request.resource.data.createdAt == request.time
           && (isOrganizer()
-              || (isApproved() && request.auth.uid == uid && beforeDeadline())
+              || (isApproved() && request.auth.uid == uid && beforeDeadline()
+                  && request.resource.data.keys().hasOnly(['createdAt']))
               || (isApproved() && isGuestId() && request.resource.data.host == request.auth.uid
-                  && request.resource.data.name is string && request.resource.data.name.size() > 0
-                  && beforeDeadline()));
+                  && request.resource.data.keys().hasOnly(['createdAt', 'guest', 'name', 'handicap', 'tee', 'phone', 'host'])
+                  && guestOk() && beforeDeadline()));
         // Whoever brought a guest (or an organizer) can fix the guest's name, handicap, tees or phone.
         allow update: if isGuestId()
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'handicap', 'tee', 'phone'])
-          && request.resource.data.name is string && request.resource.data.name.size() > 0
+          && guestOk()
           && (isOrganizer() || (isApproved() && resource.data.host == request.auth.uid));
         allow delete: if isOrganizer()
           || (signedIn() && request.auth.uid == uid && beforeDeadline())
