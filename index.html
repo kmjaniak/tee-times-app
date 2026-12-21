@@ -117,7 +117,7 @@
   .step .txt { font-size: 1rem; line-height: 1.45; padding-top: 4px; }
   .glyph { display: inline-flex; vertical-align: middle; background: #fff; border: 1px solid var(--line); border-radius: 6px; padding: 2px 4px; margin: 0 2px; }
   nav { position: fixed; left: 0; right: 0; bottom: 0; background: rgba(255,255,255,.92); -webkit-backdrop-filter: saturate(180%) blur(18px); backdrop-filter: saturate(180%) blur(18px); border-top: 1px solid rgba(27,38,32,.08); z-index: 10; padding: 6px 8px calc(env(safe-area-inset-bottom) + 8px); }
-  nav .inner { max-width: 560px; margin: 0 auto; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  nav .inner { max-width: 560px; margin: 0 auto; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
   nav button { min-height: 52px; border: none; background: transparent; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-size: 0.765rem; font-weight: 600; color: var(--muted); }
   nav button .ind { width: 56px; height: 30px; border-radius: 15px; display: flex; align-items: center; justify-content: center; transition: background .15s ease; }
   nav button .ind svg { width: 22px; height: 22px; }
@@ -280,6 +280,12 @@
   .satchips:empty { display: none; }
   .satchips span { background: var(--tint); color: var(--green); border-radius: 999px; padding: 6px 12px; font-size: 0.85rem; font-weight: 600; }
   .satchips span.up { background: #FFF3DD; color: #8A5D0A; }
+  .orgtag { font-size: 0.72rem; font-weight: 700; color: #5A4200; background: #F6E3AE; border-radius: 6px; padding: 2px 6px; margin-left: 6px; vertical-align: 1px; }
+  .mstat { font-size: 0.8rem; font-weight: 600; margin-top: 2px; display: flex; align-items: center; gap: 6px; }
+  .mstat::before { content: ''; width: 7px; height: 7px; border-radius: 50%; flex-shrink: 0; }
+  .mstat.on { color: var(--green); } .mstat.on::before { background: #34B36E; }
+  .mstat.warn { color: #8A5D0A; } .mstat.warn::before { background: #E0A43A; }
+  .mstat.off { color: var(--muted); } .mstat.off::before { background: #B9C0BB; }
   .center { min-height: 60vh; display: flex; align-items: center; justify-content: center; color: var(--muted); }
   .brand { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 32px 20px 28px; text-align: center; background: var(--hero); color: #fff; border-radius: 20px; }
   .brand .muted { color: #A9C8B6; }
