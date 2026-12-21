@@ -67,7 +67,10 @@ service cloud.firestore {
         // The group picture is a small JPEG made in the app, like profile photos.
         && (!('logo' in request.resource.data)
             || (request.resource.data.logo is string && request.resource.data.logo.size() < 60000
-                && request.resource.data.logo.matches('data:image/jpeg;base64,[A-Za-z0-9+/=]+')));
+                && request.resource.data.logo.matches('data:image/jpeg;base64,[A-Za-z0-9+/=]+')))
+        // Mapbox public token for satellite hole maps.
+        && (!('mapboxKey' in request.resource.data) || request.resource.data.mapboxKey == ''
+            || (request.resource.data.mapboxKey is string && request.resource.data.mapboxKey.matches('pk[.][A-Za-z0-9._-]{20,300}')));
     }
 
     match /members/{uid} {
