@@ -2576,9 +2576,33 @@ function satMap(map, hole, key, courseId) {
   const pad = 256 * 1.2;
   const tx0 = Math.floor((Math.min(...xs) - pad) / 256), tx1 = Math.floor((Math.max(...xs) + pad) / 256);
   const ty0 = Math.floor((Math.min(...ys) - pad) / 256), ty1 = Math.floor((Math.max(...ys) + pad) / 256);
+  // Mapbox's style tiles first (what a default public token is made for), then its older tile address.
+  const tok = encodeURIComponent(key);
+  const tileUrls = (x, y) => ['https://api.mapbox.com/styles/v1/mapbox/satellite-v9/tiles/256/' + Z + '/' + x + '/' + y + '@2x?access_token=' + tok,
+    'https://api.mapbox.com/v4/mapbox.satellite/' + Z + '/' + x + '/' + y + '@2x.jpg90?access_token=' + tok];
+  let loaded = 0, failed = 0, noted = false;
+  const satNote = () => {
+    if (noted || loaded) return; noted = true;
+    const note = h('div', { class: 'satnote' }, "Satellite photos didn't load. Check the Mapbox token in Organizer tools, Settings.");
+    box.append(note);
+    // Ask Mapbox why, so the message says what to fix.
+    fetch(tileUrls(tx0 + ox / 256, ty0 + oy / 256)[0]).then(async (r) => {
+      if (r.ok) return;
+      let why = ''; try { why = (await r.json()).message || ''; } catch { /* not JSON */ }
+      note.textContent = "Satellite photos didn't load" + (why ? ' (Mapbox says: ' + why + ')' : ' (error ' + r.status + ')') + '. Check the Mapbox token in Organizer tools, Settings.';
+    }).catch(() => { note.textContent = "Satellite photos didn't load. Check your connection, or the Mapbox token in Organizer tools, Settings."; });
+  };
   for (let tx = tx0; tx <= tx1; tx++) for (let ty = ty0; ty <= ty1; ty++) {
-    world.append(h('img', { class: 'sattile', alt: '', draggable: 'false', style: 'left:' + tx * 256 + 'px;top:' + ty * 256 + 'px',
-      src: 'https://api.mapbox.com/v4/mapbox.satellite/' + Z + '/' + (tx + ox / 256) + '/' + (ty + oy / 256) + '@2x.jpg90?access_token=' + encodeURIComponent(key) }));
+    const urls = tileUrls(tx + ox / 256, ty + oy / 256);
+    let k = 0;
+    const img = h('img', { class: 'sattile', alt: '', draggable: 'false', style: 'left:' + tx * 256 + 'px;top:' + ty * 256 + 'px', src: urls[0] });
+    img.addEventListener('load', () => { loaded++; const n = box.querySelector('.satnote'); if (n) n.remove(); });
+    img.addEventListener('error', () => {
+      if (++k < urls.length) { img.src = urls[k]; return; }
+      img.style.visibility = 'hidden';
+      if (++failed >= 3) satNote();
+    });
+    world.append(img);
   }
   // Outlines of greens, tees and bunkers, and the hole's line, drawn in the same coordinates.
   const svg = svgEl('svg', { class: 'satsvg', width: (tx1 + 1) * 256, height: (ty1 + 1) * 256 });
