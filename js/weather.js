@@ -81,18 +81,16 @@ export function weatherCard(r, time) {
     const i = at(start);
     if (i < 0) { box.replaceChildren(); return; }
     const [, icon, label] = wxLabel(d.code[i]);
-    const hours = [0, 1, 2, 3, 4].map((k) => start + k).filter((hh) => hh < 24 && at(hh) >= 0).map((hh) => {
+    const hours = [1, 2, 3, 4, 5].map((k) => start + k).filter((hh) => hh < 24 && at(hh) >= 0).map((hh) => {
       const j = at(hh);
-      return h('div', { class: 'wx-hour' }, h('div', { class: 'small' }, hourLabel(hh)), h('div', { class: 'wx-hicon', 'aria-hidden': 'true' }, wxLabel(d.code[j])[1]),
-        h('div', { style: 'font-weight:700' }, Math.round(d.temp[j]) + '°'), h('div', { class: 'small' }, (d.rain[j] ?? 0) + '%'));
+      return h('div', { class: 'wx-hour' }, h('div', { class: 'muted small' }, hourLabel(hh)), h('div', { class: 'wx-hicon', 'aria-hidden': 'true' }, wxLabel(d.code[j])[1]),
+        h('div', { style: 'font-weight:600' }, Math.round(d.temp[j]) + '°'), h('div', { class: 'muted small' }, (d.rain[j] ?? 0) + '%'));
     });
-    box.replaceChildren(h('div', { class: 'wx sky-' + wxSky(d.code[i]), role: 'group', 'aria-label': 'Weather at your tee time' },
+    box.replaceChildren(h('div', { class: 'card wx sky-' + wxSky(d.code[i]), role: 'group', 'aria-label': 'Weather at your tee time' },
       h('div', { class: 'wx-top' },
         h('div', { class: 'wx-icon', 'aria-hidden': 'true' }, icon),
-        h('div', null, h('div', { class: 'wx-temp' }, Math.round(d.temp[i]) + '°F'), h('div', null, label + ' at ' + fmtTime(time)))),
-      h('div', { class: 'wx-chips' },
-        h('span', null, '💧 ' + (d.rain[i] ?? 0) + '% chance of rain'),
-        h('span', null, '💨 Wind ' + Math.round(d.wind[i]) + ' mph')),
+        h('div', { class: 'grow' }, h('div', { class: 'wx-temp' }, Math.round(d.temp[i]) + '°', h('span', { class: 'wx-label' }, label)),
+          h('div', { class: 'muted' }, 'At ' + fmtTime(time) + ' · ' + (d.rain[i] ?? 0) + '% rain · wind ' + Math.round(d.wind[i]) + ' mph'))),
       hours.length > 1 ? h('div', { class: 'wx-hours' }, hours) : null));
   };
   loadWeather(r, c, () => { if (box.isConnected) show(weatherCache[key]); else if (S.screen === 'round') render(); });
