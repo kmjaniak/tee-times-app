@@ -39,12 +39,6 @@ Pushes to `main` go live on GitHub Pages through the "Deploy to GitHub Pages" ac
 
 When a change edits cached files, bump `CACHE` in `sw.js` so phones pick it up.
 
-## Trying a change before it goes live
-
-Each pull request gets its own temporary copy of the app on Firebase Hosting (`.github/workflows/preview.yml`). A bot posts its address on the pull request, and it stops working 7 days after the last push. It uses the same `FIREBASE_SERVICE_ACCOUNT` secret, which needs the "Firebase Hosting Admin" role for this.
-
-The preview uses the real group data, so sign-ups made there are real. Phone alerts belong to one web address, so test those on the live app.
-
 ## Database rules
 
 `firestore.rules` publishes itself: when a change to it lands on `main`, the "Publish Firestore rules" action publishes it through the Firebase Rules API. It uses the repo secret `FIREBASE_SERVICE_ACCOUNT`, a Google service account key with the Firebase Rules Admin role. You can also run it by hand from the Actions tab.
