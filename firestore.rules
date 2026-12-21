@@ -88,11 +88,12 @@ service cloud.firestore {
       // can only be your own confirmed email (the app matches people and organizers by it).
       function ownProfileOk() {
         let d = request.resource.data;
-        return onlyChanges(['name', 'phone', 'handicap', 'tee', 'partner', 'photo', 'email', 'alerts'])
+        return onlyChanges(['name', 'phone', 'handicap', 'tee', 'partner', 'photo', 'email', 'alerts', 'seen'])
+          && (!('seen' in d) || d.seen == request.time || (resource != null && 'seen' in resource.data && d.seen == resource.data.seen))
           && shortText(d, 'name', 80) && shortText(d, 'phone', 30) && shortText(d, 'tee', 20) && shortText(d, 'partner', 128)
           && (!('handicap' in d) || d.handicap == null || d.handicap is number)
           && (!('alerts' in d) || d.alerts is map)
-          && (onlyChanges(['name', 'phone', 'handicap', 'tee', 'partner', 'photo', 'alerts'])
+          && (onlyChanges(['name', 'phone', 'handicap', 'tee', 'partner', 'photo', 'alerts', 'seen'])
               || d.email == ''
               || (request.auth.token.email_verified == true && d.email == request.auth.token.email.lower()));
       }

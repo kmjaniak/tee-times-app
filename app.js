@@ -308,10 +308,18 @@ function checkGate() {
   startData();
   render(true);
 }
+// "Last opened" on the Group tab: the app notes when you open it, at most every few hours.
+function stampSeen() {
+  const m = me(); if (!m) return;
+  const at = m.seen?.toMillis ? m.seen.toMillis() : 0;
+  if (Date.now() - at < 3 * 3600e3) return;
+  updateDoc(doc(db, 'members', S.user.uid), { seen: serverTimestamp() }).catch(() => {});
+}
 function startData() {
   unsubs.push(onSnapshot(collection(db, 'members'), (snap) => {
     const first = !S.membersLoaded; // the first load replaces the "Loading…" screen, even on a form screen
     S.members = {}; snap.forEach((d) => { S.members[d.id] = d.data(); }); S.membersLoaded = true; render(first);
+    if (first) stampSeen();
   }, onErr));
   unsubs.push(onSnapshot(collection(db, 'courses'), (snap) => {
     S.courses = {}; snap.forEach((d) => { S.courses[d.id] = { id: d.id, ...d.data() }; }); render();
@@ -407,6 +415,7 @@ function route() {
     case 'round': return screenRound();
     case 'editRound': return screenEditRound();
     case 'courses': return screenCourses();
+    case 'group': return screenGroup();
     case 'course': return screenCourse();
     case 'editCourse': return screenEditCourse();
     case 'profile': return screenProfile(false);
@@ -433,11 +442,11 @@ function header(kicker, title, withBack, right, cls) {
 // Organizers see a red count on the Profile tab while someone is waiting to be approved or there's new feedback.
 function navBar(active) {
   const pending = isOrganizer() ? S.requests.length + S.feedback.filter((f) => !f.done).length : 0;
-  const icons = { rounds: 'M6 21V4M6 4h11l-2.5 4L17 12H6', courses: 'M12 21s-7-6.2-7-11a7 7 0 0114 0c0 4.8-7 11-7 11zM12 12.5a2.5 2.5 0 100-5 2.5 2.5 0 000 5z', profile: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4.5 21a7.5 7.5 0 0115 0' };
+  const icons = { rounds: 'M6 21V4M6 4h11l-2.5 4L17 12H6', courses: 'M12 21s-7-6.2-7-11a7 7 0 0114 0c0 4.8-7 11-7 11zM12 12.5a2.5 2.5 0 100-5 2.5 2.5 0 000 5z', profile: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4.5 21a7.5 7.5 0 0115 0', group: 'M16 20v-1.5a3.5 3.5 0 00-3.5-3.5h-5A3.5 3.5 0 004 18.5V20M10 11.5a3.25 3.25 0 100-6.5 3.25 3.25 0 000 6.5zM20 20v-1.5a3.5 3.5 0 00-2.6-3.38M15.5 5.13a3.25 3.25 0 010 6.24' };
   const item = (key, label) => h('button', { class: active === key ? 'on' : '', onClick: () => tab(key), 'aria-current': active === key ? 'page' : null },
     h('span', { class: 'ind' }, svgIcon(icons[key])), label,
     key === 'profile' && pending ? h('span', { class: 'count', 'aria-label': pending + ' need your attention' }, pending) : null);
-  return h('nav', null, h('div', { class: 'inner' }, item('rounds', 'Rounds'), item('courses', 'Courses'), item('profile', 'Profile')));
+  return h('nav', null, h('div', { class: 'inner' }, item('rounds', 'Rounds'), item('courses', 'Courses'), item('group', 'Group'), item('profile', 'Profile')));
 }
 
 // Emails from Firebase (password reset, confirm email) get a "Continue" button back to this app.
@@ -1928,7 +1937,6 @@ const ORG_SECTIONS = [
   ['requests', 'Join requests'],
   ['feedback', 'Feedback'],
   ['invites', 'Invite golfers'],
-  ['golfers', 'Golfers'],
   ['organizers', 'Organizers'],
   ['settings', 'Group settings'],
 ];
@@ -2064,7 +2072,6 @@ function screenOrganizers() {
   if (section === 'requests') body = [h('div', { class: 'muted small' }, 'People who asked to join without an invite. Approve only people you know: they will see everyone\'s phone numbers.'), requestsSection()];
   else if (section === 'invites') body = invitesSection();
   else if (section === 'feedback') body = feedbackSection();
-  else if (section === 'golfers') body = golfersSection(orgs);
   else if (section === 'settings') {
     const groupName = h('input', { value: S.settings.groupName || '' });
     body = [h('div', { class: 'card' },
@@ -2142,13 +2149,72 @@ function autoMergeRoster() {
 //  - Merge: once that person joins with their own login, move their upcoming rounds over and drop the hand-added entry.
 //  - Remove: they lose access, their profile and upcoming sign-ups go, and any invite for them is
 //    deleted so they can't get straight back in. Their login stays, but only shows "Ask to join".
-function golfersSection(orgs) {
-  const list = Object.entries(S.members)
-    .filter(([uid, m]) => uid !== S.user.uid && !orgs.includes(m.email || ''))
-    .sort((a, b) => (a[1].name || '').localeCompare(b[1].name || ''));
-  const twinOf = (rid) => rosterTwin(rid);
-  const invited = (m) => (m.email && S.invites.some((iv) => iv.email === m.email)) || S.linkInvites.some((iv) => iv.memberId && S.members[iv.memberId] === m);
-  const remove = (uid, m) => {
+// ---------- Group ----------
+// Everyone in the group. Organizers also see who is on the app and when they last opened it, and can add
+// people (without inviting them), invite them, sign them in or out of rounds, edit and remove them.
+const agoText = (ms) => {
+  const m = Math.round((Date.now() - ms) / 60000);
+  if (m < 60) return 'just now';
+  const hrs = Math.round(m / 60); if (hrs < 24) return hrs + (hrs === 1 ? ' hour ago' : ' hours ago');
+  const d = Math.round(hrs / 24); if (d < 14) return d === 1 ? 'yesterday' : d + ' days ago';
+  return 'on ' + new Date(ms).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+};
+function memberStatus(uid, m) {
+  if (isRoster(uid)) return rosterTwin(uid) ? { text: 'Joined the app: merge to combine', tone: 'warn' } : isInvited(m) ? { text: 'Invited, not on the app yet', tone: 'warn' } : { text: 'Not on the app', tone: 'off' };
+  const at = m.seen?.toMillis ? m.seen.toMillis() : 0;
+  return { text: at ? 'Opened the app ' + agoText(at) : 'On the app', tone: 'on' };
+}
+// Sign someone in or out of the upcoming rounds, for golfers who don't use the app.
+function roundsSheet(uid, m) {
+  if (!S.rounds.length) { toast('No upcoming rounds yet.'); return; }
+  sheet((m.name || 'Golfer') + ': rounds', S.rounds.map((r) => {
+    const st = roundState(r), inIt = st.playing.includes(uid) || st.waiting.includes(uid);
+    const label = fmtDay(r.date) + ' · ' + courseName(r.courseId) + (inIt ? (st.waiting.includes(uid) ? ' (waitlist): take out' : ' (in): take out') : ': sign up');
+    return { label, cls: inIt ? 'danger' : 'ghost', run: () => inIt ? leave(r, uid) : join(r, uid) };
+  }));
+}
+function memberSheet(uid, m) {
+  const roster = isRoster(uid), twin = roster ? rosterTwin(uid) : null;
+  sheet(m.name || 'Golfer', [
+    { label: 'Sign up for rounds', run: () => roundsSheet(uid, m) },
+    roster && twin ? { label: 'Merge with their new login', run: () => { if (confirm('Move ' + (m.name || 'this golfer') + "'s upcoming rounds to their new login and remove the hand-added entry?")) mergeRoster(uid, twin); } } : null,
+    roster && !twin && !isInvited(m) ? { label: 'Invite to the app', run: () => inviteGolfer(uid, m) } : null,
+    { label: 'Edit', run: () => go(roster ? 'editGolfer' : 'editGolfer', { id: uid }) },
+    uid !== S.user.uid ? { label: 'Remove from the group', cls: 'danger', run: () => removeGolfer(uid, m) } : null,
+  ].filter(Boolean));
+}
+function screenGroup() {
+  const org = isOrganizer();
+  const orgs = S.settings.organizers || [];
+  const list = Object.entries(S.members).sort((a, b) => (a[1].name || '').localeCompare(b[1].name || ''));
+  const counts = org ? { on: list.filter(([u]) => !isRoster(u)).length, off: list.filter(([u]) => isRoster(u)).length } : null;
+  const rows = list.map(([uid, m]) => {
+    const st = org ? memberStatus(uid, m) : null;
+    const isOrg = !isRoster(uid) && m.email && orgs.includes(m.email);
+    const facts = [m.handicap != null && m.handicap !== '' ? 'Hcp ' + m.handicap : null, m.tee ? m.tee + ' tees' : null].filter(Boolean).join(' · ');
+    const inner = [avatar(uid, 'sm'),
+      h('div', { class: 'grow' },
+        h('div', { style: 'font-weight:600' }, m.name || 'Golfer', uid === S.user.uid ? h('span', { class: 'muted small' }, ' (you)') : null, isOrg ? h('span', { class: 'orgtag' }, 'Organizer') : null),
+        facts ? h('div', { class: 'muted small' }, facts) : null,
+        st ? h('div', { class: 'mstat ' + st.tone }, st.text) : null),
+      org ? svgIcon('M9 6l6 6-6 6') : null];
+    return org ? h('button', { class: 'row hubrow', onClick: () => memberSheet(uid, m) }, inner) : h('div', { class: 'row' }, inner);
+  });
+  return [header(S.settings.groupName || 'Our golf group', 'Group'), h('main', null,
+    org && S.requests.length ? h('div', { class: 'news', style: 'background:var(--warn-bg)' },
+      h('div', { class: 'grow' }, S.requests.length === 1 ? (S.requests[0].name || 'Someone') + ' is asking to join.' : S.requests.length + ' people are asking to join.'),
+      h('button', { class: 'smallbtn', onClick: () => go('organizers', { section: 'requests' }) }, 'Review')) : null,
+    org ? h('div', { class: 'btns' },
+      h('button', { class: 'btn', onClick: () => go('editGolfer', {}) }, '+ Add someone'),
+      h('button', { class: 'btn ghost', onClick: () => go('organizers', { section: 'invites' }) }, 'Invites')) : null,
+    org ? h('div', { class: 'muted small' }, 'Adding someone puts them on the roster so you can sign them up for rounds. It doesn\'t send anything. Invite them to the app separately, any time.') : null,
+    h('h2', null, list.length + (list.length === 1 ? ' golfer' : ' golfers') + (counts ? ' · ' + counts.on + ' on the app' : '')),
+    h('div', { class: 'list' }, rows)), navBar('group')];
+}
+
+// Golfer actions, shared by the Group tab and Organizer tools.
+const isInvited = (m) => (m.email && S.invites.some((iv) => iv.email === m.email)) || S.linkInvites.some((iv) => iv.memberId && S.members[iv.memberId] === m);
+function removeGolfer(uid, m) {
     if (!confirm('Remove ' + (m.name || 'this golfer') + ' from the group?' + (isRoster(uid) ? '' : " They won't be able to see anything until you invite or approve them again."))) return;
     safely(async () => {
       const b = writeBatch(db);
@@ -2163,8 +2229,8 @@ function golfersSection(orgs) {
       await b.commit();
       render(true);
     }, (m.name || 'They') + ' was removed from the group.');
-  };
-  const invite = (uid, m) => {
+}
+function inviteGolfer(uid, m) {
     if (m.email) {
       safely(async () => { await setDoc(doc(db, 'invites', m.email), { name: m.name || '', invitedBy: S.user.uid, at: serverTimestamp() }); render(true); },
         'Invited. Tap Send next to ' + (m.name || 'them') + ' in the invite list to let them know.');
@@ -2173,22 +2239,6 @@ function golfersSection(orgs) {
       safely(async () => { await setDoc(doc(db, 'linkInvites', iv.code), { name: iv.name, phone: iv.phone, memberId: uid, invitedBy: S.user.uid, at: serverTimestamp() }); render(true); },
         'Invited. Tap Text next to ' + (m.name || 'them') + ' in the invite list to send their link.');
     } else toast('Add their email or cell number first (tap Edit).');
-  };
-  return [h('button', { class: 'btn ghost', onClick: () => go('editGolfer', {}) }, '+ Add a golfer'),
-    list.length ? h('div', { class: 'list' }, list.map(([uid, m]) => {
-      const roster = isRoster(uid);
-      const twin = roster ? twinOf(uid) : null;
-      const sub = roster
-        ? (twin ? 'Joined the app. Tap Merge to combine.' : (invited(m) ? 'Invited' : 'Added by you, not on the app yet'))
-        : (m.email || '');
-      return h('div', { class: 'row' },
-        avatar(uid, 'sm'),
-        h('div', { class: 'grow' }, h('div', { style: 'font-weight:600' }, m.name || 'Golfer'), sub ? h('div', { class: 'muted small' }, sub) : null),
-        roster && twin ? h('button', { class: 'linkbtn', onClick: () => { if (confirm('Move ' + (m.name || 'this golfer') + "'s upcoming rounds to their new login and remove the hand-added entry?")) mergeRoster(uid, twin); } }, 'Merge') : null,
-        roster && !twin && !invited(m) ? h('button', { class: 'linkbtn', onClick: () => invite(uid, m) }, 'Invite') : null,
-        roster ? h('button', { class: 'linkbtn', onClick: () => go('editGolfer', { id: uid }) }, 'Edit') : null,
-        h('button', { class: 'linkbtn', style: 'color:#B3261E', 'aria-label': 'Remove ' + (m.name || 'golfer') + ' from the group', onClick: () => remove(uid, m) }, 'Remove'));
-    })) : h('div', { class: 'muted small' }, 'No other golfers yet. Add them here, even before they use the app.')];
 }
 
 // Add or edit a golfer by hand. They don't need the app; organizers sign them up for rounds.
@@ -2200,16 +2250,17 @@ function screenEditGolfer() {
   const tee = h('select', { 'aria-label': 'Tees' }, TEES.map((t) => h('option', { value: t, selected: t === (m.tee || 'White') ? true : null }, t)));
   const phone = h('input', { type: 'tel', autocomplete: 'off', placeholder: 'Optional', value: m.phone || '' });
   const email = h('input', { type: 'email', inputmode: 'email', autocomplete: 'off', placeholder: 'Optional', value: m.email || '' });
-  return [header('Organizer tools', id ? 'Edit golfer' : 'Add a golfer', true), h('main', null,
+  const roster = !id || isRoster(id); // people on the app keep their own login email
+  return [header('Group', id ? 'Edit golfer' : 'Add someone', true), h('main', null,
     h('div', { class: 'card' },
-      h('div', { class: 'muted small' }, "They don't need the app. You can add them to rounds and they'll be in the pairings. Invite them later if you like."),
+      roster ? h('div', { class: 'muted small' }, "They don't need the app, and nothing is sent to them. You can sign them up for rounds and they'll be in the pairings. Invite them later if you like.") : null,
       h('label', null, 'Name', name),
       h('label', null, 'Handicap', hcp),
       h('label', null, 'Tees', tee),
       h('label', null, 'Mobile number', phone),
       h('div', { class: 'muted small', style: 'margin-top:-2px' }, 'Used for the group text.'),
-      h('label', null, 'Email', email),
-      h('div', { class: 'muted small', style: 'margin-top:-2px' }, 'Only needed if you invite them later.'),
+      roster ? h('label', null, 'Email', email) : null,
+      roster ? h('div', { class: 'muted small', style: 'margin-top:-2px' }, 'Only needed if you invite them later.') : null,
       h('button', { class: 'btn', onClick: () => {
         const n = name.value.trim();
         if (!n) { toast('Type their name.'); return; }
@@ -2219,10 +2270,11 @@ function screenEditGolfer() {
         if (e && !/^[^\s@\/]+@[^\s@\/]+\.[^\s@\/]+$/.test(e)) { toast("That email doesn't look right."); return; }
         const docId = id || 'm_' + newCode().slice(0, 16);
         safely(async () => {
-          await setDoc(doc(db, 'members', docId), { name: n, handicap: v === '' ? null : Math.round(parseFloat(v) * 10) / 10, tee: tee.value, phone: phone.value.trim(), email: e, addedBy: S.user.uid }, { merge: true });
+          const data = { name: n, handicap: v === '' ? null : Math.round(parseFloat(v) * 10) / 10, tee: tee.value, phone: phone.value.trim() };
+          await setDoc(doc(db, 'members', docId), roster ? { ...data, email: e, addedBy: S.user.uid } : data, { merge: true });
           back();
-        }, id ? 'Saved.' : n + ' added. You can now add them to rounds.');
-      } }, id ? 'Save' : 'Add golfer')))];
+        }, id ? 'Saved.' : n + ' added. Tap their name to sign them up for rounds.');
+      } }, id ? 'Save' : 'Add to the group')))];
 }
 
 // ---------- Add to Home Screen ----------
