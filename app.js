@@ -55,8 +55,9 @@ function h(tag, props, ...kids) {
   }
   return el;
 }
-const svgIcon = (d) => {
+const svgIcon = (d, cls) => {
   const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  if (cls) s.setAttribute('class', cls);
   s.setAttribute('width', '18'); s.setAttribute('height', '18'); s.setAttribute('viewBox', '0 0 24 24');
   s.setAttribute('fill', 'none'); s.setAttribute('stroke', 'currentColor'); s.setAttribute('stroke-width', '2');
   s.setAttribute('stroke-linecap', 'round'); s.setAttribute('stroke-linejoin', 'round');
@@ -359,10 +360,26 @@ function roundState(r) {
 }
 
 // ---------- Render ----------
+let lastScreenKey = '';
+// "Tees off in 2 days, 4 hours": counted from the round's date and tee time, refreshed every 30 seconds.
+function countdownText(date, time) {
+  const [y, m, d] = date.split('-').map(Number), [hh, mm] = (time || '08:00').split(':').map(Number);
+  const mins = Math.round((new Date(y, m - 1, d, hh, mm) - Date.now()) / 60000);
+  if (mins <= 0) return mins > -300 ? 'On the course now' : '';
+  const days = Math.floor(mins / 1440), hrs = Math.floor((mins % 1440) / 60), min = mins % 60;
+  const part = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
+  return 'Tees off in ' + (days ? part(days, 'day') + (hrs ? ', ' + part(hrs, 'hour') : '') : hrs ? part(hrs, 'hour') + (min ? ', ' + part(min, 'minute') : '') : part(min, 'minute'));
+}
+function tickCountdowns() { document.querySelectorAll('[data-countdown]').forEach((el) => { const [d, t] = el.dataset.countdown.split(' '); el.textContent = countdownText(d, t); }); }
+setInterval(tickCountdowns, 30000);
 function render(force) {
   if (!force && isFormScreen()) return; // don't wipe what someone is typing
   const view = route();
   app.replaceChildren(...view.flat(Infinity).filter(Boolean));
+  // Slide the cards in when you move to another screen, but not when the same screen refreshes with new data.
+  const key = S.screen + '|' + (S.params?.id || S.params?.section || S.params?.topic || '');
+  if (key !== lastScreenKey) { lastScreenKey = key; app.querySelector('main')?.classList.add('enter'); }
+  tickCountdowns();
   setTimeout(autoMergeRoster, 0);
 }
 
@@ -397,14 +414,15 @@ function route() {
     case 'install': return screenInstall();
     case 'history': return screenHistory();
     case 'feedback': return screenFeedback();
+    case 'help': return screenHelp();
     case 'scores': return screenScores();
     case 'standings': return screenStandings();
     default: return screenRounds();
   }
 }
 
-function header(kicker, title, withBack, right) {
-  return h('header', null,
+function header(kicker, title, withBack, right, cls) {
+  return h('header', cls ? { class: cls } : null,
     withBack ? h('button', { class: 'iconbtn', 'aria-label': 'Back', onClick: back }, svgIcon('M15 6l-6 6 6 6')) : null,
     h('div', { class: 'titles' }, h('div', { class: 'kicker' }, kicker), h('h1', null, title)), right || null);
 }
@@ -753,40 +771,110 @@ function screenRounds() {
   const waiting = isOrganizer() && S.requests.length ? h('div', { class: 'news', style: 'background:var(--warn-bg)' },
     h('div', { class: 'grow' }, S.requests.length === 1 ? (S.requests[0].name || 'Someone') + ' is asking to join.' : S.requests.length + ' people are asking to join.'),
     h('button', { class: 'smallbtn', onClick: () => go('organizers', { section: 'requests' }) }, 'Review')) : null;
+  const chev = () => svgIcon('M9 6l6 6-6 6', 'chev');
+  const dateCol = (date, past) => {
+    const d = parseDay(date);
+    return h('div', { class: 'datebox' + (past ? ' past' : ''), 'aria-hidden': 'true' },
+      h('div', { class: 'm' }, d.toLocaleDateString('en-US', { month: 'short' }).toUpperCase()),
+      h('div', { class: 'n' }, d.getDate()),
+      h('div', { class: 'd' }, d.toLocaleDateString('en-US', { weekday: 'short' })));
+  };
   const cards = S.rounds.map((r) => {
     const st = roundState(r);
-    let badge;
-    if (st.inRound) { const t = myTime(r, st); badge = h('span', { class: 'badge in' }, "You're in" + (t ? ' · ' + fmtTime(t) : '')); }
-    else if (st.onWait) badge = h('span', { class: 'badge warn' }, "You're #" + (st.waiting.indexOf(S.user.uid) + 1) + ' on the waitlist');
-    else if (isClosed(r)) badge = h('span', { class: 'badge closed' }, 'Sign-ups closed');
-    else if (isMaybe(r)) badge = h('span', { class: 'badge' }, 'You said maybe');
-    else if (st.full) badge = h('span', { class: 'badge warn' }, 'Full · ' + st.waiting.length + ' waiting');
-    else badge = h('span', { class: 'badge' }, (st.spots - st.playing.length) + ' spots left');
+    let status, tone = '';
+    if (st.inRound) { const t = myTime(r, st); status = "You're in" + (t ? ' · ' + fmtTime(t) : ''); }
+    else if (st.onWait) { status = "You're #" + (st.waiting.indexOf(S.user.uid) + 1) + ' on the waitlist'; tone = ' warn'; }
+    else if (isClosed(r)) { status = 'Sign-ups closed'; tone = ' closed'; }
+    else if (isMaybe(r)) status = 'You said maybe';
+    else if (st.full) { status = 'Full · ' + st.waiting.length + ' waiting'; tone = ' warn'; }
+    else { const left = st.spots - st.playing.length; status = left + (left === 1 ? ' spot' : ' spots') + ' left'; tone = ' warn'; }
     const d = parseDay(r.date);
     const times = r.teeTimes || [];
-    const pct = st.spots ? Math.min(100, Math.round(st.playing.length / st.spots * 100)) : 0;
-    return h('button', { class: 'round' + (st.inRound ? ' in' : ''), onClick: () => go('round', { id: r.id }) },
+    return h('button', { class: 'round', onClick: () => go('round', { id: r.id }) },
       h('span', { class: 'sr' }, d.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' }) + '. '),
-      h('div', { class: 'datebox', 'aria-hidden': 'true' },
-        h('div', { class: 'm' }, d.toLocaleDateString('en-US', { month: 'short' }).toUpperCase()),
-        h('div', { class: 'n' }, d.getDate()),
-        h('div', { class: 'd' }, d.toLocaleDateString('en-US', { weekday: 'short' }))),
-      h('div', { style: 'flex:1;min-width:0;display:flex;flex-direction:column;gap:4px' },
+      dateCol(r.date),
+      h('div', { style: 'flex:1;min-width:0' },
         h('div', { class: 'title' }, courseName(r.courseId)),
-        h('div', { class: 'muted small' }, times.length + ' tee time' + (times.length === 1 ? '' : 's') + (times.length ? ' from ' + fmtTime(times[0]) : '')),
-        h('div', { style: 'display:flex;gap:8px;align-items:center;margin-top:4px;flex-wrap:wrap' }, badge),
-        h('div', { class: 'rfoot' }, st.playing.length ? faces(st.playing) : null, h('span', { class: 'muted small' }, st.playing.length + ' of ' + st.spots + ' playing')),
-        h('div', { class: 'bar thin' }, h('div', { style: 'width:' + pct + '%' }))));
+        h('div', { class: 'muted small', style: 'margin-top:2px' }, times.length + ' tee time' + (times.length === 1 ? '' : 's') + ' · ' + st.playing.length + ' of ' + st.spots + ' playing'),
+        h('div', { class: 'rstat' + tone }, status)),
+      chev());
   });
-  return [header('Upcoming rounds', S.settings.groupName || 'Our golf group'), h('main', null,
+  // Top of the home screen: the group (and its logo), a greeting, and a white card floating over the
+  // header with your next tee time, or the next round you could sign up for, or a note that nothing is posted.
+  const mine = S.rounds.find((r) => roundState(r).inRound);
+  const next = mine || S.rounds[0];
+  let nextCard;
+  if (next) {
+    const st = roundState(next), t = mine ? myTime(next, st) : (next.teeTimes || [])[0], d = parseDay(next.date);
+    const g = mine ? currentGroups(next, st).find((x) => x.players.includes(S.user.uid)) : null;
+    const mates = g ? g.players.filter((u) => u !== S.user.uid) : [];
+    const [hh, mm] = (t || '').split(':').map(Number);
+    const clock = t ? ((hh % 12) || 12) + ':' + String(mm).padStart(2, '0') : '';
+    const left = st.spots - st.playing.length;
+    nextCard = h('button', { class: 'nextcard', onClick: () => go('round', { id: next.id }) },
+      h('div', { class: 'top' }, h('span', null, mine ? 'Next tee time' : 'Next round'),
+        h('span', { class: 'countdown', 'data-countdown': next.date + ' ' + (t || '08:00') }, countdownText(next.date, t))),
+      h('div', { class: 'when' }, clock ? h('b', null, clock) : null, clock ? h('span', null, hh < 12 ? 'am' : 'pm') : null,
+        h('span', { class: clock ? 'day' : '' }, d.toLocaleDateString('en-US', { weekday: 'long' }) + (mine ? '' : ', ' + d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })))),
+      h('div', { class: 'where' }, courseName(next.courseId)),
+      h('div', { class: 'foot' },
+        mine ? (mates.length ? [faces(mates), h('span', null, listNames(mates.map(firstOf)))] : h('span', null, st.playing.length + ' of ' + st.spots + ' playing'))
+          : h('span', { style: 'color:var(--green);font-weight:600' }, isClosed(next) ? 'Sign-ups closed' : st.full ? 'Full · join the waitlist' : left + (left === 1 ? ' spot' : ' spots') + ' left · tap to sign up')));
+  } else nextCard = S.roundsLoaded ? emptyNextCard() : h('div', { class: 'nextcard empty', style: 'min-height:200px' });
+  const hr = new Date().getHours();
+  const hello = (hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening') + (me()?.name ? ', ' + firstOf(S.user.uid) : '');
+  const logo = S.settings.logo ? h('img', { class: 'grouplogo', src: S.settings.logo, alt: (S.settings.groupName || 'Group') + ' logo' }) : null;
+  if (!next && S.lastRound === undefined) setTimeout(loadLastRound, 0);
+  const last = !next && S.lastRound ? S.lastRound : null;
+  return [header(S.settings.groupName || 'Our golf group', hello, false, logo, 'overlap'), h('main', null,
+    nextCard,
     banner,
     waiting,
     newsBox,
-    cards.length ? cards : h('div', { class: 'card' }, h('div', { class: 'muted' }, isOrganizer() ? 'No rounds yet. Add one below once you have tee times booked.' : 'No rounds posted yet. Your organizer will add them here.')),
-    isOrganizer() ? h('button', { class: 'btn dashed', onClick: () => go('editRound', {}) }, '+ New round') : null,
+    cards.length ? h('h2', null, 'Upcoming') : null,
+    cards.length ? h('div', { class: 'rounds' }, cards) : null,
+    last ? h('h2', null, 'Last time out') : null,
+    last ? h('div', { class: 'rounds' }, h('button', { class: 'round', onClick: () => { S.past = null; go('history'); } },
+      h('span', { class: 'sr' }, 'Last round: ' + fmtDay(last.date, { weekday: 'long', month: 'short', day: 'numeric' }) + '. '),
+      dateCol(last.date, true),
+      h('div', { style: 'flex:1;min-width:0' }, h('div', { class: 'title' }, courseName(last.courseId)), h('div', { class: 'muted small', style: 'margin-top:2px' }, 'See who played and the scores')),
+      chev())) : null,
+    isOrganizer() && next ? h('button', { class: 'btn dashed', onClick: () => go('editRound', {}) }, '+ New round') : null,
     h('div', { style: 'display:flex;justify-content:center;gap:28px' },
       h('button', { class: 'linkbtn', onClick: () => { S.past = null; go('history'); } }, 'Past rounds'),
-      h('button', { class: 'linkbtn', onClick: () => { S.standings = null; go('standings'); } }, 'Standings'))), navBar('rounds')];
+      h('button', { class: 'linkbtn', onClick: () => { S.standings = null; go('standings'); } }, 'Standings'),
+      h('button', { class: 'linkbtn', onClick: () => go('help') }, 'Help'))), navBar('rounds')];
+}
+
+// Nothing posted yet: say so, and offer what helps. Organizers get "Add a round"; golfers can turn on
+// an alert for new rounds (or, on an iPhone, learn to put the app on the Home Screen first).
+function emptyNextCard() {
+  const body = [h('div', { class: 'caltile', 'aria-hidden': 'true' }, h('div', null, 'TEE'), h('div', null, '?')),
+    h('div', { class: 'big' }, 'Nothing on the calendar')];
+  const can = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  const on = can && localStorage.getItem(pushKey()) === '1' && Notification.permission === 'granted';
+  const bell = svgIcon('M6 8a6 6 0 0112 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 003.4 0');
+  if (isOrganizer()) body.push(h('div', { class: 'muted', style: 'margin-top:6px' }, 'Add the next round once you have tee times booked.'),
+    h('button', { class: 'btn', onClick: () => go('editRound', {}) }, '+ Add a round'));
+  else {
+    body.push(h('div', { class: 'muted', style: 'margin-top:6px' }, 'When the organizer posts the next round, it shows up right here.'));
+    if (on && me()?.alerts?.newRound !== false) body.push(h('div', { class: 'small', style: 'margin-top:14px;font-weight:600;color:var(--green)' }, "You'll get an alert when it's posted."));
+    else if (on) body.push(h('button', { class: 'btn', onClick: () => safely(() => updateDoc(doc(db, 'members', S.user.uid), { 'alerts.newRound': true }), "You'll get an alert when the next round is posted.") }, bell, "Notify me when it's posted"));
+    else if (can && S.settings.vapidPublicKey && Notification.permission !== 'denied') body.push(h('button', { class: 'btn', onClick: () => safely(async () => {
+      if (await turnOnAlerts()) { if (me()?.alerts?.newRound === false) await updateDoc(doc(db, 'members', S.user.uid), { 'alerts.newRound': true }); render(true); }
+    }) }, bell, "Notify me when it's posted"));
+    else if (isIOS() && !isStandalone()) body.push(h('button', { class: 'btn', onClick: () => go('install') }, bell, 'Get alerts on my phone'));
+  }
+  return h('div', { class: 'nextcard empty' }, body);
+}
+// The most recent past round, for the empty home screen. Loaded once, only when nothing is upcoming.
+async function loadLastRound() {
+  S.lastRound = null;
+  try {
+    const snap = await getDocs(query(collection(db, 'rounds'), where('date', '<', todayStr()), orderBy('date', 'desc'), limit(1)));
+    S.lastRound = snap.empty ? null : { id: snap.docs[0].id, ...snap.docs[0].data() };
+  } catch (e) { console.error(e); }
+  if (S.screen === 'rounds' || !S.screen) render();
 }
 
 // The organizer to contact about a round: whoever posted it if they have a phone, otherwise any organizer with one.
@@ -888,8 +976,8 @@ function screenRound() {
     st.playing.length ? h('details', { class: 'everyone', open: S.everyoneOpen, onToggle: (e) => { S.everyoneOpen = e.target.open; } },
       h('summary', null, 'See everyone playing (' + st.playing.length + ')'),
       h('div', { class: 'list' }, st.playing.map((u) => personRow(u)))) : null,
-    st.waiting.length ? [h('h2', null, 'Waitlist (moves up automatically)'), h('div', { class: 'list' }, st.waiting.map((u, i) => personRow(u, '#' + (i + 1))))] : null,
-    maybes.length ? [h('h2', null, 'Maybe'), h('div', { class: 'list' }, maybes.map((u) => h('div', { class: 'row' }, avatar(u), h('span', { class: 'grow', style: u === uid ? 'font-weight:700' : '' }, nameOf(u)))))] : null,
+    st.waiting.length ? [h('h2', null, 'Waitlist (moves up automatically)', infoBtn('waitlist')), h('div', { class: 'list' }, st.waiting.map((u, i) => personRow(u, '#' + (i + 1))))] : null,
+    maybes.length ? [h('h2', null, 'Maybe', infoBtn('maybe')), h('div', { class: 'list' }, maybes.map((u) => h('div', { class: 'row' }, avatar(u), h('span', { class: 'grow', style: u === uid ? 'font-weight:700' : '' }, nameOf(u)))))] : null,
     !closed || org ? h('button', { class: 'btn ghost', onClick: () => go('guest', { id: r.id }) }, '+ Bring a guest') : null,
     canScore(r) && (st.inRound || org) && st.playing.length ? h('button', { class: 'btn', onClick: () => go('scores', { id: r.id }) }, org ? 'Enter scores' : 'Enter my score') : null,
     leaveBtn,
@@ -1145,6 +1233,55 @@ function addToCalendar(r, st) {
   toast('Calendar file downloaded. Open it to add the round to your calendar.');
 }
 
+// Group photo or logo: organizers pick a picture; it's shrunk to a small square and shown at the top of the home screen.
+function logoCard() {
+  const picker = h('input', { type: 'file', accept: 'image/*', style: 'display:none' });
+  picker.addEventListener('change', async () => {
+    const f = picker.files[0]; if (!f) return;
+    try { const logo = await shrinkPhoto(f); await safely(() => updateDoc(doc(db, 'settings', 'app'), { logo }), 'Group picture updated.'); render(true); }
+    catch (e) { toast(e.message); }
+  });
+  const cur = S.settings.logo;
+  return h('div', { class: 'card' },
+    h('div', { class: 'title' }, 'Group photo or logo'),
+    h('div', { style: 'display:flex;align-items:center;gap:14px' },
+      cur ? h('img', { src: cur, alt: 'Current group picture', style: 'width:72px;height:72px;object-fit:cover;border-radius:50%' })
+        : h('div', { class: 'muted small', style: 'width:72px;height:72px;border-radius:50%;border:1.5px dashed #B9C2BC;display:flex;align-items:center;justify-content:center;text-align:center' }, 'None'),
+      h('div', { style: 'display:flex;flex-direction:column;gap:6px;flex:1' },
+        h('button', { class: 'btn ghost', type: 'button', onClick: () => picker.click() }, cur ? 'Change picture' : 'Add a picture'),
+        cur ? h('button', { class: 'linkbtn', type: 'button', onClick: () => safely(async () => { await updateDoc(doc(db, 'settings', 'app'), { logo: deleteField() }); render(true); }, 'Removed.') }, 'Remove picture') : null)),
+    h('div', { class: 'muted small' }, 'Shows at the top of the home screen for everyone in the group. It\'s cropped to a square.'),
+    picker);
+}
+
+// ---------- Help ----------
+// Short answers to what people ask. The small ⓘ buttons around the app open this page at one answer.
+const HELP = [
+  ['signup', 'How do I sign up for a round?', "Open the round and tap \"I'm in.\" You can drop out yourself until sign-ups close. After that, text the organizer (the round shows a button for it)."],
+  ['waitlist', 'How does the waitlist work?', 'Once every spot is taken, new sign-ups go on the waitlist in the order they signed up. If someone drops out, the first person on the waitlist moves into the spot automatically, and gets a phone alert if alerts are on.'],
+  ['maybe', 'What does "Maybe" do?', "It tells the organizer you might come. It doesn't hold a spot, so tap \"I'm in\" once you're sure."],
+  ['guests', 'Can I bring a guest?', 'Yes. Open the round and tap "Bring a guest" before sign-ups close. Your guest takes a spot like anyone else, or goes on the waitlist if the round is full. You can edit or remove them.'],
+  ['foursomes', 'How are the foursomes picked?', 'The app spreads players across the tee times so each group has a similar average handicap, and keeps guests with whoever brought them. Organizers can tap two names to swap them, or tap Shuffle for a new mix (with Undo).'],
+  ['partner', 'Can I always play with the same person?', 'Yes. On Profile, pick them under "Like to play with." When you are both in a round, you go in the same group.'],
+  ['calendar', 'How do I add a round to my calendar?', 'Tap "Add to calendar" on the round. On iPhone a page opens with Apple Calendar and Google Calendar buttons. The event has reminders the evening before and 90 minutes ahead.'],
+  ['alerts', 'What phone alerts can I get?', 'Moving up from the waitlist, foursomes being set or changed, a new round, and a reminder the evening before. Turn each one on or off on Profile under Phone alerts. On iPhone, alerts only work once the app is on your Home Screen.'],
+  ['scores', 'How do I enter my score?', 'On the day of the round, open it and tap "Enter my score." For an earlier round, go to Past rounds. Organizers can enter anyone\'s score.'],
+  ['handicap', 'How is my handicap estimate worked out?', "The official way: each score is compared with the course rating and slope for your tees (the app looks those up for each course by itself), and your best recent rounds are averaged. It only sees rounds entered here, so your handicap app may show a different number. If you like the estimate, tap \"Use it on my profile\" so the foursomes balance with it."],
+  ['privacy', 'Who can see my phone number?', 'Only approved members of the group. New people see nothing until an organizer lets them in, and phone numbers on invites stay with the organizers.'],
+  ['install', 'How do I put the app on my phone?', 'On Profile, tap "Add this app to your Home Screen" for two quick steps. Then it opens like any other app.'],
+  ['feedback', 'Something is wrong, or I have an idea', 'On Profile, tap "Send feedback or report a problem." The organizers see it.'],
+];
+// A small round ⓘ button that opens Help at one answer.
+const infoBtn = (topic) => h('button', { class: 'info', type: 'button', 'aria-label': 'What is this?', onClick: (e) => { e.stopPropagation(); go('help', { topic }); } }, 'i');
+function screenHelp() {
+  const topic = S.params.topic;
+  if (topic) setTimeout(() => document.getElementById('help-' + topic)?.scrollIntoView({ block: 'center' }), 0);
+  return [header('Help', 'How it works', true), h('main', null,
+    h('div', { class: 'list' }, HELP.map(([id, q, a]) => h('details', { class: 'faq', id: 'help-' + id, open: id === topic },
+      h('summary', null, q), h('div', { class: 'ans' }, a)))),
+    h('button', { class: 'btn ghost', onClick: () => go('feedback') }, "Didn't find it? Ask the organizers"))];
+}
+
 // ---------- Guests ----------
 // A guest takes a spot like anyone else, in sign-up order, and is listed as "guest of" whoever added them.
 function screenGuest() {
@@ -1198,7 +1335,7 @@ function pairingsSection(r, st) {
   const org = isOrganizer();
   if (!st.playing.length) return h('div', { class: 'muted' }, 'Foursomes fill in here as people sign up.');
   const groups = currentGroups(r, st);
-  const out = [h('h2', null, 'Foursomes')];
+  const out = [h('h2', null, 'Foursomes', infoBtn('foursomes'))];
   if (org) {
     out.push(h('div', { class: 'muted small' }, 'Groups balance handicaps by themselves as people sign up, keeping guests and partner requests together. To change them, tap a name, then tap another name to swap, or an open spot to move them.'));
   } else {
@@ -1508,7 +1645,7 @@ function screenStandings() {
         h('div', { style: 'text-align:right' }, h('div', { style: 'font-weight:700' }, t.avgNet != null ? t.avgNet.toFixed(1) : '–'), h('div', { class: 'muted small' }, 'net')))))]
       : h('div', { class: 'card' }, h('div', { class: 'muted' }, 'No scores yet this year. After a round, enter scores from Past rounds.')),
     myEst != null ? h('div', { class: 'card' },
-      h('div', { class: 'title' }, 'Your estimated handicap: ' + myEst.toFixed(1)),
+      h('div', { class: 'title', style: 'display:flex;align-items:center;gap:6px' }, 'Your estimated handicap: ' + myEst.toFixed(1), infoBtn('handicap')),
       h('div', { class: 'muted small' }, 'Worked out from your last ' + Math.min(20, mine.diffs.length) + ' scores here, the official way, using each course\'s rating and slope for your ' + teeOf(S.user.uid).toLowerCase() + ' tees. Your handicap app may differ, since it sees rounds you play elsewhere. Your profile says ' + fmtHcp(S.user.uid) + '.'),
       h('button', { class: 'linkbtn', onClick: () => safely(() => updateDoc(doc(db, 'members', S.user.uid), { handicap: myEst }), 'Handicap updated to ' + myEst.toFixed(1) + '.') }, 'Use ' + myEst.toFixed(1) + ' on my profile'))
       : (mine && mine.gross.length ? h('div', { class: 'muted small' }, 'Handicap estimates appear after 3 scores at courses the open course database has tee ratings for.') : null),
@@ -1715,6 +1852,7 @@ function screenProfile(firstTime) {
       err,
       h('button', { class: 'btn', onClick: save }, firstTime ? 'Save and continue' : 'Save profile')),
     firstTime ? null : alertsCard(),
+    firstTime ? null : h('button', { class: 'btn ghost', onClick: () => go('help') }, 'How it works'),
     firstTime ? null : h('button', { class: 'btn ghost', onClick: () => go('feedback') }, 'Send feedback or report a problem'),
     !firstTime && !isStandalone() ? h('button', { class: 'btn ghost', onClick: () => go('install') }, 'Add this app to your Home Screen') : null,
     !firstTime && isOrganizer() ? h('button', { class: 'btn ghost', onClick: () => go('organizers') }, 'Organizer tools') : null,
@@ -1870,6 +2008,7 @@ function screenOrganizers() {
     body = [h('div', { class: 'card' },
       h('label', null, 'Group name', groupName),
       h('button', { class: 'btn ghost', onClick: () => safely(() => updateDoc(doc(db, 'settings', 'app'), { groupName: groupName.value.trim() || 'Our golf group' }), 'Saved.') }, 'Save name')),
+      logoCard(),
       placesKeyCard()];
   } else {
     const email = h('input', { type: 'email', placeholder: 'their@email.com' });
