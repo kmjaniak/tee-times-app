@@ -1,0 +1,33 @@
+# Phone alerts: every 15 minutes, check the rounds and send alerts (see scripts/alerts.mjs).
+# Uses the same FIREBASE_SERVICE_ACCOUNT secret as the rules workflow. That service account needs
+# the "Cloud Datastore User" role on the golf-group-d0f21 project so it can read and write Firestore.
+# GitHub may run scheduled jobs a few minutes late; that's fine for these alerts.
+name: Phone alerts
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: alerts
+  cancel-in-progress: false
+
+jobs:
+  alerts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: google-github-actions/auth@v2
+        with:
+          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+      - name: Install
+        run: npm install --prefix scripts --no-audit --no-fund
+      - name: Send alerts
+        run: node scripts/alerts.mjs
+        env:
+          PROJECT: golf-group-d0f21

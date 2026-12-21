@@ -12,6 +12,7 @@ rules_version = '2';
 //  - Each golfer edits only their own profile and their own sign-up (until the deadline),
 //    and can add or remove guests they bring (until the deadline).
 //  - Organizers (listed in the app's Organizer tools) manage rounds, courses, pairings and anyone's sign-up.
+//  - The alerts job's own records (alertState, serverOnly) have no rules here, so no app user can read them.
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -117,6 +118,16 @@ service cloud.firestore {
       allow delete: if isOrganizer() || (signedIn() && request.auth.uid == uid);
     }
 
+    // Phone alerts: each phone that turns alerts on saves its push address here, under its owner's uid.
+    // Only the owner can see or change their own; the alerts job (server side) reads them to send alerts.
+    match /pushDevices/{id} {
+      allow read, delete: if signedIn() && resource.data.uid == request.auth.uid;
+      allow create, update: if isApproved()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['uid', 'sub', 'at'])
+        && (resource == null || resource.data.uid == request.auth.uid);
+    }
+
     match /courses/{courseId} {
       allow read: if isApproved();
       allow write: if isOrganizer();
@@ -149,6 +160,16 @@ service cloud.firestore {
         allow delete: if isOrganizer()
           || (signedIn() && request.auth.uid == uid && beforeDeadline())
           || (signedIn() && isGuestId() && resource.data.host == request.auth.uid && beforeDeadline());
+      }
+
+      // "Maybe" marks: a golfer says they might come. They hold no spot. Each golfer adds or removes
+      // only their own; organizers can clear anyone's (for example when adding them to the round).
+      match /maybes/{uid} {
+        allow read: if isApproved();
+        allow create: if isApproved() && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['createdAt'])
+          && request.resource.data.createdAt == request.time;
+        allow delete: if isOrganizer() || (signedIn() && request.auth.uid == uid);
       }
     }
   }

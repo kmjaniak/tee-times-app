@@ -1,0 +1,5 @@
+{
+  "private": true,
+  "type": "module",
+  "description": "The app itself has no build step. This file only marks the .js files as ES modules, so the alerts job in scripts/ can share logic.js with the app."
+}

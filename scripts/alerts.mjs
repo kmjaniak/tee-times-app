@@ -1,0 +1,124 @@
+// Phone alerts. Runs every 15 minutes on GitHub (see .github/workflows/alerts.yml), reads the rounds,
+// compares them with what it saw last time, and sends alerts to golfers who turned them on:
+//  - you moved off the waitlist
+//  - the foursomes were set or changed (after the organizer has stopped editing for 10 minutes)
+//  - a new round was posted
+//  - the evening before you play (after 4 pm in the group's time zone)
+// What it saw last time is kept in alertState/{roundId}, which the app can't read or write.
+// On its very first run it only records the current state, so nobody gets a pile of old news.
+import admin from 'firebase-admin';
+import webpush from 'web-push';
+import { splitSignups, computeGroups, partnerPairsFor } from '../logic.js';
+
+const PROJECT = process.env.PROJECT || 'golf-group-d0f21';
+const APP_URL = process.env.APP_URL || 'https://kmjaniak.github.io/tee-times-app/';
+const DRY = process.env.DRY_RUN === '1';
+admin.initializeApp({ projectId: PROJECT });
+const db = admin.firestore();
+const now = Date.now();
+
+const settingsRef = db.doc('settings/app');
+const settings = (await settingsRef.get()).data() || {};
+const tz = settings.timeZone || 'America/Chicago';
+
+// Push needs a key pair. Made once here: the private half stays in serverOnly/vapid (no app access),
+// the public half goes in the group settings so phones can subscribe.
+const vapidRef = db.doc('serverOnly/vapid');
+let vapid = (await vapidRef.get()).data();
+if (!vapid) {
+  vapid = webpush.generateVAPIDKeys();
+  await vapidRef.set(vapid);
+  console.log('Made a new push key pair.');
+}
+if (settings.vapidPublicKey !== vapid.publicKey) await settingsRef.update({ vapidPublicKey: vapid.publicKey });
+webpush.setVapidDetails(APP_URL, vapid.publicKey, vapid.privateKey);
+
+const dayIn = (ms) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(ms);
+const today = dayIn(now), tomorrow = dayIn(now + 864e5);
+const hourNow = Number(new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', hourCycle: 'h23' }).format(now));
+const fmtTime = (t) => { const [hh, mm] = t.split(':').map(Number); return ((hh + 11) % 12 + 1) + ':' + String(mm).padStart(2, '0') + ' ' + (hh >= 12 ? 'pm' : 'am'); };
+const fmtDay = (s) => { const [y, m, d] = s.split('-').map(Number); return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' }); };
+const listNames = (xs) => xs.length <= 1 ? xs.join('') : xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1];
+
+const members = {};
+(await db.collection('members').get()).forEach((d) => { members[d.id] = d.data(); });
+const courses = {};
+(await db.collection('courses').get()).forEach((d) => { courses[d.id] = d.data(); });
+const devices = {}; // uid -> [{ id, sub }]
+(await db.collection('pushDevices').get()).forEach((d) => {
+  const x = d.data();
+  if (x.uid && members[x.uid] && x.sub?.endpoint) (devices[x.uid] ||= []).push({ id: d.id, sub: x.sub });
+});
+const metaRef = db.doc('alertState/_meta');
+const firstRun = !(await metaRef.get()).exists;
+
+const outbox = []; // { uid, title, body, roundId }
+const send = (uid, body, roundId) => { if (devices[uid]) outbox.push({ uid, body, roundId }); };
+
+const rounds = await db.collection('rounds').where('date', '>=', today).get();
+const batch = db.batch();
+for (const rd of rounds.docs) {
+  const r = { id: rd.id, ...rd.data() };
+  const guests = {};
+  const signups = (await rd.ref.collection('signups').orderBy('createdAt').get()).docs.map((d) => {
+    const x = d.data();
+    if (d.id.startsWith('guest_')) guests[d.id] = x;
+    return { uid: d.id, at: x.createdAt ? x.createdAt.toMillis() : now };
+  });
+  const spots = (r.teeTimes || []).length * 4;
+  const { playing, waiting } = splitSignups(signups, spots);
+  const hcpOf = (u) => { const v = parseFloat(guests[u] ? guests[u].handicap : members[u]?.handicap); return isNaN(v) ? 20 : v; };
+  const nameOf = (u) => (members[u]?.name || guests[u]?.name || 'Someone').split(' ')[0];
+  const pairs = partnerPairsFor(playing, (u) => guests[u]?.host, (u) => members[u]?.partner);
+  const groups = computeGroups(r, playing, hcpOf, pairs);
+  const times = {}, mates = {};
+  for (const g of groups) for (const u of g.players) { times[u] = g.time; mates[u] = g.players.filter((p) => p !== u).map(nameOf); }
+  const where = fmtDay(r.date) + ' at ' + (courses[r.courseId]?.name || 'the course');
+  const withWho = (u) => fmtTime(times[u]) + (mates[u]?.length ? ' with ' + listNames(mates[u]) : '');
+
+  const stateRef = db.doc('alertState/' + r.id);
+  const prev = (await stateRef.get()).data();
+  const pairingsAt = r.pairings?.updatedAt ? r.pairings.updatedAt.toMillis() : 0;
+  const next = { playing, waiting, times, pairingsAt: prev ? prev.pairingsAt : pairingsAt, reminded: prev ? !!prev.reminded : false, at: now };
+
+  if (!prev) {
+    if (!firstRun) for (const u of Object.keys(members)) if (!u.startsWith('m_') && !playing.includes(u) && u !== r.createdBy) send(u, 'New round: ' + where + '. Open the app to sign up.', r.id);
+  } else {
+    const told = new Set();
+    // Foursomes set or changed: wait until the organizer has stopped making changes for 10 minutes.
+    if (pairingsAt && pairingsAt !== prev.pairingsAt && now - pairingsAt > 10 * 60e3) {
+      for (const u of playing) { send(u, 'Foursomes for ' + where + ': you tee off at ' + withWho(u) + '.', r.id); told.add(u); }
+      next.pairingsAt = pairingsAt;
+    }
+    const stillEditing = pairingsAt !== next.pairingsAt; // the foursomes alert will cover tee time changes
+    for (const u of playing) {
+      if (told.has(u)) continue;
+      if ((prev.waiting || []).includes(u)) { send(u, "A spot opened up: you're in for " + where + '. Tee time ' + withWho(u) + '.', r.id); told.add(u); }
+      else if (prev.times?.[u] && prev.times[u] !== times[u] && !stillEditing) { send(u, 'Your tee time for ' + where + ' is now ' + withWho(u) + '.', r.id); told.add(u); }
+    }
+  }
+  // The evening before.
+  if (r.date === tomorrow && hourNow >= 16 && !next.reminded) {
+    if (!firstRun) for (const u of playing) send(u, 'Golf tomorrow: ' + where + ', ' + withWho(u) + '.', r.id);
+    next.reminded = true;
+  }
+  batch.set(stateRef, next);
+}
+batch.set(metaRef, { lastRun: now, ...(firstRun ? { firstRun: now } : {}) }, { merge: true });
+
+let sent = 0, gone = 0;
+for (const m of outbox) {
+  for (const d of devices[m.uid]) {
+    if (DRY) { console.log('[dry run]', m.uid, m.body); continue; }
+    try {
+      await webpush.sendNotification(d.sub, JSON.stringify({ title: 'Tee Times', body: m.body, tag: 'round-' + m.roundId, url: './?round=' + m.roundId }), { TTL: 12 * 3600 });
+      sent++;
+    } catch (e) {
+      if (e.statusCode === 404 || e.statusCode === 410) { batch.delete(db.doc('pushDevices/' + d.id)); gone++; } // phone turned alerts off or the app was removed
+      else console.error('Push failed', e.statusCode || '', e.body || e.message);
+    }
+  }
+}
+await batch.commit();
+console.log((firstRun ? 'First run: recorded the current rounds. ' : '') + 'Checked ' + rounds.size + ' rounds, sent ' + sent + ' alerts' + (gone ? ', removed ' + gone + ' old phones' : '') + '.');
+process.exit(0);
