@@ -1,6 +1,6 @@
 // Courses: the list, a course page, editing, and course details from OpenGolfAPI.
 import {
-  addDoc, collection, deleteDoc, doc, updateDoc
+  addDoc, collection, deleteDoc, doc, getDocs, limit, query, serverTimestamp, updateDoc, where, writeBatch
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import {
   db, digits, firstOf, fmtDay, fmtTime, h, hcpRaw, isIOS, isOrganizer, me, S, safely, sheet, svgIcon, TEE_COLOR, teeOf, TEES, toast
@@ -101,37 +101,40 @@ export async function autoMatchCourse(c) {
 }
 // The tees a golfer plays at a course: the ones they picked there, else the ones that match the tee color on
 // their profile (men's ratings first). Null when the course has no tee data or no tees of that color.
+// played is the set saved with a round's scores, so changing your tees later leaves that round alone.
 const teeKey = (t) => (t.name + '|' + (t.gender || '')).toLowerCase();
 const teeColorKey = (t) => (t.color || t.name).toLowerCase();
-export function teeFor(c, uid) {
+export function teeFor(c, uid, played) {
   const tees = (c?.og?.tees || []).filter((t) => t.rating && t.slope);
   const picked = S.members[uid]?.tees?.[c?.id], want = teeOf(uid).toLowerCase();
   const same = (t) => teeColorKey(t) === want || t.name.toLowerCase() === want;
-  return tees.find((t) => teeKey(t) === picked) || tees.find((t) => same(t) && /^m/i.test(t.gender)) || tees.find(same) || null;
+  return (played && tees.find((t) => teeKey(t) === played)) || tees.find((t) => teeKey(t) === picked) || tees.find((t) => same(t) && /^m/i.test(t.gender)) || tees.find(same) || null;
 }
+// What's saved with a round's scores: { tee: 'white|male' }, or nothing when the app doesn't know their tees.
+export const teeStamp = (c, uid, played) => { const t = teeFor(c, uid, played); return t ? { tee: teeKey(t) } : {}; };
 // The strokes a golfer gets at a course from the tees they play there (their course handicap).
 // handicap is the one they had for the round; null when they have none.
 const parFor = (c, t) => { const pars = scorecardOf(c).map((x) => x.par); return t?.par || c?.og?.par || (pars.length && pars.every(Boolean) ? pars.reduce((a, b) => a + b, 0) : null); };
-export function strokesAt(c, uid, handicap, count, share) {
-  const t = teeFor(c, uid);
+export function strokesAt(c, uid, handicap, count, share, played) {
+  const t = teeFor(c, uid, played);
   return courseHandicap(handicap, t, parFor(c, t), count, share);
 }
 export const strokesText = (n) => (n < 0 ? 'gives back ' : 'gets ') + Math.abs(n) + (Math.abs(n) === 1 ? ' stroke' : ' strokes');
 // The info button beside a golfer's strokes: their own numbers, step by step.
-// ballPct is the best ball percentage for the round, when there is one.
-export function strokesInfo(c, uid, handicap, count = 18, ballPct = 100) {
+// ballPct is the best ball percentage for the round, when there is one. change opens the round's tee picker.
+export function strokesInfo(c, uid, handicap, count = 18, ballPct = 100, played = null, change = null) {
   const mine = uid === S.user.uid, who = mine ? 'Your' : firstOf(uid) + "'s";
   return infoIcon('How ' + (mine ? 'your' : who) + ' strokes are worked out', () => {
-    const v = parseFloat(handicap), t = teeFor(c, uid), par = parFor(c, t), n = strokesAt(c, uid, handicap, count);
+    const v = parseFloat(handicap), t = teeFor(c, uid, played), par = parFor(c, t), n = strokesAt(c, uid, handicap, count, 1, played);
     const line = (a, b, cls) => h('div', { class: 'sumline' + (cls || '') }, h('span', null, a), h('span', null, b));
     const signed = (x) => (x < 0 ? '−' : '+') + ' ' + Math.abs(x).toFixed(1);
     const full = t && par && count === 18 && t.rating > 50 && par > 50;
-    sheet(who + ' handicap strokes', [{ label: 'More about handicap strokes', run: () => go('help', { topic: 'strokes' }) }], [
+    sheet(who + ' handicap strokes', [...(change ? [{ label: 'Change tees for this round', run: change }] : []), { label: 'More about handicap strokes', run: () => go('help', { topic: 'strokes' }) }], [
       full ? [line(t.name + ' tees: handicap ' + v.toFixed(1) + ' × slope ' + t.slope + ' ÷ 113', (v * t.slope / 113).toFixed(1)),
         line('Course rating ' + t.rating.toFixed(1) + ' − par ' + par, signed(t.rating - par)),
         line('Course handicap, rounded', String(n), ' total')]
         : [line('Handicap', v.toFixed(1)), line(t && par ? 'Adjusted for the ' + t.name + ' tees and ' + count + ' holes' : count === 9 ? 'Half for nine holes, rounded' : 'Rounded', String(n), ' total')],
-      ballPct < 100 ? line('In best ball: ' + ballPct + '%, rounded', String(strokesAt(c, uid, handicap, count, ballPct / 100))) : null,
+      ballPct < 100 ? line('In best ball: ' + ballPct + '%, rounded', String(strokesAt(c, uid, handicap, count, ballPct / 100, played))) : null,
       h('div', { class: 'muted small' }, t && par ? 'Slope and rating measure how hard these tees play, so a golfer gets more strokes on hard tees than on easy ones.'
         : "The app doesn't have a slope and rating for " + (mine ? 'your' : 'their') + ' tees at this course, so it uses the handicap as it is.'),
       n ? h('div', { class: 'muted small' }, n > 0 ? 'The strokes come off the hardest holes first.' : 'A golfer this good for these tees gives strokes back, on the easiest holes.') : null]);
@@ -146,20 +149,31 @@ export function teeNames(c) {
 }
 // Courses name their tees differently, so the color on a profile can be missing at a course, or be a longer set than
 // it is elsewhere. This line says which tees the app is using for you here and lets you pick others.
-function pickTees(c) {
-  const mine = teeFor(c, S.user.uid);
-  sheet('Your tees at ' + c.name, c.og.tees.filter((t) => t.rating && t.slope).map((t) => ({
-    label: (t === mine ? '✓ ' : '') + teeName(t) + (t.yardage ? ' · ' + yds(t.yardage) + ' yds' : ''),
-    run: () => safely(async () => { await updateDoc(doc(db, 'members', S.user.uid), { ['tees.' + c.id]: teeKey(t) }); S.standings = null; render(true); }, 'Saved. You play the ' + t.name + ' tees at ' + c.name + '.') })));
+function teeSheet(title, c, now, pick) {
+  sheet(title, c.og.tees.filter((t) => t.rating && t.slope).map((t) => ({
+    label: (t === now ? '✓ ' : '') + teeName(t) + (t.yardage ? ' · ' + yds(t.yardage) + ' yds' : ''), run: () => pick(t) })));
 }
-export function myTeesRow(c) {
+function pickTees(c) {
+  teeSheet('Your tees at ' + c.name, c, teeFor(c, S.user.uid), (t) => safely(async () => { await updateDoc(doc(db, 'members', S.user.uid), { ['tees.' + c.id]: teeKey(t) }); S.standings = null; render(true); }, 'Saved. You play the ' + t.name + ' tees at ' + c.name + ' from now on.'));
+}
+// Once a round has scores it keeps its own tees. This changes them for that round only.
+export function pickRoundTees(r, uid, played) {
+  const c = S.courses[r.courseId], mine = uid === S.user.uid;
+  teeSheet((mine ? 'Your tees' : firstOf(uid) + "'s tees") + ' on ' + fmtDay(r.date), c, teeFor(c, uid, played), (t) => safely(async () => {
+    const b = writeBatch(db), stamp = { tee: teeKey(t), by: S.user.uid, at: serverTimestamp() };
+    for (const kind of ['cards', 'scores']) if (S[kind][r.id]?.[uid]) b.set(doc(db, 'rounds', r.id, kind, uid), stamp, { merge: true });
+    await b.commit(); S.standings = null; render(true);
+  }, 'Saved for ' + fmtDay(r.date) + ' only.'));
+}
+// With a round and the tees saved for it, the row is about that round only.
+export function myTeesRow(c, r, played) {
   if (!me() || !(c?.og?.tees || []).some((t) => t.rating && t.slope)) return null;
-  const t = teeFor(c, S.user.uid);
+  const t = teeFor(c, S.user.uid, played);
   return h('div', { class: 'teeline' },
     t ? h('span', { class: 'dot', style: 'background:' + teeDot(t) }) : null,
-    h('span', { class: 'grow' }, t ? ['Your tees here: ', h('b', null, teeName(t)), t.yardage ? ' · ' + yds(t.yardage) + ' yds' : '']
+    h('span', { class: 'grow' }, t ? [r ? 'Your tees this round: ' : 'Your tees here: ', h('b', null, teeName(t)), t.yardage ? ' · ' + yds(t.yardage) + ' yds' : '']
       : ['There are no ' + teeOf(S.user.uid).toLowerCase() + ' tees here. ', h('b', null, 'Which will you play?')]),
-    h('button', { class: 'smallbtn', style: 'flex:none', onClick: () => pickTees(c) }, t ? 'Change' : 'Pick tees'));
+    h('button', { class: 'smallbtn', style: 'flex:none', onClick: () => (r ? pickRoundTees(r, S.user.uid, played) : pickTees(c)) }, t ? 'Change' : 'Pick tees'));
 }
 export const yds = (n) => n == null ? '–' : n.toLocaleString('en-US');
 function courseFacts(c) {
@@ -201,7 +215,7 @@ function teesAndScorecard(c) {
 
 // ---------- Courses ----------
 export function screenCourses() {
-  const list = Object.values(S.courses).sort((a, b) => a.name.localeCompare(b.name));
+  const list = Object.values(S.courses).filter((c) => !c.hidden).sort((a, b) => a.name.localeCompare(b.name));
   return [header('Where we play', 'Courses'), h('main', null,
     list.length ? h('div', { class: 'list' }, list.map((c) => h('button', { class: 'row', style: 'width:100%;background:none;border-left:0;border-right:0;border-bottom:0;text-align:left', onClick: () => go('course', { id: c.id }) },
       h('div', { class: 'grow' }, h('div', { class: 'title' }, c.name), c.address ? h('div', { class: 'muted small' }, c.address) : null),
@@ -282,8 +296,15 @@ export function screenEditCourse() {
           back();
         }, 'Course saved.');
       } }, 'Save course'),
-      c ? h('button', { class: 'btn danger', onClick: () => { if (confirm('Delete ' + c.name + '?')) safely(async () => { await deleteDoc(doc(db, 'courses', c.id)); tab('courses'); }, 'Course deleted.'); } }, 'Delete course') : null),
+      c ? h('button', { class: 'btn danger', onClick: () => { if (confirm('Delete ' + c.name + '?')) safely(() => removeCourse(c)); } }, 'Delete course') : null),
     c ? holeMapsCard(c) : null)];
+}
+// A course that has rounds is only taken off the list, because those rounds need its name, pars and tees.
+async function removeCourse(c) {
+  const used = !(await getDocs(query(collection(db, 'rounds'), where('courseId', '==', c.id), limit(1)))).empty;
+  if (used) await updateDoc(doc(db, 'courses', c.id), { hidden: true }); else await deleteDoc(doc(db, 'courses', c.id));
+  tab('courses');
+  toast(used ? 'Taken off your list. Rounds played there keep their details.' : 'Course deleted.');
 }
 // Looks the course's hole maps up again. This page doesn't redraw itself, so the button updates in place.
 function holeMapsCard(c) {

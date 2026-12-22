@@ -81,7 +81,10 @@ export const isOrganizer = () => listedOrganizer() && !!S.user.emailVerified;
 export const isGuest = (uid) => String(uid).startsWith('guest_');
 // Golfers an organizer added by hand (no login yet) have ids starting with "m_".
 export const isRoster = (uid) => String(uid).startsWith('m_');
-export const nameOf = (uid) => S.members[uid]?.name || S.guests[uid]?.name || 'Someone';
+// Past rounds outlive the people in them. settings.former remembers golfers who left ({ name }) and hand-added
+// golfers who now have their own login ({ name, now: their login }).
+export const nowIs = (uid) => (S.members[uid] ? uid : S.settings?.former?.[uid]?.now || uid);
+export const nameOf = (uid) => S.members[nowIs(uid)]?.name || S.guests[uid]?.name || S.settings?.former?.[nowIs(uid)]?.name || S.settings?.former?.[uid]?.name || 'Someone';
 export const firstOf = (uid) => nameOf(uid).split(' ')[0];
 export const hcpRaw = (uid) => (isGuest(uid) ? S.guests[uid]?.handicap : S.members[uid]?.handicap) ?? '';
 export const hcpOf = (uid) => { const v = parseFloat(hcpRaw(uid)); return isNaN(v) ? 20 : v; };
@@ -98,6 +101,7 @@ export const faces = (uids) => h('span', { class: 'faces', 'aria-hidden': 'true'
 // A member's photo, or their initials in a circle. Photos are small JPEG thumbnails stored on the member's profile.
 export function avatar(uid, size) {
   const cls = 'avatar' + (size ? ' ' + size : '');
+  uid = nowIs(uid);
   const photo = S.members[uid]?.photo;
   if (photo) return h('img', { class: cls, src: photo, alt: '' });
   const [bg, fg] = AVATAR_COLORS[[...String(uid)].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7) % AVATAR_COLORS.length];

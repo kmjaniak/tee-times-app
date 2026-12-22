@@ -16,7 +16,7 @@ import { infoBtn } from './help.js';
 import { jokeCard } from './jokes.js';
 import { copyPairings, currentGroups, foursomesSet, myGroup, pairingsSection, roundStep, stepTrack, textPlayers } from './pairings.js';
 import { canScore } from './scores.js';
-import { livePeek, roundResult } from './live.js';
+import { livePeek, roundResult, roundTeesRow } from './live.js';
 import { mapUrl, myTeesRow, teeDot, teeFor, teeNames } from './courses.js';
 import { pushKey, turnOnAlerts } from './profile.js';
 import { holeMapsButton } from './holes.js';
@@ -236,7 +236,7 @@ export function screenRound() {
       g ? (mates.length ? h('div', null, 'With ' + listNames(mates) + '.') : null)
         : h('div', null, org ? 'Your tee time shows here once you approve the foursomes.' : 'Your tee time and foursome show here once the organizer sets them' + (closed ? '.' : ', after sign-ups close.')),
       noteLine,
-      myTeesRow(c),
+      today ? roundTeesRow(r) : myTeesRow(c),
       h('div', { class: 'btns' }, today ? [dirLink(), holeMapsButton(r.courseId, scoring ? r.id : null, 'Hole maps', 'smallbtn')] : [calendarButton(r, st), guestBtn]),
       scoring ? h('button', { class: 'btn', onClick: () => go('card', { id: r.id }) }, 'Enter scores') : null);
   } else if (st.onWait) {
