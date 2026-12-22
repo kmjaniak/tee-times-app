@@ -215,12 +215,39 @@ export function partnerPairsFor(playing, guestHost, partnerOf) {
 // holes is [{ n, par, hcp }]: par and hcp (the hole's handicap rank, 1 = hardest) can be null when nobody
 // has them on file. A golfer's card is { hole number: strokes }.
 
-// The handicap strokes a golfer gets on each hole: one on each of the hardest holes, two when their
-// handicap is over 18, and so on. A plus handicap gives strokes back on the easiest holes.
+// Course handicap: how many strokes a golfer gets from one set of tees (Rules of Handicapping, rule 6.1).
+//   handicap x slope / 113 + (course rating - par), rounded, with halves going up.
+// tee is { rating, slope }. Without a tee or par it's just the handicap, rounded. count is how many holes are
+// played, 9 or 18. A nine-hole course can list nine-hole ratings (about 35), which use half the handicap.
+// share takes a part of it (0.75 for best ball), before rounding, as rule 6.2 says.
+// null when the golfer has no handicap.
+export function courseHandicap(handicap, tee, par, count = 18, share = 1) {
+  const v = parseFloat(handicap);
+  if (isNaN(v)) return null;
+  let raw = v * count / 18;
+  if (tee?.rating && tee?.slope && par) {
+    const nine = tee.rating < 50, half = Math.round(v * 5) / 10; // half the handicap, to one decimal
+    raw = nine ? (half * tee.slope / 113 + tee.rating - (par > 50 ? par / 2 : par)) * count / 9
+      : (v * tee.slope / 113 + tee.rating - (par < 50 ? par * 2 : par)) * count / 18;
+  }
+  return Math.round(Number((raw * share).toFixed(6))) || 0;
+}
+// How much of their strokes golfers get in best ball, as a percent. The organizer can change it; each change is
+// kept with the day it started, [{ from: '2026-12-22', pct: 100 }], so rounds already played keep their result.
+// 75 is the official recommendation when one ball of four counts.
+export function bestBallPct(changes, date) {
+  const past = (changes || []).filter((x) => x.from <= date).sort((a, b) => (a.from < b.from ? 1 : -1));
+  return past[0]?.pct || 75;
+}
+export function setBestBallPct(changes, date, pct) {
+  return (changes || []).filter((x) => x.from < date).concat({ from: date, pct });
+}
+// Where those strokes fall: one on each of the hardest holes, two when there are more strokes than holes, and
+// so on. Someone who gives strokes back (a plus handicap) gives them on the easiest holes.
 // null when the course's hole rankings aren't on file.
-export function strokesByHole(handicap, holes) {
+export function strokesByHole(strokes, holes) {
   if (!holes.length || holes.some((x) => !x.hcp) || new Set(holes.map((x) => x.hcp)).size !== holes.length) return null;
-  const total = strokesFor(handicap, holes), n = holes.length;
+  const total = strokes || 0, n = holes.length;
   const ranked = holes.slice().sort((a, b) => a.hcp - b.hcp);
   const out = {};
   ranked.forEach((x, i) => {
@@ -229,25 +256,25 @@ export function strokesByHole(handicap, holes) {
   });
   return out;
 }
-// Strokes for the whole round: the handicap rounded (half of it for nine holes). No handicap, no strokes.
-export function strokesFor(handicap, holes) {
-  const v = parseFloat(handicap);
-  return isNaN(v) ? 0 : Math.round(v * holes.length / 18) || 0;
+// What a picked-up hole counts as for a handicap (rule 3.1): net double bogey, which is par + 2 plus the strokes
+// the golfer gets there, and never more than par + 5. Without a handicap (strokes null) it's par + 5.
+export function pickUpMax(par, strokes) {
+  return par + (strokes == null ? 5 : Math.min(5, 2 + strokes));
 }
 
-// Standings, best first. players is [{ u, holes, hcp, total }], where total is an 18-hole score entered without a full card. Golfers have played different numbers of holes
+// Standings, best first. players is [{ u, holes, strokes, total }], where strokes is their course handicap and total is an 18-hole score entered without a full card. Golfers have played different numbers of holes
 // mid-round, so they're ranked against par for the holes they've played, like on TV.
 // Each row: { u, thru, gross, score (gross or net), toPar (null without pars), pos, tied }.
 export function leaderboard(players, holes, net) {
-  return rank(players.map(({ u, holes: card, hcp, total }) => {
-    if (total) { const score = total - (net ? strokesFor(hcp, holes) : 0); return { u, thru: holes.length, gross: total, score, toPar: versusPar(score, holes) }; }
+  return rank(players.map(({ u, holes: card, strokes: gets, total }) => {
+    if (total) { const score = total - (net ? gets || 0 : 0); return { u, thru: holes.length, gross: total, score, toPar: versusPar(score, holes) }; }
     const played = holes.filter((x) => card[x.n]);
     const gross = played.reduce((t, x) => t + card[x.n], 0);
     let strokes = 0;
     if (net) {
-      const by = strokesByHole(hcp, holes);
+      const by = strokesByHole(gets, holes);
       // Without hole rankings, spread the strokes evenly over the round.
-      strokes = by ? played.reduce((t, x) => t + by[x.n], 0) : Math.round(strokesFor(hcp, holes) * played.length / holes.length);
+      strokes = by ? played.reduce((t, x) => t + by[x.n], 0) : Math.round((gets || 0) * played.length / holes.length);
     }
     return { u, thru: played.length, gross, score: gross - strokes, toPar: versusPar(gross - strokes, played) };
   }));
@@ -266,12 +293,12 @@ function rank(all) {
 }
 
 // Best ball, foursome against foursome: a team's score on a hole is the lowest score anyone in it made.
-// A golfer who picked up just has no score on that hole. teams is [{ id, players: [{ u, holes, hcp }] }].
+// A golfer who picked up just has no score on that hole. teams is [{ id, players: [{ u, holes, strokes }] }].
 // Net needs the course's hole rankings; without them this uses gross scores.
 // Rows are like leaderboard()'s, plus id and best: { hole number: { v: score, by: [who made it] } }.
 export function bestBall(teams, holes, net) {
   return rank(teams.map(({ id, players }) => {
-    const strokes = players.map((p) => (net ? strokesByHole(p.hcp, holes) : null));
+    const strokes = players.map((p) => (net ? strokesByHole(p.strokes, holes) : null));
     const best = {};
     for (const x of holes) {
       const sc = players.map((p, i) => ({ u: p.u, v: p.holes[x.n] ? p.holes[x.n] - (strokes[i]?.[x.n] || 0) : null })).filter((q) => q.v != null);

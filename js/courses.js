@@ -3,10 +3,12 @@ import {
   addDoc, collection, deleteDoc, doc, updateDoc
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import {
-  db, digits, fmtDay, fmtTime, h, isIOS, isOrganizer, me, S, safely, sheet, svgIcon, TEE_COLOR, teeOf, TEES, toast
+  db, digits, firstOf, fmtDay, fmtTime, h, hcpRaw, isIOS, isOrganizer, me, S, safely, sheet, svgIcon, TEE_COLOR, teeOf, TEES, toast
 } from './core.js';
 import { roundState } from './data.js';
+import { courseHandicap } from '../logic.js';
 import { back, go, header, navBar, render, tab } from './render.js';
+import { infoIcon } from './help.js';
 import { newCode } from './invites.js';
 import { myTime } from './rounds.js';
 import { findHoleMaps, holeMapsButton } from './holes.js';
@@ -86,6 +88,34 @@ export function teeFor(c, uid) {
   const same = (t) => teeColorKey(t) === want || t.name.toLowerCase() === want;
   return tees.find((t) => teeKey(t) === picked) || tees.find((t) => same(t) && /^m/i.test(t.gender)) || tees.find(same) || null;
 }
+// The strokes a golfer gets at a course from the tees they play there (their course handicap).
+// handicap is the one they had for the round; null when they have none.
+const parFor = (c, t) => { const pars = (c?.og?.scorecard || []).map((x) => x.par); return t?.par || c?.og?.par || (pars.length && pars.every(Boolean) ? pars.reduce((a, b) => a + b, 0) : null); };
+export function strokesAt(c, uid, handicap, count, share) {
+  const t = teeFor(c, uid);
+  return courseHandicap(handicap, t, parFor(c, t), count, share);
+}
+export const strokesText = (n) => (n < 0 ? 'gives back ' : 'gets ') + Math.abs(n) + (Math.abs(n) === 1 ? ' stroke' : ' strokes');
+// The info button beside a golfer's strokes: their own numbers, step by step.
+// ballPct is the best ball percentage for the round, when there is one.
+export function strokesInfo(c, uid, handicap, count = 18, ballPct = 100) {
+  const mine = uid === S.user.uid, who = mine ? 'Your' : firstOf(uid) + "'s";
+  return infoIcon('How ' + (mine ? 'your' : who) + ' strokes are worked out', () => {
+    const v = parseFloat(handicap), t = teeFor(c, uid), par = parFor(c, t), n = strokesAt(c, uid, handicap, count);
+    const line = (a, b, cls) => h('div', { class: 'sumline' + (cls || '') }, h('span', null, a), h('span', null, b));
+    const signed = (x) => (x < 0 ? '−' : '+') + ' ' + Math.abs(x).toFixed(1);
+    const full = t && par && count === 18 && t.rating > 50 && par > 50;
+    sheet(who + ' handicap strokes', [{ label: 'More about handicap strokes', run: () => go('help', { topic: 'strokes' }) }], [
+      full ? [line(t.name + ' tees: handicap ' + v.toFixed(1) + ' × slope ' + t.slope + ' ÷ 113', (v * t.slope / 113).toFixed(1)),
+        line('Course rating ' + t.rating.toFixed(1) + ' − par ' + par, signed(t.rating - par)),
+        line('Course handicap, rounded', String(n), ' total')]
+        : [line('Handicap', v.toFixed(1)), line(t && par ? 'Adjusted for the ' + t.name + ' tees and ' + count + ' holes' : count === 9 ? 'Half for nine holes, rounded' : 'Rounded', String(n), ' total')],
+      ballPct < 100 ? line('In best ball: ' + ballPct + '%, rounded', String(strokesAt(c, uid, handicap, count, ballPct / 100))) : null,
+      h('div', { class: 'muted small' }, t && par ? 'Slope and rating measure how hard these tees play, so a golfer gets more strokes on hard tees than on easy ones.'
+        : "The app doesn't have a slope and rating for " + (mine ? 'your' : 'their') + ' tees at this course, so it uses the handicap as it is.'),
+      n ? h('div', { class: 'muted small' }, n > 0 ? 'The strokes come off the hardest holes first.' : 'A golfer this good for these tees gives strokes back, on the easiest holes.') : null]);
+  });
+}
 export const teeDot = (t) => TEE_COLOR[t.name] || TEE_COLOR[t.color.charAt(0).toUpperCase() + t.color.slice(1)] || '#ccc';
 const teeName = (t) => t.name + (t.gender && !/^m/i.test(t.gender) ? ' (' + t.gender.toLowerCase() + ')' : '');
 // Names of the tees a course really has, for the guest form; the usual colors when nobody has them on file.
@@ -123,7 +153,7 @@ function courseFacts(c) {
   return [
     facts.length ? h('div', { class: 'card' }, h('div', null, facts.join(' · ')),
       og.facilities.length ? h('div', { class: 'muted small' }, 'Has: ' + og.facilities.join(', ')) : null) : null,
-    tees.length ? [h('h2', null, 'Tees'), myTeesRow(c), h('div', { class: 'list' }, tees.map((t) => h('div', { class: 'row' },
+    tees.length ? [h('h2', null, 'Tees'), myTeesRow(c), my && !isNaN(parseFloat(hcpRaw(S.user.uid))) ? h('div', { class: 'muted small' }, 'Your handicap here ' + strokesText(strokesAt(c, S.user.uid, hcpRaw(S.user.uid))) + '.', strokesInfo(c, S.user.uid, hcpRaw(S.user.uid))) : null, h('div', { class: 'list' }, tees.map((t) => h('div', { class: 'row' },
       h('span', { class: 'dot', style: 'background:' + teeDot(t) }),
       h('span', { class: 'grow', style: t === my ? 'font-weight:700' : '' }, teeName(t)),
       h('span', { class: 'muted small' }, yds(t.yardage) + ' yds' + (t.rating ? ' · ' + t.rating.toFixed(1) + ' / ' + (t.slope ?? '–') : '')))))] : null,
