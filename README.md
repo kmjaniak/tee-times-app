@@ -10,13 +10,14 @@ A golf group app: who's playing, where, and with whom. Plain JavaScript with no 
 - **Scores**: enter a gross score, or score hole by hole. Each golfer can keep private notes on any hole and see their past scores on it.
 - **Group**: a tab where everyone sees the roster. Organizers can see who has opened the app, add golfers without inviting them, sign people up for rounds, and send invites by link, so phone numbers and emails never need to be shared. They can also add guests and set the group photo.
 - **Alerts**: optional phone alerts when you come off the waitlist, foursomes are set, a new round is posted, or the evening before you play.
+- **Dad joke of the day**: on the home screen, the same joke for everyone each day. Tap for the punchline, or for another one. There are 365, so none repeats within a year. Add your own in `js/joke-list.js`.
 - **Help and feedback**: a help page in the app, and a feedback form that files a GitHub issue without the sender's name.
 
 ## Files
 
 - `index.html`: the page and all of the app's styles
 - `app.js`: the starting point; it loads the files in `js/`
-- `js/`: the app's code, one file per area: `core.js` (Firebase, the DOM helper, shared state and helpers), `data.js` (live data), `render.js` (routing, header, tab bar), and `signin`, `invites`, `rounds`, `pairings`, `courses`, `weather`, `scores`, `profile`, `organizer`, `group`, `holes`, `satellite` and `help`
+- `js/`: the app's code, one file per area: `core.js` (Firebase, the DOM helper, shared state and helpers), `data.js` (live data), `render.js` (routing, header, tab bar), and `signin`, `invites`, `rounds`, `pairings`, `courses`, `weather`, `scores`, `profile`, `organizer`, `group`, `holes`, `satellite`, `help`, `jokes` and `joke-list`
 - `logic.js`: sign-up/waitlist order and handicap-balanced foursomes, kept separate so the app and the alerts job can share it
 - `config.js`: Firebase web settings (not secret; they ship to every phone)
 - `firestore.rules`: database rules
