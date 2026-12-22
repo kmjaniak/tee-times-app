@@ -212,7 +212,7 @@ export function screenLive() {
   const players = cardsIn(r, st.playing);
   if (!players.length) return [head, h('main', null,
     h('div', { class: 'card' }, h('div', { class: 'title' }, 'No scores yet'), h('div', { class: 'muted' }, 'Standings show up here as soon as someone enters a hole.')), enter)];
-  const net = S.params.view !== 'gross', holes = holesFor(r.courseId);
+  const net = S.params.view === 'net', holes = holesFor(r.courseId);
   const ranked = strokesByHole(0, holes) !== null; // are the course's hole handicaps on file?
   const teams = teamsIn(r, st), teamRows = bestBall(teams, holes, net);
   const rows = leaderboard(players, holes, net);
@@ -227,9 +227,9 @@ export function screenLive() {
     teamLine || ownLine ? h('div', { class: 'status', role: 'status' },
       h('div', { class: 'big' }, teamLine || ownLine[0].toUpperCase() + ownLine.slice(1)),
       teamLine && ownLine ? h('div', null, 'On your own, ' + ownLine + '.') : null) : null,
-    h('div', { class: 'pills' }, pick('net', 'Net', net), pick('gross', 'Gross', !net)),
+    h('div', { class: 'pills' }, pick('gross', 'No handicaps', !net), pick('net', 'With handicaps', net)),
     teams.length ? [h('h2', null, 'Foursomes', infoBtn('leaderboard')),
-      h('div', { class: 'muted small', style: 'margin:-4px 2px 0' }, 'Best ball: the lowest ' + (net && ranked ? 'net ' : '') + 'score in the group counts on each hole.'),
+      h('div', { class: 'muted small', style: 'margin:-4px 2px 0' }, 'Best ball: the lowest score in the group counts on each hole' + (net && ranked ? ', after handicap strokes.' : '.')),
       h('div', { class: 'list' }, teamRows.map((x) => {
         const t = teams[x.id];
         return boardRow('team:' + t.time, x, holes, x === myTeam, null, firsts(t.uids), fmtTime(t.time) + ' · ' + thruText(x, holes), teamCard(x, holes));
@@ -241,7 +241,7 @@ export function screenLive() {
       [nameOf(x.u), isGuest(x.u) ? h('span', { class: 'muted small' }, ' (guest)') : null], thruText(x, holes), golferCard(players.find((p) => p.u === x.u), holes, net)))),
     missing.length ? h('div', { class: 'muted small' }, 'No scores yet: ' + firsts(missing) + '.') : null,
     net && !ranked ? h('div', { class: 'muted small' }, "This course's hole handicaps aren't on file, so best ball uses gross scores, and golfers' strokes are spread evenly over the round.") : null,
-    net ? h('div', { class: 'muted small' }, "Net takes off strokes using the handicap on each golfer's profile, rounded." + (noHcp.length ? ' No handicap, so no strokes: ' + firsts(noHcp) + '.' : '')) : null)];
+    net ? h('div', { class: 'muted small' }, "This takes off strokes using the handicap on each golfer's profile, rounded." + (noHcp.length ? ' No handicap, so no strokes: ' + firsts(noHcp) + '.' : '')) : null)];
 }
 const grid = (holes, cell) => h('div', { class: 'lbgrid' }, holes.map((x) => { const [v, mark, say] = cell(x); return h('div', { role: 'img', 'aria-label': 'Hole ' + x.n + ': ' + (say || 'no score') }, h('span', { class: 'muted' }, x.n), h('b', null, v ?? '–'), h('i', null, mark)); }));
 const nines = (holes, at) => { const sum = (from, to) => holes.filter((x) => x.n >= from && x.n <= to).reduce((t, x) => t + (at(x.n) || 0), 0);
@@ -270,7 +270,7 @@ export function livePeek(r, st) {
   const players = cardsIn(r, st.playing);
   if (!players.length) return null;
   const holes = holesFor(r.courseId), uid = S.user.uid, teams = teamsIn(r, st);
-  const rows = teams.length ? bestBall(teams, holes, true) : leaderboard(players, holes, true);
+  const rows = teams.length ? bestBall(teams, holes, false) : leaderboard(players, holes, false);
   const isMine = (x) => (teams.length ? teams[x.id].uids.includes(uid) : x.u === uid);
   const top = rows.slice(0, 3), mine = rows.find(isMine);
   if (mine && !top.includes(mine)) top.push(mine);
@@ -278,5 +278,5 @@ export function livePeek(r, st) {
     top.map((x) => h('div', { class: 'row' }, h('b', { class: 'pos' }, posText(x)),
       h('span', { class: 'grow', style: isMine(x) ? 'font-weight:700' : '' }, teams.length ? firsts(teams[x.id].uids) : nameOf(x.u)),
       h('span', { class: 'muted small', style: 'white-space:nowrap' }, thruText(x, holes)), h('b', { class: 'num' }, scoreText(x)))),
-    h('div', { class: 'row more' }, teams.length ? 'Net best ball · See everyone' : 'Net scores · See everyone'))];
+    h('div', { class: 'row more' }, teams.length ? 'Best ball · See everyone' : 'See everyone'))];
 }
