@@ -81,6 +81,12 @@ export async function mergeRoster(rid, uid, quiet) {
     if (!ids.includes(rid)) continue;
     if (!ids.includes(uid)) b.set(doc(db, 'rounds', r.id, 'signups', uid), { createdAt: serverTimestamp() });
     b.delete(doc(db, 'rounds', r.id, 'signups', rid));
+    // Joined mid-round: their scorecard comes along.
+    const card = S.cards[r.id]?.[rid];
+    if (card && !S.cards[r.id][uid]) {
+      b.set(doc(db, 'rounds', r.id, 'cards', uid), { holes: card.holes, hcp: card.hcp ?? null, by: S.user.uid, at: serverTimestamp() });
+      b.delete(doc(db, 'rounds', r.id, 'cards', rid));
+    }
     if (r.pairings?.groups?.some((g) => g.players.includes(rid))) {
       b.update(doc(db, 'rounds', r.id), { pairings: { ...r.pairings, groups: r.pairings.groups.map((g) => ({ ...g, players: g.players.map((p) => (p === rid ? uid : p)) })) } });
     }

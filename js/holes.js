@@ -1,10 +1,11 @@
 // Hole maps from OpenStreetMap, private hole notes and hole-by-hole scores.
 import { doc, getDoc, serverTimestamp, setDoc } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
-import { db, fmtDay, friendlyError, h, isFormScreen, isOrganizer, me, S, safely, toast } from './core.js';
+import { db, fmtDay, friendlyError, h, isFormScreen, isOrganizer, S, safely, toast } from './core.js';
 import { go, header, render } from './render.js';
 import { coursePosition } from './weather.js';
 import { canScore, roundForScores } from './scores.js';
 import { satMap } from './satellite.js';
+import { holesOf, setHole, watchCards } from './live.js';
 
 // ---------- Hole maps ----------
 // Hole-by-hole maps come from OpenStreetMap, where volunteers map golf courses: each hole's line from tee
@@ -99,20 +100,33 @@ function ensureMap(courseId) {
 }
 export const hasMap = (courseId) => { ensureMap(courseId); return !!S.maps[courseId]?.holes?.length; };
 
-// Your own notes and hole-by-hole scores at a course, in myHoles/{uid}_{courseId}. Only you can read them.
+// Your own notes and score history at a course, in myHoles/{uid}_{courseId}. Only you can read them.
+// null means it couldn't be loaded: then nothing is saved either, so a bad connection can't wipe it.
 // scores: { roundId: [strokes on hole 1, hole 2, ...] }, dates: { roundId: 'YYYY-MM-DD' }, notes: { '7': 'text' }.
 function ensureMine(courseId) {
   if (S.mine[courseId] !== undefined || S.mineLoading[courseId]) return;
   S.mineLoading[courseId] = true;
   getDoc(doc(db, 'myHoles', S.user.uid + '_' + courseId)).then((d) => {
     S.mine[courseId] = d.exists() ? d.data() : { uid: S.user.uid, courseId, notes: {}, scores: {}, dates: {} };
-  }, (e) => { console.error(e); S.mine[courseId] = { uid: S.user.uid, courseId, notes: {}, scores: {}, dates: {} }; })
-    .finally(() => { S.mineLoading[courseId] = false; if (S.screen === 'hole') render(true); });
+  }, (e) => { console.error(e); S.mine[courseId] = null; })
+    .finally(() => { S.mineLoading[courseId] = false; waitingHoles.splice(0).forEach((a) => keepMyHoles(...a)); if (S.screen === 'hole') render(true); });
 }
 let mineTimer = null;
-function saveMine(courseId, after) {
+function saveMine(courseId) {
   clearTimeout(mineTimer);
-  mineTimer = setTimeout(() => safely(async () => { await setDoc(doc(db, 'myHoles', S.user.uid + '_' + courseId), S.mine[courseId]); if (after) await after(); }), 700);
+  mineTimer = setTimeout(() => safely(() => setDoc(doc(db, 'myHoles', S.user.uid + '_' + courseId), S.mine[courseId])), 700);
+}
+// Copies your card from a round into your own history, whoever in the foursome typed it in.
+const waitingHoles = [];
+export function keepMyHoles(courseId, rid, date, card) {
+  if (S.mine[courseId] === undefined) { waitingHoles.push([courseId, rid, date, card]); ensureMine(courseId); return; }
+  const mine = S.mine[courseId];
+  if (!mine || !Object.keys(card).length) return;
+  const old = mine.scores[rid] || [];
+  const next = Array.from({ length: Math.max(18, old.length) }, (_, i) => card[i + 1] || (i < 18 ? null : old[i] || null));
+  if (JSON.stringify(next) === JSON.stringify(old)) return;
+  mine.scores[rid] = next; mine.dates[rid] = date;
+  saveMine(courseId);
 }
 
 // Draw one hole, turned so you look from the tee toward the green, like a yardage book.
@@ -188,29 +202,23 @@ export function screenHole() {
   // Scoring: from a round you played that's today or already over.
   const r = S.params.round ? roundForScores(S.params.round) : null;
   let scoreCard = null;
-  if (r && canScore(r.r) && r.playing.includes(S.user.uid) && mine) {
-    const rid = r.r.id;
-    const arr = mine.scores[rid] || [];
-    let cur = arr[hole.n - 1];
-    const total = holes.reduce((t, x) => t + (arr[x.n - 1] || 0), 0), done = holes.filter((x) => arr[x.n - 1]).length;
-    const sum = h('div', { class: 'muted small' }, done ? done + ' of ' + holes.length + ' holes · ' + total + ' so far' : 'Tap + or − to start at par');
+  if (r && canScore(r.r) && r.playing.includes(S.user.uid) && hole.n <= 18) {
+    const rid = r.r.id, uid = S.user.uid;
+    watchCards(rid);
+    // Rounds scored before scores were shared are only in your own history; the first change here shares that card.
+    const own = () => { const card = holesOf(rid, uid); return Object.keys(card).length ? card : Object.fromEntries((mine?.scores[rid] || []).slice(0, 18).map((v, k) => [k + 1, v]).filter(([, v]) => v)); };
+    const sumText = (card) => { const v = Object.values(card); return v.length ? v.length + (v.length === 1 ? ' hole · ' : ' holes · ') + v.reduce((x, y) => x + y, 0) + ' so far' : 'Tap + or − to start at ' + (hole.par ? 'par' : '4'); };
+    let cur = own()[hole.n];
+    const sum = h('div', { class: 'muted small' }, sumText(own()));
     const num = h('span', { 'aria-live': 'polite', 'aria-label': cur ? cur + ' strokes' : 'No score yet' }, cur || '–');
     const set = (v) => {
-      const a = (mine.scores[rid] || []).slice();
-      while (a.length < holes.length) a.push(null);
-      a[hole.n - 1] = Math.max(1, Math.min(15, v));
-      mine.scores[rid] = a; mine.dates[rid] = r.r.date;
-      cur = a[hole.n - 1]; num.textContent = cur; num.setAttribute('aria-label', cur + ' strokes');
-      const t2 = holes.reduce((t, x) => t + (a[x.n - 1] || 0), 0), d2 = holes.filter((x) => a[x.n - 1]).length;
-      sum.textContent = d2 + ' of ' + holes.length + ' holes · ' + t2 + ' so far';
-      const full = holes.every((x) => a[x.n - 1]) && holes.length >= 18;
-      saveMine(c.id, full ? async () => {
-        const gross = holes.reduce((t, x) => t + a[x.n - 1], 0);
-        const hv = parseFloat(me()?.handicap);
-        await setDoc(doc(db, 'rounds', rid, 'scores', S.user.uid), { gross, hcp: isNaN(hv) ? null : hv, by: S.user.uid, at: serverTimestamp() });
-        if (S.scores[rid]) S.scores[rid][S.user.uid] = { gross };
-        toast('All ' + holes.length + ' holes in. Your ' + gross + ' is saved to Standings.');
-      } : null);
+      const card = own();
+      card[hole.n] = Math.max(1, Math.min(15, v));
+      const shared = holesOf(rid, uid);
+      for (const [n, x] of Object.entries(card)) if (shared[n] !== x) setHole(rid, uid, Number(n), x);
+      cur = card[hole.n]; num.textContent = cur; num.setAttribute('aria-label', cur + ' strokes');
+      sum.textContent = sumText(card);
+      keepMyHoles(c.id, rid, r.r.date, card);
     };
     scoreCard = h('div', { class: 'card' },
       h('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:12px' },
@@ -218,7 +226,10 @@ export function screenHole() {
         h('div', { class: 'stepper' },
           h('button', { 'aria-label': 'One less', onClick: () => set(cur ? cur - 1 : (hole.par || 4)) }, '−'),
           num,
-          h('button', { 'aria-label': 'One more', onClick: () => set(cur ? cur + 1 : (hole.par || 4)) }, '+'))));
+          h('button', { 'aria-label': 'One more', onClick: () => set(cur ? cur + 1 : (hole.par || 4)) }, '+'))),
+      h('div', { class: 'btns' },
+        h('button', { class: 'smallbtn', onClick: () => go('card', { id: rid, n: hole.n }) }, 'Score my foursome'),
+        h('button', { class: 'smallbtn', onClick: () => go('live', { id: rid }) }, 'Leaderboard')));
   }
   // Your history on this hole, from every round you scored hole by hole here.
   let hist = null;

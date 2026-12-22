@@ -12,7 +12,6 @@ import { back, go, header, render } from './render.js';
 import { teeFor } from './courses.js';
 import { infoBtn } from './help.js';
 import { currentGroups } from './pairings.js';
-import { hasMap, holeMapsButton } from './holes.js';
 
 // ---------- Scores and standings ----------
 // After a round, golfers enter their own score (organizers can enter anyone's). Scores are kept per round
@@ -56,7 +55,7 @@ export function screenScores() {
     !playing.includes(uid) && !org ? h('div', { class: 'card' }, h('div', { class: 'muted' }, "You weren't in this round, so there's no score to enter.")) : null,
     people.length ? [h('div', { class: 'muted small' }, org ? 'Enter 18-hole scores (the total strokes). Leave a box empty if you don\'t know it.' : 'Your 18-hole score: the total strokes.'),
       h('div', { class: 'list' }, rows),
-      playing.includes(uid) ? holeMapsButton(r.courseId, r.id, 'Enter my score hole by hole') : null,
+      canScore(r) ? h('button', { class: 'btn ghost', onClick: () => go('card', { id: r.id }) }, 'Enter hole by hole') : null,
       h('button', { class: 'btn', onClick: () => {
         const b = writeBatch(db); let n = 0, bad = '';
         for (const [u, inp] of Object.entries(inputs)) {
@@ -180,8 +179,10 @@ export function screenHistory() {
         : h('div', { class: 'muted' }, 'Nobody signed up.'),
       scoresSummary(r.id) ? h('div', null, h('b', null, 'Scores: '), scoresSummary(r.id)) : null,
       (st.inRound || isOrganizer()) && playing.length ? h('button', { class: 'smallbtn', style: 'align-self:flex-start', onClick: () => go('scores', { id: r.id }) },
-        isOrganizer() ? 'Enter scores' : (scoresOf(r.id)[S.user.uid] ? 'Change my score' : 'Enter my score')) : null,
-      st.inRound && hasMap(r.courseId) ? h('button', { class: 'smallbtn', style: 'align-self:flex-start', onClick: () => go('hole', { course: r.courseId, n: 1, round: r.id }) }, 'Hole by hole') : null);
+        isOrganizer() ? 'Enter 18-hole totals' : (scoresOf(r.id)[S.user.uid] ? 'Change my score' : 'Enter my score')) : null,
+      playing.length ? h('div', { class: 'btns' },
+        st.inRound || isOrganizer() ? h('button', { class: 'smallbtn', onClick: () => go('card', { id: r.id }) }, 'Hole by hole') : null,
+        h('button', { class: 'smallbtn', onClick: () => go('live', { id: r.id }) }, 'Leaderboard')) : null);
   });
   return [header('History', 'Past rounds', true), h('main', null,
     p.error ? h('div', { class: 'card' }, "Couldn't load past rounds. Check your connection and try again.") : null,

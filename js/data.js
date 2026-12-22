@@ -12,6 +12,7 @@ import {
 import { render, sendWithReturn } from './render.js';
 import { autoMatchCourse } from './courses.js';
 import { recheckAlerts } from './profile.js';
+import { stopCards, watchCards } from './live.js';
 
 let unsubs = [], signupUnsubs = {}, maybeUnsubs = {}, outUnsubs = {};
 
@@ -25,6 +26,7 @@ onAuthStateChanged(auth, (user) => {
   Object.values(signupUnsubs).forEach((u) => u()); signupUnsubs = {};
   Object.values(maybeUnsubs).forEach((u) => u()); maybeUnsubs = {};
   Object.values(outUnsubs).forEach((u) => u()); outUnsubs = {};
+  stopCards();
   Object.assign(S, { user, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], roundsLoaded: false, signups: {}, maybes: {}, outs: {}, scores: {}, standings: null, guests: {}, past: null, pastPairings: undefined, history: [], screen: 'rounds', params: {},
     gate: { access: undefined, self: undefined, settingsDenied: false, started: false }, requests: [], myRequest: undefined, invites: [], linkInvites: [], feedback: [], myInvite: undefined, claiming: false });
   if (!user) { render(true); return; }
@@ -153,6 +155,7 @@ function startData() {
     for (const id of Object.keys(signupUnsubs)) if (!ids.has(id)) { signupUnsubs[id](); delete signupUnsubs[id]; delete S.signups[id]; }
     for (const id of Object.keys(maybeUnsubs)) if (!ids.has(id)) { maybeUnsubs[id](); delete maybeUnsubs[id]; delete S.maybes[id]; }
     for (const id of Object.keys(outUnsubs)) if (!ids.has(id)) { outUnsubs[id](); delete outUnsubs[id]; delete S.outs[id]; }
+    for (const r of S.rounds) if (r.date === todayStr()) watchCards(r.id); // the live leaderboard
     for (const r of S.rounds) if (!outUnsubs[r.id]) {
       outUnsubs[r.id] = onSnapshot(collection(db, 'rounds', r.id, 'outs'), (s2) => { S.outs[r.id] = s2.docs.map((d) => d.id); render(); }, () => { S.outs[r.id] = []; });
     }
