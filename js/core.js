@@ -65,8 +65,8 @@ export const S = {
   gps: { watch: null, on: false, pos: null, listeners: new Set() }
 };
 const FORM_SCREENS = new Set(['scores', 'feedback', 'editGolfer', 'profile', 'editRound', 'editCourse', 'setup', 'guest', 'pending', 'hole']);
-// Organizer tools pages with text boxes are protected too; the menu, requests and golfer list update live.
-export const isFormScreen = () => FORM_SCREENS.has(S.screen) || (S.screen === 'organizers' && ['invites', 'organizers', 'settings'].includes(S.params.section));
+// The organizers' group pages with text boxes are protected too; join requests and feedback update live.
+export const isFormScreen = () => FORM_SCREENS.has(S.screen) || (S.screen === 'organizers' && ['invites', 'organizers', 'settings', 'group'].includes(S.params.section));
 
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.installPrompt = e; });
 

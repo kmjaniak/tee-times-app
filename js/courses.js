@@ -11,7 +11,7 @@ import { back, go, header, navBar, render, tab } from './render.js';
 import { infoIcon } from './help.js';
 import { newCode } from './invites.js';
 import { myTime } from './rounds.js';
-import { courseWords, findHoleMaps, holeMapsButton } from './holes.js';
+import { courseWords, findHoleMaps, hasMap, holeMapsButton } from './holes.js';
 
 // ---------- Course details from OpenGolfAPI ----------
 // OpenGolfAPI is a free, open database of US golf courses (OpenStreetMap data, ODbL license), no key
@@ -166,20 +166,25 @@ function courseFacts(c) {
   const og = c.og;
   if (!og) return null;
   const facts = [og.holes && og.holes + ' holes', og.par && 'par ' + og.par, og.yardage && yds(og.yardage) + ' yards', og.type, og.architect && 'designed by ' + og.architect, og.yearBuilt && 'built ' + og.yearBuilt].filter(Boolean);
+  if (!facts.length) return null;
+  return h('div', { class: 'card' }, h('div', null, facts.join(' · ')),
+    og.facilities.length ? h('div', { class: 'muted small' }, 'Has: ' + og.facilities.join(', ')) : null);
+}
+// Your tees and course handicap, then the scorecard with each hole's ranking, then every set of tees.
+function teesAndScorecard(c) {
+  const og = c.og;
+  if (!og) return null;
   const tees = og.tees.filter((t) => t.yardage || t.rating);
   const holes = scorecardOf(c);
   const colors = [...new Set(holes.flatMap((x) => Object.keys(x.yards)))];
   const my = teeFor(c, S.user.uid), mine = my ? teeColorKey(my) : '';
   const col = colors.includes(mine) ? mine : colors[0];
-  const ranked = holes.length > 0 && holes.every((x) => x.hcp), n = strokesAt(c, S.user.uid, hcpRaw(S.user.uid));
-  const by = ranked && my && n != null ? strokesByHole(n, holes) : null;
-  return [
-    facts.length ? h('div', { class: 'card' }, h('div', null, facts.join(' · ')),
-      og.facilities.length ? h('div', { class: 'muted small' }, 'Has: ' + og.facilities.join(', ')) : null) : null,
-    tees.length ? [h('h2', null, 'Tees'), myTeesRow(c), my && !isNaN(parseFloat(hcpRaw(S.user.uid))) ? h('div', { class: 'muted small' }, 'Your handicap here ' + strokesText(strokesAt(c, S.user.uid, hcpRaw(S.user.uid))) + '.', strokesInfo(c, S.user.uid, hcpRaw(S.user.uid))) : null, h('div', { class: 'list' }, tees.map((t) => h('div', { class: 'row' },
-      h('span', { class: 'dot', style: 'background:' + teeDot(t) }),
-      h('span', { class: 'grow', style: t === my ? 'font-weight:700' : '' }, teeName(t)),
-      h('span', { class: 'muted small' }, yds(t.yardage) + ' yds' + (t.rating ? ' · ' + t.rating.toFixed(1) + ' / ' + (t.slope ?? '–') : '')))))] : null,
+  const hcp = hcpRaw(S.user.uid), n = my && !isNaN(parseFloat(hcp)) ? strokesAt(c, S.user.uid, hcp) : null;
+  const ranked = holes.length > 0 && holes.every((x) => x.hcp), by = n != null && ranked ? strokesByHole(n, holes) : null;
+  const strokes = n != null ? h('div', { style: 'display:flex;align-items:center' }, h('span', null, 'Your course handicap: ', h('b', null, n < 0 ? '+' + -n : n)), strokesInfo(c, S.user.uid, hcp))
+    : my ? h('button', { class: 'linkbtn', onClick: () => tab('profile') }, 'Add your handicap to see your strokes here') : null;
+  const teesRow = myTeesRow(c);
+  return [teesRow || strokes ? [h('h2', null, 'Your tees and handicap'), h('div', { class: 'card' }, teesRow, strokes)] : null,
     holes.length ? h('details', { class: 'everyone', open: S.rosterOpen['card:' + c.id] || null, onToggle: (e) => { S.rosterOpen['card:' + c.id] = e.target.open; } }, h('summary', null, ranked ? 'Scorecard and hole rankings' : 'Scorecard'),
       h('table', { class: 'scard' },
         h('thead', null, h('tr', null, ['Hole', 'Par', col ? 'Yards' : null, ranked ? 'Ranking' : null].filter(Boolean).map((x) => h('th', { scope: 'col' }, x)))),
@@ -187,7 +192,11 @@ function courseFacts(c) {
           ranked ? h('td', { 'aria-label': 'Ranking ' + x.hcp + (by?.[x.n] > 0 ? ', you get ' + by[x.n] : '') }, x.hcp, h('span', { class: 'sdot' }, by?.[x.n] > 0 ? '•'.repeat(by[x.n]) : '')) : null)))),
       h('div', { class: 'muted small', style: 'margin-top:8px' }, [col ? 'Yards are from the ' + (col === mine ? teeName(my) : col) + ' tees.' : null, ranked ? 'Ranking 1 is the hardest hole.' : null, by && n > 0 ? 'Each dot is a stroke you get.' : null].filter(Boolean).join(' ')))
       : h('div', { class: 'muted small' }, "This course's hole-by-hole scorecard isn't on file."),
-    h('div', { class: 'muted small' }, OG_CREDIT + '. Community data, so it may be incomplete.')];
+    tees.length ? h('details', { class: 'everyone' }, h('summary', null, 'All tees'),
+      h('div', { class: 'list' }, tees.map((t) => h('div', { class: 'row' },
+        h('span', { class: 'dot', style: 'background:' + teeDot(t) }),
+        h('span', { class: 'grow', style: t === my ? 'font-weight:700' : '' }, teeName(t)),
+        h('span', { class: 'muted small' }, yds(t.yardage) + ' yds' + (t.rating ? ' · ' + t.rating.toFixed(1) + ' / ' + (t.slope ?? '–') : '')))))) : null];
 }
 
 // ---------- Courses ----------
@@ -200,31 +209,25 @@ export function screenCourses() {
       : h('div', { class: 'card' }, h('div', { class: 'muted' }, isOrganizer() ? 'Add the courses your group plays.' : 'No courses added yet.')),
     isOrganizer() ? h('button', { class: 'btn dashed', onClick: () => go('editCourse', {}) }, '+ Add a course') : null), navBar('courses')];
 }
+export const mapUrl = (c) => (isIOS() ? 'https://maps.apple.com/?q=' : 'https://www.google.com/maps/search/?api=1&query=') + encodeURIComponent(c.address || c.name);
 export function screenCourse() {
   const c = S.courses[S.params.id];
   if (!c) return [header('Course', 'Not found', true), h('main', null)];
-  const mapUrl = (isIOS() ? 'https://maps.apple.com/?q=' : 'https://www.google.com/maps/search/?api=1&query=') + encodeURIComponent(c.address || c.name);
   const site = c.website && /^https?:\/\//i.test(c.website) ? c.website : (c.website ? 'https://' + c.website : '');
   if (!fullCard(c.og)) setTimeout(() => autoMatchCourse(c), 0);
+  const link = (label, href, out) => h('a', { class: 'smallbtn', style: 'display:flex;align-items:center;justify-content:center;text-decoration:none', href, target: out ? '_blank' : null, rel: out ? 'noopener' : null }, label);
   return [header('Course', c.name, true), h('main', null,
     h('div', { class: 'card' },
       c.address ? h('div', null, c.address) : null,
       c.phone ? h('div', { class: 'muted' }, c.phone) : null,
-      c.notes ? h('div', { style: 'white-space:pre-line' }, c.notes) : null),
-    courseFacts(c),
-    h('div', { class: 'btns' },
-      h('a', { class: 'btn ghost', style: 'display:flex;align-items:center;justify-content:center;text-decoration:none', href: mapUrl, target: '_blank', rel: 'noopener' }, 'Directions'),
-      c.phone ? h('a', { class: 'btn ghost', style: 'display:flex;align-items:center;justify-content:center;text-decoration:none', href: 'tel:' + digits(c.phone) }, 'Call') : null,
-      site ? h('a', { class: 'btn ghost', style: 'display:flex;align-items:center;justify-content:center;text-decoration:none', href: site, target: '_blank', rel: 'noopener' }, 'Website') : null),
+      c.notes ? h('div', { style: 'white-space:pre-line' }, c.notes) : null,
+      h('div', { class: 'btns' }, link('Directions', mapUrl(c), true), c.phone ? link('Call', 'tel:' + digits(c.phone)) : null, site ? link('Website', site, true) : null)),
     holeMapsButton(c.id),
+    teesAndScorecard(c),
     upcomingAt(c.id),
-    isOrganizer() ? h('div', { class: 'card' },
-      h('div', { class: 'title' }, 'Hole maps'),
-      h('div', { class: 'muted small' }, S.maps[c.id] ? S.maps[c.id].holes.length + ' holes from OpenStreetMap. Refresh to pick up changes people have made there.'
-        : S.maps[c.id] === null ? 'Look this course up in OpenStreetMap. If volunteers have mapped its holes, everyone gets a map of each one.' : 'Checking…'),
-      h('button', { class: 'smallbtn', style: 'align-self:flex-start', disabled: !!S.mapBusy[c.id] || S.maps[c.id] === undefined, onClick: () => findHoleMaps(c) },
-        S.mapBusy[c.id] ? 'Looking…' : S.maps[c.id] ? 'Refresh hole maps' : 'Find hole maps')) : null,
-    isOrganizer() ? h('button', { class: 'btn quiet', onClick: () => go('editCourse', { id: c.id }) }, 'Edit course') : null)];
+    courseFacts(c),
+    isOrganizer() ? h('button', { class: 'btn quiet', onClick: () => go('editCourse', { id: c.id }) }, 'Edit course') : null,
+    c.og ? h('div', { class: 'muted small' }, OG_CREDIT + '. Community data, so it may be incomplete.') : null)];
 }
 function upcomingAt(courseId) {
   const list = S.rounds.filter((r) => r.courseId === courseId);
@@ -279,11 +282,23 @@ export function screenEditCourse() {
           back();
         }, 'Course saved.');
       } }, 'Save course'),
-      c ? h('button', { class: 'btn danger', onClick: () => { if (confirm('Delete ' + c.name + '?')) safely(async () => { await deleteDoc(doc(db, 'courses', c.id)); tab('courses'); }, 'Course deleted.'); } }, 'Delete course') : null))];
+      c ? h('button', { class: 'btn danger', onClick: () => { if (confirm('Delete ' + c.name + '?')) safely(async () => { await deleteDoc(doc(db, 'courses', c.id)); tab('courses'); }, 'Course deleted.'); } }, 'Delete course') : null),
+    c ? holeMapsCard(c) : null)];
+}
+// Looks the course's hole maps up again. This page doesn't redraw itself, so the button updates in place.
+function holeMapsCard(c) {
+  hasMap(c.id); // starts loading them, if this page was opened first
+  const btn = h('button', { class: 'smallbtn', style: 'align-self:flex-start', onClick: async () => {
+    btn.disabled = true; btn.textContent = 'Looking…';
+    await findHoleMaps(c);
+    btn.disabled = false; btn.textContent = 'Look for hole maps';
+  } }, 'Look for hole maps');
+  return h('div', { class: 'card' }, h('div', { class: 'title' }, 'Hole maps'),
+    h('div', { class: 'muted small' }, (S.maps[c.id] ? S.maps[c.id].holes.length + ' holes saved. ' : '') + 'They come from OpenStreetMap, where volunteers draw them. Look again to pick up changes.'), btn);
 }
 
 // Course search: suggestions from Google Places as you type a name; picking one fills in the details.
-// The key is pasted by an organizer in Organizer tools (kept in the database, not in the code), and only
+// The key is pasted by an organizer in the group's Settings (kept in the database, not in the code), and only
 // works from this site. Google bills per request, so searches wait for a pause in typing and need 3+ letters.
 const PLACES = 'https://places.googleapis.com/v1/';
 function courseSearch(input, fields) {

@@ -1,10 +1,10 @@
 // Scores, standings, handicaps and past rounds.
 import {
-  collection, doc, getDocs, limit, orderBy, query, serverTimestamp, updateDoc, where, writeBatch
+  collection, doc, getDocs, limit, orderBy, query, serverTimestamp, where, writeBatch
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import { splitSignups } from '../logic.js';
 import {
-  avatar, courseName, db, firstOf, fmtDay, fmtHcp, fmtTime, friendlyError, h, hcpRaw, isGuest, isOrganizer,
+  avatar, courseName, db, firstOf, fmtDay, fmtTime, friendlyError, h, hcpRaw, isGuest, isOrganizer,
   nameOf, S, safely, toast, todayStr
 } from './core.js';
 import { roundState } from './data.js';
@@ -104,6 +104,10 @@ function handicapEstimate(diffs) {
 // Loads a year of rounds and their scores for the standings page.
 async function loadStandings() {
   S.standings = { loading: true }; render(true);
+  await fetchStandings();
+  if (S.screen === 'standings') render(true);
+}
+async function fetchStandings() {
   try {
     const d = new Date(); d.setFullYear(d.getFullYear() - 1);
     const from = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
@@ -112,8 +116,26 @@ async function loadStandings() {
       const cards = {}; cs.forEach((d) => { cards[d.id] = d.data().holes; }); return { r, scores, cards }; }));
     S.standings = { loading: false, rounds };
   } catch (e) { console.error(e); S.standings = { loading: false, rounds: [], error: true }; }
-  if (S.screen === 'standings') render(true);
 }
+// Under Handicap on Profile: works out the golfer's estimate when they ask, and offers to fill it in.
+export function estimateLine(use) {
+  const box = h('div', { class: 'muted small', style: 'margin-top:-2px;display:flex;align-items:center;flex-wrap:wrap;gap:0 10px' });
+  const say = (...kids) => box.replaceChildren(...kids);
+  const ask = async () => {
+    say('Checking your scores…');
+    if (!S.standings || S.standings.loading || S.standings.error) await fetchStandings();
+    if (S.standings.error) { S.standings = null; say("Couldn't load your scores. Try again later."); return; }
+    const diffs = diffsOf(S.user.uid), est = handicapEstimate(diffs), n = Math.min(20, diffs.length);
+    if (est == null) { say('Needs at least 3 scores at courses with tee ratings. You have ' + n + '.', infoBtn('handicap')); return; }
+    say('Your last ' + n + ' scores suggest ' + est.toFixed(1) + '.', infoBtn('handicap'),
+      h('button', { class: 'linkbtn', type: 'button', onClick: () => { use(est); say('Filled in. Tap Save profile to keep it.'); } }, 'Use ' + est.toFixed(1)));
+  };
+  say(h('button', { class: 'linkbtn', type: 'button', onClick: ask }, 'Estimate it from my scores'));
+  return box;
+}
+// A golfer's score differentials over the past year, newest first.
+const diffsOf = (uid) => S.standings.rounds.filter(({ scores }) => scores[uid]).map(({ r, scores, cards }) =>
+  differential(r, cappedTotal(r, uid, cards[uid], scores[uid].hcp) ?? scores[uid].gross, uid)).filter((d) => d != null);
 // Courses someone has scores at where the app doesn't know which tees they play, so can't rate those rounds.
 const needTees = (uid) => [...new Set(S.standings.rounds.filter(({ r, scores }) => scores[uid] && !teeFor(S.courses[r.courseId], uid)).map(({ r }) => r.courseId))].map((id) => S.courses[id]).filter((c) => c?.og?.tees?.some((t) => t.rating && t.slope));
 export function screenStandings() {
@@ -130,7 +152,7 @@ export function screenStandings() {
   const avg = (xs) => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
   const table = Object.entries(per).filter(([, p]) => p.gross.length).map(([u, p]) => ({ u, n: p.gross.length, best: Math.min(...p.gross), avgGross: avg(p.gross), avgNet: avg(p.net), est: handicapEstimate(p.diffs) }))
     .sort((a, b) => (a.avgNet ?? a.avgGross + 100) - (b.avgNet ?? b.avgGross + 100));
-  const mine = per[S.user.uid], myEst = mine ? handicapEstimate(mine.diffs) : null;
+  const mine = per[S.user.uid];
   return [header(year, 'Standings', true), h('main', null,
     S.standings.error ? h('div', { class: 'card' }, "Couldn't load scores. Check your connection and try again.") : null,
     table.length ? [
@@ -143,11 +165,6 @@ export function screenStandings() {
         h('div', { style: 'text-align:right' }, h('div', { style: 'font-weight:700' }, t.avgNet != null ? t.avgNet.toFixed(1) : '–'), h('div', { class: 'muted small' }, 'net')))))]
       : h('div', { class: 'card' }, h('div', { class: 'muted' }, 'No scores yet this year. After a round, enter scores from Past rounds.')),
     mine ? needTees(S.user.uid).slice(0, 3).map((c) => h('div', { class: 'card' }, h('div', { class: 'title' }, c.name), myTeesRow(c), h('div', { class: 'muted small' }, 'Once you pick, your rounds here count toward your handicap estimate.'))) : null,
-    myEst != null ? h('div', { class: 'card' },
-      h('div', { class: 'title', style: 'display:flex;align-items:center;gap:6px' }, 'Your estimated handicap: ' + myEst.toFixed(1), infoBtn('handicap')),
-      h('div', { class: 'muted small' }, 'Worked out from your last ' + Math.min(20, mine.diffs.length) + ' scores here. Your profile says ' + fmtHcp(S.user.uid) + '.'),
-      h('button', { class: 'linkbtn', onClick: () => safely(() => updateDoc(doc(db, 'members', S.user.uid), { handicap: myEst }), 'Handicap updated to ' + myEst.toFixed(1) + '.') }, 'Use ' + myEst.toFixed(1) + ' on my profile'))
-      : (mine && mine.gross.length ? h('div', { class: 'muted small' }, 'Handicap estimates appear after 3 scores at courses the open course database has tee ratings for.') : null),
     h('button', { class: 'btn quiet', onClick: () => loadStandings() }, 'Refresh'))];
 }
 

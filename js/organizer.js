@@ -1,15 +1,15 @@
-// Organizer tools and merging roster entries with app accounts.
+// The organizers' group pages (from ••• on the Group tab), and merging roster entries with app accounts.
 import {
   doc, serverTimestamp, updateDoc, writeBatch
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
-import { db, friendlyError, h, isOrganizer, isRoster, S, safely, svgIcon, toast, todayStr } from './core.js';
+import { db, friendlyError, h, isOrganizer, isRoster, S, safely, sheet, toast, todayStr } from './core.js';
 import { bestBallPct, setBestBallPct } from '../logic.js';
 import { infoBtn } from './help.js';
 import { go, header, render } from './render.js';
 import { invitesSection, requestsSection } from './invites.js';
 import { logoCard } from './rounds.js';
 import { mapboxKeyCard, placesKeyCard } from './courses.js';
-import { feedbackSection, ORG_SECTIONS } from './profile.js';
+import { feedbackSection } from './profile.js';
 
 // Best ball strokes: full, or the official 75%. Applies from today on; earlier rounds keep what they had.
 function ballCard() {
@@ -23,41 +23,34 @@ function ballCard() {
     h('div', { class: 'muted small' }, 'Changes count from today on. Earlier rounds keep their results.'));
 }
 
+// The ••• menu on the Group tab. Each part opens on its own page.
+const SECTIONS = { requests: 'Join requests', feedback: 'Feedback', invites: 'Invites', organizers: 'Organizers', group: 'Name and photo', settings: 'Settings' };
+export function groupMenu() {
+  const open = (section) => () => go('organizers', { section });
+  const fresh = S.feedback.filter((f) => !f.done).length;
+  sheet('Manage the group', [
+    { label: 'Group name and photo', run: open('group') },
+    { label: 'Organizers', run: open('organizers') },
+    { label: 'Feedback from golfers' + (fresh ? ' (' + fresh + ' new)' : ''), run: open('feedback') },
+    { label: 'Settings', run: open('settings') },
+  ]);
+}
+
 export function screenOrganizers() {
   const section = S.params.section;
   const orgs = S.settings.organizers || [];
-  if (!section) {
-    const notJoined = S.invites.filter((iv) => !Object.values(S.members).some((m) => m.email === iv.email)).length + S.linkInvites.filter((iv) => !iv.usedBy).length;
-    const golfers = Object.keys(S.members).length;
-    const sub = {
-      requests: S.requests.length ? S.requests.length + ' waiting for you' : 'Nobody waiting',
-      invites: notJoined ? notJoined + ' not signed up yet' : 'Add people by email or cell number',
-      golfers: golfers + (golfers === 1 ? ' golfer' : ' golfers') + ', including people without the app',
-      organizers: orgs.length + (orgs.length === 1 ? ' organizer' : ' organizers'),
-      settings: 'Group name, best ball strokes and course search',
-      feedback: (() => { const n = S.feedback.filter((f) => !f.done).length; return n ? n + ' new' : 'Ideas and problems golfers sent'; })(),
-    };
-    return [header('Organizer tools', 'Manage the group', true), h('main', null,
-      h('div', { class: 'list' }, ORG_SECTIONS.map(([key, label]) => h('button', { class: 'row hubrow', onClick: () => go('organizers', { section: key }) },
-        h('div', { class: 'grow' }, h('div', { class: 'title' }, label), h('div', { class: 'muted small' }, sub[key])),
-        key === 'requests' && S.requests.length ? h('span', { class: 'count' }, S.requests.length) : null,
-        key === 'feedback' && S.feedback.some((f) => !f.done) ? h('span', { class: 'count' }, S.feedback.filter((f) => !f.done).length) : null,
-        svgIcon('M9 6l6 6-6 6')))))];
-  }
-  const title = (ORG_SECTIONS.find(([k]) => k === section) || [, 'Organizer tools'])[1];
+  const title = SECTIONS[section];
   let body;
   if (section === 'requests') body = [h('div', { class: 'muted small' }, 'People who asked to join without an invite. Approve only people you know: they will see everyone\'s phone numbers.'), requestsSection()];
   else if (section === 'invites') body = invitesSection();
   else if (section === 'feedback') body = feedbackSection();
-  else if (section === 'settings') {
+  else if (section === 'settings') body = [ballCard(), mapboxKeyCard(), placesKeyCard()];
+  else if (section === 'group') {
     const groupName = h('input', { value: S.settings.groupName || '' });
     body = [h('div', { class: 'card' },
       h('label', null, 'Group name', groupName),
       h('button', { class: 'btn ghost', onClick: () => safely(() => updateDoc(doc(db, 'settings', 'app'), { groupName: groupName.value.trim() || 'Our golf group' }), 'Saved.') }, 'Save name')),
-      logoCard(),
-      ballCard(),
-      mapboxKeyCard(),
-      placesKeyCard()];
+      logoCard()];
   } else {
     const email = h('input', { type: 'email', placeholder: 'their@email.com' });
     const memberEmails = Object.values(S.members).filter((m) => m.email && !orgs.includes(m.email)).sort((a, b) => (a.name || '').localeCompare(b.name || ''));
@@ -76,7 +69,7 @@ export function screenOrganizers() {
           safely(async () => { await updateDoc(doc(db, 'settings', 'app'), { organizers: [...new Set([...orgs, e])] }); render(true); }, 'Added. They can now manage rounds.');
         } }, 'Add organizer'))];
   }
-  return [header('Organizer tools', title, true), h('main', null, body)];
+  return [header('Group', title, true), h('main', null, body)];
 }
 
 // A hand-added golfer who has since joined with their own login: same email, or they used an invite made from their entry.

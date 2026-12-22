@@ -78,7 +78,7 @@ async function fetchHoleMap(c) {
 // Organizers: look the course up and save its hole maps. quiet = after saving a course, say nothing if none are found.
 export async function findHoleMaps(c, quiet) {
   if (!isOrganizer() || S.mapBusy[c.id]) return;
-  S.mapBusy[c.id] = true; if (!quiet) render(true);
+  S.mapBusy[c.id] = true;
   try {
     const got = await fetchHoleMap(c);
     if (!got) { if (!quiet) toast("No hole maps found for " + c.name + ". Nobody has mapped its holes in OpenStreetMap yet."); return; }

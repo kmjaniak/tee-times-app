@@ -9,9 +9,9 @@ import { roundState } from './data.js';
 import { back, go, header, navBar, render } from './render.js';
 import { newCode } from './invites.js';
 import { join, leave } from './rounds.js';
-import { mergeRoster, rosterTwin } from './organizer.js';
+import { groupMenu, mergeRoster, rosterTwin } from './organizer.js';
 
-// Golfers list in Organizer tools.
+// What organizers can do with golfers here.
 //  - "Add a golfer" puts someone on the roster without them needing the app. Organizers can then
 //    add them to rounds and they're included in pairings like anyone else.
 //  - Invite turns a hand-added golfer into an invite (by email or cell) when the organizer is ready.
@@ -48,7 +48,7 @@ function memberSheet(uid, m) {
     { label: 'Sign up for rounds', run: () => roundsSheet(uid, m) },
     roster && twin ? { label: 'Merge with their new login', run: () => { if (confirm('Move ' + (m.name || 'this golfer') + "'s upcoming rounds to their new login and remove the hand-added entry?")) mergeRoster(uid, twin); } } : null,
     roster && !twin && !isInvited(m) ? { label: 'Invite to the app', run: () => inviteGolfer(uid, m) } : null,
-    { label: 'Edit', run: () => go(roster ? 'editGolfer' : 'editGolfer', { id: uid }) },
+    { label: 'Edit', run: () => go('editGolfer', { id: uid }) },
     uid !== S.user.uid ? { label: 'Remove from the group', cls: 'danger', run: () => removeGolfer(uid, m) } : null,
   ].filter(Boolean));
 }
@@ -69,19 +69,24 @@ export function screenGroup() {
       org ? svgIcon('M9 6l6 6-6 6') : null];
     return org ? h('button', { class: 'row hubrow', onClick: () => memberSheet(uid, m) }, inner) : h('div', { class: 'row' }, inner);
   });
-  return [header(S.settings.groupName || 'Our golf group', 'Group'), h('main', null,
+  const logo = S.settings.logo ? h('img', { class: 'grouplogo', style: 'align-self:center', src: S.settings.logo, alt: '' }) : null;
+  const fresh = S.feedback.filter((f) => !f.done).length;
+  const menu = org ? h('button', { class: 'iconbtn', 'aria-label': 'Manage the group' + (fresh ? ', ' + fresh + ' new feedback' : ''), style: 'position:relative;font-size:1.3rem;font-weight:700;letter-spacing:1px', onClick: groupMenu }, '•••',
+    fresh ? h('span', { class: 'count', style: 'position:absolute;top:-6px;right:-6px;letter-spacing:0' }, fresh) : null) : null;
+  return [header('Group', S.settings.groupName || 'Our golf group', false, [logo, menu]), h('main', null,
     org && S.requests.length ? h('div', { class: 'news', style: 'background:var(--warn-bg)' },
       h('div', { class: 'grow' }, S.requests.length === 1 ? (S.requests[0].name || 'Someone') + ' is asking to join.' : S.requests.length + ' people are asking to join.'),
       h('button', { class: 'smallbtn', onClick: () => go('organizers', { section: 'requests' }) }, 'Review')) : null,
     org ? h('div', { class: 'btns' },
       h('button', { class: 'btn', onClick: () => go('editGolfer', {}) }, '+ Add someone'),
       h('button', { class: 'btn ghost', onClick: () => go('organizers', { section: 'invites' }) }, 'Invites')) : null,
-    org ? h('div', { class: 'muted small' }, 'Adding someone puts them on the roster so you can sign them up for rounds. It doesn\'t send anything. Invite them to the app separately, any time.') : null,
+    h('div', { class: 'list' }, h('button', { class: 'row hubrow', onClick: () => { S.standings = null; go('standings'); } },
+      h('div', { class: 'grow' }, h('div', { class: 'title' }, 'Standings'), h('div', { class: 'muted small' }, "Everyone's average score this year")), svgIcon('M9 6l6 6-6 6'))),
     h('h2', null, list.length + (list.length === 1 ? ' golfer' : ' golfers') + (counts ? ' · ' + counts.on + ' on the app' : '')),
     h('div', { class: 'list' }, rows)), navBar('group')];
 }
 
-// Golfer actions, shared by the Group tab and Organizer tools.
+// Golfer actions.
 const isInvited = (m) => (m.email && S.invites.some((iv) => iv.email === m.email)) || S.linkInvites.some((iv) => iv.memberId && S.members[iv.memberId] === m);
 function removeGolfer(uid, m) {
     if (!confirm('Remove ' + (m.name || 'this golfer') + ' from the group?' + (isRoster(uid) ? '' : " They won't be able to see anything until you invite or approve them again."))) return;
@@ -102,12 +107,12 @@ function removeGolfer(uid, m) {
 }
 function inviteGolfer(uid, m) {
     if (m.email) {
-      safely(async () => { await setDoc(doc(db, 'invites', m.email), { name: m.name || '', invitedBy: S.user.uid, at: serverTimestamp() }); render(true); },
-        'Invited. Tap Send next to ' + (m.name || 'them') + ' in the invite list to let them know.');
+      safely(async () => { await setDoc(doc(db, 'invites', m.email), { name: m.name || '', invitedBy: S.user.uid, at: serverTimestamp() }); go('organizers', { section: 'invites' }); },
+        'Invited. Tap Send next to ' + (m.name || 'them') + ' to let them know.');
     } else if (m.phone) {
       const iv = { code: newCode(), name: m.name || '', phone: m.phone };
-      safely(async () => { await setDoc(doc(db, 'linkInvites', iv.code), { name: iv.name, phone: iv.phone, memberId: uid, invitedBy: S.user.uid, at: serverTimestamp() }); render(true); },
-        'Invited. Tap Text next to ' + (m.name || 'them') + ' in the invite list to send their link.');
+      safely(async () => { await setDoc(doc(db, 'linkInvites', iv.code), { name: iv.name, phone: iv.phone, memberId: uid, invitedBy: S.user.uid, at: serverTimestamp() }); go('organizers', { section: 'invites' }); },
+        'Invited. Tap Text next to ' + (m.name || 'them') + ' to send their link.');
     } else toast('Add their email or cell number first (tap Edit).');
 }
 
