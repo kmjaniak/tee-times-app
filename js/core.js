@@ -57,7 +57,7 @@ export const svgIcon = (d, cls) => {
 
 // ---------- State ----------
 export const TEES = ['Black', 'Blue', 'White', 'Gold', 'Red'];
-export const TEE_COLOR = { Black: '#1B1B1B', Blue: '#2B5FAA', White: '#FFFFFF', Gold: '#C9A227', Red: '#B3261E' };
+export const TEE_COLOR = { Black: '#1B1B1B', Blue: '#2B5FAA', White: '#FFFFFF', Gold: '#C9A227', Red: '#B3261E', Silver: '#B4BAC0', Ivory: '#EFE6CC', Green: '#2E7D4F', Yellow: '#E3C53A', Orange: '#D9772B' };
 export const S = {
   user: null, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], signups: {}, maybes: {}, outs: {}, scores: {}, cards: {}, standings: null, guests: {}, past: null, gate: {}, requests: [], myRequest: undefined, invites: [], linkInvites: [], feedback: [], myInvite: undefined, claiming: false,
   screen: 'rounds', params: {}, history: [], pick: null, rosterOpen: {}, installPrompt: null,

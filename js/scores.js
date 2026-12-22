@@ -5,11 +5,12 @@ import {
 import { splitSignups } from '../logic.js';
 import {
   avatar, courseName, db, firstOf, fmtDay, fmtHcp, fmtTime, friendlyError, h, hcpRaw, isGuest, isOrganizer,
-  nameOf, S, safely, teeOf, toast, todayStr
+  nameOf, S, safely, toast, todayStr
 } from './core.js';
 import { roundState } from './data.js';
 import { back, go, header, render } from './render.js';
-import { teeFor } from './courses.js';
+import { myTeesRow, teeFor } from './courses.js';
+import { cardTotal, watchCards } from './live.js';
 import { infoBtn } from './help.js';
 import { currentGroups } from './pairings.js';
 
@@ -40,12 +41,16 @@ export function screenScores() {
   const info = roundForScores(S.params.id);
   if (!info) return [header('Scores', 'Not found', true), h('main', null, h('div', { class: 'card' }, 'This round was removed.'))];
   const { r, playing, st } = info;
-  if (!S.scores[r.id]) { loadScores(r.id).then(() => { if (S.screen === 'scores') render(true); }, (e) => { console.error(e); toast(friendlyError(e)); }); return [header('Scores', courseName(r.courseId), true), h('main', null, h('div', { class: 'center' }, 'Loading…'))]; }
+  watchCards(r.id); // so a total can't disagree with the hole-by-hole card
+  if (!S.scores[r.id] || !S.cards[r.id]) { if (!S.scores[r.id]) loadScores(r.id).then(() => { if (S.screen === 'scores') render(true); }, (e) => { console.error(e); toast(friendlyError(e)); }); return [header('Scores', courseName(r.courseId), true), h('main', null, h('div', { class: 'center' }, 'Loading…'))]; }
   const org = isOrganizer(), uid = S.user.uid, have = scoresOf(r.id);
   const order = currentGroups(r, st).flatMap((g) => g.players);
   const people = order.filter((u) => org || u === uid);
   const inputs = {};
   const rows = people.map((u) => {
+    // Every hole is on the card, so the total comes from there. Changing it means changing the hole.
+    const sum = cardTotal(r, u);
+    if (sum) return h('div', { class: 'row' }, avatar(u), h('div', { class: 'grow' }, h('div', { style: u === uid ? 'font-weight:700' : '' }, nameOf(u)), h('div', { class: 'muted small' }, 'Added up from the hole-by-hole card')), h('b', { style: 'width:96px;flex-shrink:0;text-align:center' }, sum));
     const inp = h('input', { type: 'number', inputmode: 'numeric', min: 18, max: 200, step: 1, placeholder: '–', value: have[u]?.gross ?? '', 'aria-label': 'Score for ' + nameOf(u), style: 'width:96px;flex-shrink:0;text-align:center' });
     inputs[u] = inp;
     return h('div', { class: 'row' }, avatar(u), h('span', { class: 'grow', style: u === uid ? 'font-weight:700' : '' }, nameOf(u), isGuest(u) ? h('span', { class: 'muted small' }, ' (guest)') : null), inp);
@@ -53,10 +58,10 @@ export function screenScores() {
   const others = org ? [] : order.filter((u) => u !== uid && have[u]);
   return [header('Scores', fmtDay(r.date) + ' · ' + courseName(r.courseId), true), h('main', null,
     !playing.includes(uid) && !org ? h('div', { class: 'card' }, h('div', { class: 'muted' }, "You weren't in this round, so there's no score to enter.")) : null,
-    people.length ? [h('div', { class: 'muted small' }, org ? 'Enter 18-hole scores (the total strokes). Leave a box empty if you don\'t know it.' : 'Your 18-hole score: the total strokes.'),
+    people.length ? [people.every((u) => cardTotal(r, u)) ? h('div', { class: 'muted small' }, 'To change ' + (org ? 'a' : 'your') + ' score, change it on the hole where it\'s wrong. The total follows.') : h('div', { class: 'muted small' }, org ? 'Enter 18-hole scores (the total strokes). Leave a box empty if you don\'t know it.' : 'Your 18-hole score: the total strokes.'),
       h('div', { class: 'list' }, rows),
-      canScore(r) ? h('button', { class: 'btn ghost', onClick: () => go('card', { id: r.id }) }, 'Enter hole by hole') : null,
-      h('button', { class: 'btn', onClick: () => {
+      canScore(r) ? h('button', { class: Object.keys(inputs).length ? 'btn ghost' : 'btn', onClick: () => go('card', { id: r.id }) }, people.some((u) => cardTotal(r, u)) ? 'Change scores hole by hole' : 'Enter hole by hole') : null,
+      !Object.keys(inputs).length ? null : h('button', { class: 'btn', onClick: () => {
         const b = writeBatch(db); let n = 0, bad = '';
         for (const [u, inp] of Object.entries(inputs)) {
           const v = inp.value.trim();
@@ -108,6 +113,8 @@ async function loadStandings() {
   } catch (e) { console.error(e); S.standings = { loading: false, rounds: [], error: true }; }
   if (S.screen === 'standings') render(true);
 }
+// Courses someone has scores at where the app doesn't know which tees they play, so can't rate those rounds.
+const needTees = (uid) => [...new Set(S.standings.rounds.filter(({ r, scores }) => scores[uid] && !teeFor(S.courses[r.courseId], uid)).map(({ r }) => r.courseId))].map((id) => S.courses[id]).filter((c) => c?.og?.tees?.some((t) => t.rating && t.slope));
 export function screenStandings() {
   if (!S.standings) { setTimeout(loadStandings, 0); return [header('This year', 'Standings', true), h('main', null, h('div', { class: 'center' }, 'Loading…'))]; }
   if (S.standings.loading) return [header('This year', 'Standings', true), h('main', null, h('div', { class: 'center' }, 'Loading…'))];
@@ -117,7 +124,7 @@ export function screenStandings() {
     if (isGuest(u) || !S.members[u]) continue;
     const p = per[u] ||= { gross: [], net: [], diffs: [] };
     const dv = differential(r, x.gross, u); if (dv != null) p.diffs.push(dv);
-    if (r.date.startsWith(year)) { p.gross.push(x.gross); if (x.hcp != null) p.net.push(x.gross - x.hcp); }
+    if (r.date.startsWith(year)) { p.gross.push(x.gross); const hc = x.hcp ?? parseFloat(S.members[u].handicap); if (!isNaN(hc)) p.net.push(x.gross - hc); }
   }
   const avg = (xs) => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
   const table = Object.entries(per).filter(([, p]) => p.gross.length).map(([u, p]) => ({ u, n: p.gross.length, best: Math.min(...p.gross), avgGross: avg(p.gross), avgNet: avg(p.net), est: handicapEstimate(p.diffs) }))
@@ -126,7 +133,7 @@ export function screenStandings() {
   return [header(year, 'Standings', true), h('main', null,
     S.standings.error ? h('div', { class: 'card' }, "Couldn't load scores. Check your connection and try again.") : null,
     table.length ? [
-      h('div', { class: 'muted small' }, 'Ranked by average net score this year (score minus handicap at the time). Enter scores from Past rounds.'),
+      h('div', { class: 'muted small' }, 'Ranked by average net score this year (score minus handicap at the time, or your handicap now if you hadn\'t entered one). Enter scores from Past rounds.'),
       h('div', { class: 'list' }, table.map((t, i) => h('div', { class: 'row' },
         h('b', { style: 'width:24px;text-align:right;flex-shrink:0' }, i + 1),
         avatar(t.u),
@@ -134,9 +141,10 @@ export function screenStandings() {
           h('div', { class: 'muted small' }, t.n + (t.n === 1 ? ' round' : ' rounds') + ' · best ' + t.best + ' · avg ' + t.avgGross.toFixed(1) + (t.est != null ? ' · est. hcp ' + t.est.toFixed(1) : ''))),
         h('div', { style: 'text-align:right' }, h('div', { style: 'font-weight:700' }, t.avgNet != null ? t.avgNet.toFixed(1) : '–'), h('div', { class: 'muted small' }, 'net')))))]
       : h('div', { class: 'card' }, h('div', { class: 'muted' }, 'No scores yet this year. After a round, enter scores from Past rounds.')),
+    mine ? needTees(S.user.uid).slice(0, 3).map((c) => h('div', { class: 'card' }, h('div', { class: 'title' }, c.name), myTeesRow(c), h('div', { class: 'muted small' }, 'Once you pick, your rounds here count toward your handicap estimate.'))) : null,
     myEst != null ? h('div', { class: 'card' },
       h('div', { class: 'title', style: 'display:flex;align-items:center;gap:6px' }, 'Your estimated handicap: ' + myEst.toFixed(1), infoBtn('handicap')),
-      h('div', { class: 'muted small' }, 'Worked out from your last ' + Math.min(20, mine.diffs.length) + ' scores here, the official way, using each course\'s rating and slope for your ' + teeOf(S.user.uid).toLowerCase() + ' tees. Your handicap app may differ, since it sees rounds you play elsewhere. Your profile says ' + fmtHcp(S.user.uid) + '.'),
+      h('div', { class: 'muted small' }, 'Worked out from your last ' + Math.min(20, mine.diffs.length) + ' scores here, the official way, using the rating and slope of the tees you play at each course. Your handicap app may differ, since it sees rounds you play elsewhere. Your profile says ' + fmtHcp(S.user.uid) + '.'),
       h('button', { class: 'linkbtn', onClick: () => safely(() => updateDoc(doc(db, 'members', S.user.uid), { handicap: myEst }), 'Handicap updated to ' + myEst.toFixed(1) + '.') }, 'Use ' + myEst.toFixed(1) + ' on my profile'))
       : (mine && mine.gross.length ? h('div', { class: 'muted small' }, 'Handicap estimates appear after 3 scores at courses the open course database has tee ratings for.') : null),
     h('button', { class: 'btn quiet', onClick: () => loadStandings() }, 'Refresh'))];

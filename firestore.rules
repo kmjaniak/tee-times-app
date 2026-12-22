@@ -88,13 +88,15 @@ service cloud.firestore {
       // can only be your own confirmed email (the app matches people and organizers by it).
       function ownProfileOk() {
         let d = request.resource.data;
-        return onlyChanges(['name', 'phone', 'handicap', 'tee', 'partner', 'partners', 'photo', 'email', 'alerts', 'seen'])
+        return onlyChanges(['name', 'phone', 'handicap', 'tee', 'tees', 'partner', 'partners', 'photo', 'email', 'alerts', 'seen'])
           && (!('seen' in d) || d.seen == request.time || (resource != null && 'seen' in resource.data && d.seen == resource.data.seen))
           && shortText(d, 'name', 80) && shortText(d, 'phone', 30) && shortText(d, 'tee', 20) && shortText(d, 'partner', 128)
           && (!('partners' in d) || (d.partners is list && d.partners.size() <= 3))
           && (!('handicap' in d) || d.handicap == null || d.handicap is number)
           && (!('alerts' in d) || d.alerts is map)
-          && (onlyChanges(['name', 'phone', 'handicap', 'tee', 'partner', 'partners', 'photo', 'alerts', 'seen'])
+          // Which tees they play at each course: { courseId: 'silver|male' }.
+          && (!('tees' in d) || (d.tees is map && d.tees.size() <= 100))
+          && (onlyChanges(['name', 'phone', 'handicap', 'tee', 'tees', 'partner', 'partners', 'photo', 'alerts', 'seen'])
               || d.email == ''
               || (request.auth.token.email_verified == true && d.email == request.auth.token.email.lower()));
       }
@@ -231,7 +233,9 @@ service cloud.firestore {
         }
         allow read: if isApproved();
         allow create, update: if (isOrganizer() || (isApproved() && inRound(request.auth.uid) && inRound(uid)))
-          && request.resource.data.keys().hasOnly(['holes', 'hcp', 'by', 'at'])
+          && request.resource.data.keys().hasOnly(['holes', 'up', 'hcp', 'by', 'at'])
+          // Holes where the golfer picked up: { '8': true }.
+          && (!('up' in request.resource.data) || (request.resource.data.up is map && request.resource.data.up.keys().hasOnly(['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18'])))
           && request.resource.data.holes is map
           && request.resource.data.holes.keys().hasOnly(['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18'])
           && holeOk('1') && holeOk('2') && holeOk('3') && holeOk('4') && holeOk('5') && holeOk('6')

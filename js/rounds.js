@@ -6,7 +6,7 @@ import {
 import {
   avatar, courseName, db, digits, faces, firstOf, fmtDay, fmtDeadline, fmtHcp, fmtTime, h, isClosed, isGuest,
   isIOS, isOrganizer, isStandalone, me, nameOf, parseDay, S, safely, sheet, SHOW_CALENDAR, shrinkPhoto,
-  svgIcon, TEE_COLOR, teeOf, TEES, toast, todayStr
+  svgIcon, TEE_COLOR, teeOf, toast, todayStr
 } from './core.js';
 import { roundState } from './data.js';
 import { back, countdownText, go, header, navBar, render, tab } from './render.js';
@@ -16,7 +16,8 @@ import { infoBtn } from './help.js';
 import { jokeCard } from './jokes.js';
 import { copyPairings, currentGroups, foursomesSet, myGroup, pairingsSection, roundStep, stepTrack, textPlayers } from './pairings.js';
 import { canScore } from './scores.js';
-import { livePeek } from './live.js';
+import { livePeek, roundResult } from './live.js';
+import { myTeesRow, teeDot, teeFor, teeNames } from './courses.js';
 import { pushKey, turnOnAlerts } from './profile.js';
 import { holeMapsButton } from './holes.js';
 
@@ -112,7 +113,7 @@ export function screenRounds() {
   // header with your next tee time, or the next round you could sign up for, or a note that nothing is posted.
   const mine = S.rounds.find((r) => roundState(r).inRound);
   const next = mine || S.rounds[0];
-  let nextCard;
+  let nextCard, todayBtns = null;
   if (next) {
     const st = roundState(next), t = mine ? myTime(next, st) : (next.teeTimes || [])[0], d = parseDay(next.date);
     const g = mine ? myGroup(next, st) : null;
@@ -120,9 +121,16 @@ export function screenRounds() {
     const [hh, mm] = (t || '').split(':').map(Number);
     const clock = t ? ((hh % 12) || 12) + ':' + String(mm).padStart(2, '0') : '';
     const left = st.spots - st.playing.length;
+    // On the day, scoring is one tap from here, and once the round is over so is the result.
+    const res = mine && next.date === todayStr() ? roundResult(next, st) : null, over = !!res?.done;
+    if (res) todayBtns = [
+      over && res.lines.length ? h('div', { class: 'status', role: 'status' }, h('div', { class: 'big' }, res.lines[0]), res.lines[1] ? h('div', null, res.lines[1]) : null) : null,
+      h('div', { class: 'btns' },
+        h('button', { class: over ? 'btn ghost' : 'btn', onClick: () => go('card', { id: next.id }) }, over ? 'Change scores' : 'Enter scores'),
+        res.any ? h('button', { class: over ? 'btn' : 'btn ghost', onClick: () => go('live', { id: next.id }) }, 'Leaderboard') : null)];
     nextCard = h('button', { class: 'nextcard', onClick: () => go('round', { id: next.id }) },
-      h('div', { class: 'top' }, h('span', null, mine ? 'Next tee time' : 'Next round'),
-        h('span', { class: 'countdown', 'data-countdown': next.date + ' ' + (t || '08:00') }, countdownText(next.date, t))),
+      h('div', { class: 'top' }, h('span', null, over ? "Today's round" : mine ? 'Next tee time' : 'Next round'),
+        over ? h('span', null, 'Finished') : h('span', { class: 'countdown', 'data-countdown': next.date + ' ' + (t || '08:00') }, countdownText(next.date, t))),
       h('div', { class: 'when' }, clock ? h('b', null, clock) : null, clock ? h('span', null, hh < 12 ? 'am' : 'pm') : null,
         h('span', { class: clock ? 'day' : '' }, d.toLocaleDateString('en-US', { weekday: 'long' }) + (mine ? '' : ', ' + d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })))),
       h('div', { class: 'where' }, courseName(next.courseId)),
@@ -138,6 +146,7 @@ export function screenRounds() {
   const last = !next && S.lastRound ? S.lastRound : null;
   return [header(S.settings.groupName || 'Our golf group', hello, false, logo, 'overlap'), h('main', null,
     nextCard,
+    todayBtns,
     banner,
     waiting,
     newsBox,
@@ -230,6 +239,7 @@ export function screenRound() {
       g ? (mates.length ? h('div', null, 'With ' + listNames(mates) + '.') : null)
         : h('div', null, org ? 'Your tee time shows here once you approve the foursomes.' : 'Your tee time and foursome show here once the organizer sets them' + (closed ? '.' : ', after sign-ups close.')),
       noteLine,
+      myTeesRow(c),
       h('div', { class: 'btns' }, today ? [dirBtn, holeMapsButton(r.courseId, scoring ? r.id : null, 'Hole maps', 'smallbtn')] : [calendarButton(r, st), guestBtn]),
       scoring ? h('button', { class: 'btn', onClick: () => go('card', { id: r.id }) }, 'Enter scores') : null);
   } else if (st.onWait) {
@@ -273,7 +283,7 @@ export function screenRound() {
 
   const personRow = (u, extra) => h('div', { class: 'row' },
     avatar(u),
-    h('span', { class: 'dot', style: 'background:' + TEE_COLOR[teeOf(u)] }),
+    h('span', { class: 'dot', style: 'background:' + (teeFor(c, u) ? teeDot(teeFor(c, u)) : TEE_COLOR[teeOf(u)] || '#ccc') }),
     h('span', { class: 'grow', style: u === uid ? 'font-weight:700' : '' }, extra ? extra + ' ' : '', nameOf(u),
       isGuest(u) ? h('span', { class: 'muted small' }, ' · guest of ' + firstOf(S.guests[u]?.host)) : null),
     h('span', { class: 'muted small', 'aria-label': 'Handicap ' + fmtHcp(u) + ', ' + teeOf(u) + ' tees' }, 'Hcp ' + fmtHcp(u)),
@@ -527,10 +537,12 @@ export function screenGuest() {
   const g = gid ? S.guests[gid] : null;
   if (gid && !g) return [header('Guest', 'Not found', true), h('main', null, h('div', { class: 'card' }, 'This guest was removed.'))];
   const st = roundState(r);
+  const gc = S.courses[r.courseId], teeNow = g?.tee || teeFor(gc, S.user.uid)?.name || teeOf(S.user.uid);
+  const teeList = [...new Set(teeNames(gc).concat(g?.tee || []))];
   const name = h('input', { autocomplete: 'off', placeholder: 'First and last name', value: g?.name || '' });
   const hcp = h('input', { inputmode: 'decimal', placeholder: 'Optional', value: g?.handicap ?? '' });
   const phone = h('input', { type: 'tel', autocomplete: 'off', placeholder: 'Optional', value: g?.phone || '' });
-  const tee = h('select', null, TEES.map((t) => h('option', { value: t, selected: t === (g?.tee || teeOf(S.user.uid)) ? true : null }, t)));
+  const tee = h('select', null, teeList.map((t) => h('option', { value: t, selected: t === teeNow ? true : null }, t)));
   return [header(g ? 'Edit guest' : 'Bring a guest', fmtDay(r.date) + ' · ' + courseName(r.courseId), true), h('main', null,
     h('div', { class: 'card' },
       h('label', null, "Guest's name", name),

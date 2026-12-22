@@ -235,11 +235,12 @@ export function strokesFor(handicap, holes) {
   return isNaN(v) ? 0 : Math.round(v * holes.length / 18) || 0;
 }
 
-// Standings, best first. players is [{ u, holes, hcp }]. Golfers have played different numbers of holes
+// Standings, best first. players is [{ u, holes, hcp, total }], where total is an 18-hole score entered without a full card. Golfers have played different numbers of holes
 // mid-round, so they're ranked against par for the holes they've played, like on TV.
 // Each row: { u, thru, gross, score (gross or net), toPar (null without pars), pos, tied }.
 export function leaderboard(players, holes, net) {
-  return rank(players.map(({ u, holes: card, hcp }) => {
+  return rank(players.map(({ u, holes: card, hcp, total }) => {
+    if (total) { const score = total - (net ? strokesFor(hcp, holes) : 0); return { u, thru: holes.length, gross: total, score, toPar: versusPar(score, holes) }; }
     const played = holes.filter((x) => card[x.n]);
     const gross = played.reduce((t, x) => t + card[x.n], 0);
     let strokes = 0;

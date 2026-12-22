@@ -40,6 +40,26 @@ checkAlertTap();
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkAlertTap(); });
 navigator.serviceWorker?.addEventListener('message', (e) => { if (e.data?.type === 'alert-tap') { caches.open('alert-tap').then((b) => b.delete('./alert-tap')).catch(() => {}); openFromAlert(e.data.url); } });
 
+// The phone's own Back (or a swipe from the edge) goes back one screen, like the arrow in the header. The browser's
+// history is kept exactly as deep as S.history, so whatever changes S.history only has to call render.
+let depth = 0;
+history.replaceState({ depth: 0 }, '');
+function matchHistory() {
+  const want = S.history.length;
+  if (want < depth) { const by = want - depth; depth = want; history.go(by); }
+  else while (depth < want) history.pushState({ depth: ++depth }, '');
+}
+window.addEventListener('popstate', (e) => {
+  const at = e.state?.depth || 0;
+  if (at === depth) return; // our own history.go above, already drawn
+  depth = at;
+  // With a menu open, Back closes just the menu.
+  if (document.querySelector('.sheet-bg')) { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); matchHistory(); return; }
+  if (at >= S.history.length) { matchHistory(); return; }
+  S.history.length = at + 1;
+  back();
+});
+
 export function go(screen, params = {}) {
   S.history.push({ screen: S.screen, params: S.params });
   S.screen = screen; S.params = params; S.pick = null;
@@ -50,7 +70,8 @@ export function back() {
   S.screen = prev.screen; S.params = prev.params; S.pick = null;
   render(true); window.scrollTo(0, 0);
 }
-export function tab(screen) { S.history = []; S.screen = screen; S.params = {}; S.pick = null; render(true); window.scrollTo(0, 0); }
+// From another tab, the phone's Back goes to Rounds before it leaves the app.
+export function tab(screen) { S.history = screen === 'rounds' ? [] : [{ screen: 'rounds', params: {} }]; S.screen = screen; S.params = {}; S.pick = null; render(true); window.scrollTo(0, 0); }
 
 // ---------- Render ----------
 let lastScreenKey = '';
@@ -83,6 +104,7 @@ function restoreFocus(k) {
 export function render(force) {
   if (!force && isFormScreen()) return; // don't wipe what someone is typing
   let view = route().flat(Infinity).filter(Boolean);
+  matchHistory();
   if (S.screen !== 'hole' && S.gps.watch != null) stopGps();
   const key = S.screen + '|' + (S.params?.id || S.params?.section || S.params?.topic || '');
   if (key === lastScreenKey) {
@@ -113,7 +135,7 @@ export function render(force) {
 function route() {
   if (!S.user && S.linkSignIn === 'working') return [h('div', { class: 'center' }, 'Signing you in…')];
   if (!S.user && S.linkSignIn === 'needEmail') return screenLinkEmail();
-  if (!S.user) return screenAuth();
+  if (!S.user) return S.screen === 'install' ? screenInstall(true) : screenAuth();
   if (!S.gate.started) {
     const g = S.gate;
     if (g.access === undefined || g.self === undefined || (S.settings === undefined && !g.settingsDenied) || S.myRequest === undefined || S.myInvite === undefined) return [h('div', { class: 'center' }, 'Loading…')];
