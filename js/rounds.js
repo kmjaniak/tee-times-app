@@ -13,6 +13,7 @@ import { back, countdownText, go, header, navBar, render, tab } from './render.j
 import { appUrl } from './invites.js';
 import { weatherCard, wxChip } from './weather.js';
 import { infoBtn } from './help.js';
+import { jokeCard } from './jokes.js';
 import { copyPairings, currentGroups, foursomesSet, myGroup, pairingsSection, roundStep, stepTrack, textPlayers } from './pairings.js';
 import { canScore } from './scores.js';
 import { pushKey, turnOnAlerts } from './profile.js';
@@ -148,6 +149,7 @@ export function screenRounds() {
       h('div', { style: 'flex:1;min-width:0' }, h('div', { class: 'title' }, courseName(last.courseId)), h('div', { class: 'muted small', style: 'margin-top:2px' }, 'See who played and the scores')),
       chev())) : null,
     isOrganizer() && next ? h('button', { class: 'btn dashed', onClick: () => go('editRound', {}) }, '+ New round') : null,
+    S.roundsLoaded ? jokeCard() : null,
     h('div', { style: 'display:flex;justify-content:center;gap:28px' },
       h('button', { class: 'linkbtn', onClick: () => { S.past = null; go('history'); } }, 'Past rounds'),
       h('button', { class: 'linkbtn', onClick: () => { S.standings = null; go('standings'); } }, 'Standings'),

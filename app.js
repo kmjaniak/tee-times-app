@@ -9,6 +9,7 @@ import './js/rounds.js';
 import './js/courses.js';
 import './js/weather.js';
 import './js/help.js';
+import './js/jokes.js';
 import './js/pairings.js';
 import './js/scores.js';
 import './js/profile.js';
