@@ -91,13 +91,14 @@ export function teeFor(c, uid) {
 // The strokes a golfer gets at a course from the tees they play there (their course handicap).
 // handicap is the one they had for the round; null when they have none.
 const parFor = (c, t) => { const pars = (c?.og?.scorecard || []).map((x) => x.par); return t?.par || c?.og?.par || (pars.length && pars.every(Boolean) ? pars.reduce((a, b) => a + b, 0) : null); };
-export function strokesAt(c, uid, handicap, count) {
+export function strokesAt(c, uid, handicap, count, share) {
   const t = teeFor(c, uid);
-  return courseHandicap(handicap, t, parFor(c, t), count);
+  return courseHandicap(handicap, t, parFor(c, t), count, share);
 }
 export const strokesText = (n) => (n < 0 ? 'gives back ' : 'gets ') + Math.abs(n) + (Math.abs(n) === 1 ? ' stroke' : ' strokes');
 // The info button beside a golfer's strokes: their own numbers, step by step.
-export function strokesInfo(c, uid, handicap, count = 18) {
+// ballPct is the best ball percentage for the round, when there is one.
+export function strokesInfo(c, uid, handicap, count = 18, ballPct = 100) {
   const mine = uid === S.user.uid, who = mine ? 'Your' : firstOf(uid) + "'s";
   return infoIcon('How ' + (mine ? 'your' : who) + ' strokes are worked out', () => {
     const v = parseFloat(handicap), t = teeFor(c, uid), par = parFor(c, t), n = strokesAt(c, uid, handicap, count);
@@ -109,6 +110,7 @@ export function strokesInfo(c, uid, handicap, count = 18) {
         line('Course rating ' + t.rating.toFixed(1) + ' − par ' + par, signed(t.rating - par)),
         line('Course handicap, rounded', String(n), ' total')]
         : [line('Handicap', v.toFixed(1)), line(t && par ? 'Adjusted for the ' + t.name + ' tees and ' + count + ' holes' : count === 9 ? 'Half for nine holes, rounded' : 'Rounded', String(n), ' total')],
+      ballPct < 100 ? line('In best ball: ' + ballPct + '%, rounded', String(strokesAt(c, uid, handicap, count, ballPct / 100))) : null,
       h('div', { class: 'muted small' }, t && par ? 'Slope and rating measure how hard these tees play, so a golfer gets more strokes on hard tees than on easy ones.'
         : "The app doesn't have a slope and rating for " + (mine ? 'your' : 'their') + ' tees at this course, so it uses the handicap as it is.'),
       n ? h('div', { class: 'muted small' }, n > 0 ? 'The strokes come off the hardest holes first.' : 'A golfer this good for these tees gives strokes back, on the easiest holes.') : null]);

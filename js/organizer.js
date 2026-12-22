@@ -2,12 +2,26 @@
 import {
   doc, serverTimestamp, updateDoc, writeBatch
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
-import { db, friendlyError, h, isOrganizer, isRoster, S, safely, svgIcon, toast } from './core.js';
+import { db, friendlyError, h, isOrganizer, isRoster, S, safely, svgIcon, toast, todayStr } from './core.js';
+import { bestBallPct, setBestBallPct } from '../logic.js';
+import { infoBtn } from './help.js';
 import { go, header, render } from './render.js';
 import { invitesSection, requestsSection } from './invites.js';
 import { logoCard } from './rounds.js';
 import { mapboxKeyCard, placesKeyCard } from './courses.js';
 import { feedbackSection, ORG_SECTIONS } from './profile.js';
+
+// Best ball strokes: full, or the official 75%. Applies from today on; earlier rounds keep what they had.
+function ballCard() {
+  const now = bestBallPct(S.settings.bestBall, todayStr());
+  const pick = (pct, label) => h('button', { class: 'pill' + (now === pct ? ' on' : ''), 'aria-pressed': now === pct ? 'true' : 'false', onClick: () => { if (now !== pct) safely(async () => {
+    const bestBall = setBestBallPct(S.settings.bestBall, todayStr(), pct);
+    await updateDoc(doc(db, 'settings', 'app'), { bestBall }); S.settings = { ...S.settings, bestBall }; render(true);
+  }, 'Saved. Best ball uses ' + (pct === 100 ? 'full strokes' : pct + '% of strokes') + ' from today on.'); } }, label);
+  return h('div', { class: 'card' }, h('div', { class: 'title', style: 'display:flex;align-items:center' }, 'Handicap strokes in best ball', infoBtn('bestball')),
+    h('div', { class: 'pills' }, pick(75, '75% (official)'), pick(100, 'Full strokes')),
+    h('div', { class: 'muted small' }, 'Changes count from today on. Earlier rounds keep their results.'));
+}
 
 export function screenOrganizers() {
   const section = S.params.section;
@@ -20,7 +34,7 @@ export function screenOrganizers() {
       invites: notJoined ? notJoined + ' not signed up yet' : 'Add people by email or cell number',
       golfers: golfers + (golfers === 1 ? ' golfer' : ' golfers') + ', including people without the app',
       organizers: orgs.length + (orgs.length === 1 ? ' organizer' : ' organizers'),
-      settings: 'Group name and course search',
+      settings: 'Group name, best ball strokes and course search',
       feedback: (() => { const n = S.feedback.filter((f) => !f.done).length; return n ? n + ' new' : 'Ideas and problems golfers sent'; })(),
     };
     return [header('Organizer tools', 'Manage the group', true), h('main', null,
@@ -41,6 +55,7 @@ export function screenOrganizers() {
       h('label', null, 'Group name', groupName),
       h('button', { class: 'btn ghost', onClick: () => safely(() => updateDoc(doc(db, 'settings', 'app'), { groupName: groupName.value.trim() || 'Our golf group' }), 'Saved.') }, 'Save name')),
       logoCard(),
+      ballCard(),
       mapboxKeyCard(),
       placesKeyCard()];
   } else {

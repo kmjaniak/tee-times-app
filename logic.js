@@ -219,8 +219,9 @@ export function partnerPairsFor(playing, guestHost, partnerOf) {
 //   handicap x slope / 113 + (course rating - par), rounded, with halves going up.
 // tee is { rating, slope }. Without a tee or par it's just the handicap, rounded. count is how many holes are
 // played, 9 or 18. A nine-hole course can list nine-hole ratings (about 35), which use half the handicap.
+// share takes a part of it (0.75 for best ball), before rounding, as rule 6.2 says.
 // null when the golfer has no handicap.
-export function courseHandicap(handicap, tee, par, count = 18) {
+export function courseHandicap(handicap, tee, par, count = 18, share = 1) {
   const v = parseFloat(handicap);
   if (isNaN(v)) return null;
   let raw = v * count / 18;
@@ -229,7 +230,17 @@ export function courseHandicap(handicap, tee, par, count = 18) {
     raw = nine ? (half * tee.slope / 113 + tee.rating - (par > 50 ? par / 2 : par)) * count / 9
       : (v * tee.slope / 113 + tee.rating - (par < 50 ? par * 2 : par)) * count / 18;
   }
-  return Math.round(Number(raw.toFixed(6))) || 0;
+  return Math.round(Number((raw * share).toFixed(6))) || 0;
+}
+// How much of their strokes golfers get in best ball, as a percent. The organizer can change it; each change is
+// kept with the day it started, [{ from: '2026-12-22', pct: 100 }], so rounds already played keep their result.
+// 75 is the official recommendation when one ball of four counts.
+export function bestBallPct(changes, date) {
+  const past = (changes || []).filter((x) => x.from <= date).sort((a, b) => (a.from < b.from ? 1 : -1));
+  return past[0]?.pct || 75;
+}
+export function setBestBallPct(changes, date, pct) {
+  return (changes || []).filter((x) => x.from < date).concat({ from: date, pct });
 }
 // Where those strokes fall: one on each of the hardest holes, two when there are more strokes than holes, and
 // so on. Someone who gives strokes back (a plus handicap) gives them on the easiest holes.
