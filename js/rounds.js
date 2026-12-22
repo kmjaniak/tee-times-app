@@ -64,6 +64,8 @@ export function myTime(r, st, uid = S.user.uid) {
   const g = myGroup(r, st, uid);
   return g ? g.time : null;
 }
+// The round's tee times, for golfers who don't have their own yet: "Tee times: 9:00 am and 9:10 am".
+const timesLine = (r) => { const t = (r.teeTimes || []).map((x) => fmtTime(x).replace(' ', '\u00a0')); return t.length ? h('div', { style: 'font-weight:600' }, (t.length === 1 ? 'Tee time: ' : 'Tee times: ') + listNames(t)) : null; };
 const listNames = (names) => names.length <= 1 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
 
 export function screenRounds() {
@@ -121,6 +123,8 @@ export function screenRounds() {
     const [hh, mm] = (t || '').split(':').map(Number);
     const clock = t ? ((hh % 12) || 12) + ':' + String(mm).padStart(2, '0') : '';
     const left = st.spots - st.playing.length;
+    // In, but no foursome yet: count down to the first tee time, and show the times without picking one for you.
+    const first = t || (next.teeTimes || [])[0], open = !t && first ? ((next.teeTimes || []).length > 1 ? 'from ' : 'at ') + fmtTime(first) : '';
     // On the day, scoring is one tap from here, and once the round is over so is the result.
     const res = mine && next.date === todayStr() ? roundResult(next, st) : null, over = !!res?.done;
     if (res) todayBtns = [
@@ -130,14 +134,14 @@ export function screenRounds() {
         res.any ? h('button', { class: over ? 'btn' : 'btn ghost', onClick: () => go('live', { id: next.id }) }, 'Leaderboard') : null)];
     nextCard = h('button', { class: 'nextcard', onClick: () => go('round', { id: next.id }) },
       h('div', { class: 'top' }, h('span', null, over ? "Today's round" : mine ? 'Next tee time' : 'Next round'),
-        over ? h('span', null, 'Finished') : h('span', { class: 'countdown', 'data-countdown': next.date + ' ' + (t || '08:00') }, countdownText(next.date, t))),
+        over ? h('span', null, 'Finished') : h('span', { class: 'countdown', 'data-countdown': next.date + ' ' + (first || '08:00') }, countdownText(next.date, first))),
       h('div', { class: 'when' }, clock ? h('b', null, clock) : null, clock ? h('span', null, hh < 12 ? 'am' : 'pm') : null,
-        h('span', { class: clock ? 'day' : '' }, d.toLocaleDateString('en-US', { weekday: 'long' }) + (mine ? '' : ', ' + d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })))),
+        h('span', { class: clock ? 'day' : '' }, d.toLocaleDateString('en-US', { weekday: 'long' }) + (open ? ' ' + open : '') + (mine ? '' : ', ' + d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })))),
       h('div', { class: 'where' }, courseName(next.courseId)),
       h('div', { class: 'foot' },
         h('span', { style: 'display:contents' }, mine ? (mates.length ? [faces(mates), h('span', null, listNames(mates.map(firstOf)))] : h('span', null, st.playing.length + ' of ' + st.spots + ' playing'))
           : h('span', { style: 'color:var(--green);font-weight:600' }, isClosed(next) ? 'Sign-ups closed' : st.full ? 'Full · join the waitlist' : left + (left === 1 ? ' spot' : ' spots') + ' left · tap to sign up')),
-        wxChip(next, t)));
+        wxChip(next, first)));
   } else nextCard = S.roundsLoaded ? emptyNextCard() : h('div', { class: 'nextcard empty', style: 'min-height:200px' });
   const hr = new Date().getHours();
   const hello = (hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening') + (me()?.name ? ', ' + firstOf(S.user.uid) : '');
@@ -233,8 +237,9 @@ export function screenRound() {
     const mates = g ? g.players.filter((u) => u !== uid).map(firstOf) : [];
     status = h('div', { class: 'status', role: 'status' },
       h('div', { class: 'big' }, h('span', { class: 'sicon' }, svgIcon('M5 12.5l4.5 4.5L19 7.5')), g ? (today ? 'Today at ' : "You're in: ") + fmtTime(g.time) : (today ? "You're playing today" : "You're in")),
+      g ? null : timesLine(r),
       g ? (mates.length ? h('div', null, 'With ' + listNames(mates) + '.') : null)
-        : h('div', null, org ? 'Your tee time shows here once you approve the foursomes.' : 'Your tee time and foursome show here once the organizer sets them' + (closed ? '.' : ', after sign-ups close.')),
+        : h('div', null, org ? 'Your foursome shows here once you approve the foursomes.' : 'Your foursome shows here once the organizer sets it' + (closed ? '.' : ', after sign-ups close.')),
       noteLine,
       today ? roundTeesRow(r) : myTeesRow(c),
       h('div', { class: 'btns' }, today ? [dirLink(), holeMapsButton(r.courseId, scoring ? r.id : null, 'Hole maps', 'smallbtn')] : [calendarButton(r, st), guestBtn]),
@@ -242,6 +247,7 @@ export function screenRound() {
   } else if (st.onWait) {
     status = h('div', { class: 'status wait', role: 'status' },
       h('div', { class: 'big' }, h('span', { class: 'sicon' }, svgIcon('M12 7v5l3 2M12 21a9 9 0 100-18 9 9 0 000 18z')), "You're #" + (st.waiting.indexOf(uid) + 1) + ' on the waitlist'),
+      timesLine(r),
       h('div', null, "You'll move up automatically if someone drops out."),
       noteLine);
   } else if (closed) {
@@ -464,7 +470,7 @@ function googleCalendarUrl(r, st) {
 }
 function calendarButton(r, st) {
   if (SHOW_CALENDAR) return h('button', { class: 'smallbtn', onClick: () => addToCalendar(r, st) }, 'Add to calendar');
-  return h('a', { class: 'smallbtn', style: 'display:flex;align-items:center;justify-content:center;text-decoration:none', href: googleCalendarUrl(r, st), target: '_blank', rel: 'noopener' }, 'Add to Google Calendar');
+  return h('a', { class: 'smallbtn', style: 'display:flex;align-items:center;justify-content:center;text-align:center;text-decoration:none', href: googleCalendarUrl(r, st), target: '_blank', rel: 'noopener' }, 'Add to Google Calendar');
 }
 // A calendar file with the tee time, the course address, your foursome, and reminders the day before and 90 minutes before.
 function icsText(r, st) {
