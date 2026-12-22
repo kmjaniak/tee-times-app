@@ -4,12 +4,13 @@ A golf group app: who's playing, where, and with whom. Plain JavaScript with no 
 
 ## What it does
 
-- **Rounds**: organizers post rounds; golfers sign up, with a waitlist when a round is full. Organizers follow three steps on each round: watch sign-ups (adding golfers who don't use the app) and close them, check and approve the foursomes, then share them in a group text. Foursomes are balanced by handicap and mixed up so people don't keep playing with the same golfers, golfers can ask to play with partners, and golfers see their tee time once the foursomes are approved. The home card shows the next round with its weather forecast.
-- **Courses**: search for a course and save it. Organizers can tap "Find hole maps" to pull each hole (tees, greens, bunkers, water) from OpenStreetMap.
+- **Rounds**: organizers post rounds and run the ones they post; golfers sign up, with a waitlist when a round is full. Organizers follow three steps on each round: watch sign-ups (adding golfers who don't use the app) and close them, check and approve the foursomes, then share them in a group text. Foursomes are balanced by handicap and mixed up so people don't keep playing with the same golfers, golfers can ask to play with partners, and golfers see their tee time once the foursomes are approved. The home card shows the next round with its weather forecast.
+- **Courses**: search for a course and save it. Admins can tap "Find hole maps" to pull each hole (tees, greens, bunkers, water) from OpenStreetMap.
 - **Hole maps**: satellite photos of each hole from Mapbox, rotated so the tee is at the bottom, with yards to the front, middle and back of the green from where you stand, and how much the hole plays uphill or downhill. Without a Mapbox token the app draws the hole instead.
 - **Scores**: enter a gross score, or score hole by hole for your whole foursome. "Picked up" puts down net double bogey so the round still counts. Golfers pick which of a course's tees they play, for handicap estimates. Scores are saved on the phone until there's signal.
-- **Live leaderboard**: on round day everyone sees best ball (foursome against foursome) and individual standings, with or without handicaps (course handicaps from each golfer's tees, given on the hardest holes; best ball uses 75% of them or all, as the organizer sets), update as holes are entered. Each golfer can keep private notes on any hole and see their past scores on it.
-- **Group**: a tab where everyone sees the roster. Organizers can see who has opened the app, add golfers without inviting them, sign people up for rounds, and send invites by link, so phone numbers and emails never need to be shared. The ••• button there has the group name and photo, organizers, feedback and settings. Standings are on this tab too.
+- **Live leaderboard**: on round day everyone sees best ball (foursome against foursome) and individual standings, with or without handicaps (course handicaps from each golfer's tees, given on the hardest holes; best ball uses 75% of them or all, as an admin sets), update as holes are entered. Each golfer can keep private notes on any hole and see their past scores on it.
+- **Roles**: admins set each person to member, organizer or admin (Group > ••• > Roles). Organizers can post rounds and run their own, with co-organizers if they like. Admins run every round and the group itself.
+- **Group**: a tab where everyone sees the roster. Admins can see who has opened the app, add golfers without inviting them, sign people up for rounds, and send invites by link, so phone numbers and emails never need to be shared. The ••• button there has the group name and photo, roles, feedback and settings. Standings are on this tab too.
 - **Alerts**: optional phone alerts when you come off the waitlist, foursomes are set, a new round is posted, or the evening before you play.
 - **Dad joke of the day**: on the home screen, the same joke for everyone each day. Tap for the punchline, or for another one. There are 365, so none repeats within a year. Add your own in `js/joke-list.js`.
 - **Help and feedback**: a help page in the app, and a feedback form that files a GitHub issue without the sender's name.
@@ -31,9 +32,9 @@ A golf group app: who's playing, where, and with whom. Plain JavaScript with no 
 None of these need a paid account.
 
 - **Firebase**: sign-in and data.
-- **OpenStreetMap** (Nominatim and Overpass): course outlines and hole maps. Fetched once by an organizer and saved to Firestore.
+- **OpenStreetMap** (Nominatim and Overpass): course outlines and hole maps. Fetched once by an admin and saved to Firestore.
 - **Open-Meteo**: weather forecasts and elevation for uphill/downhill.
-- **Mapbox**: satellite photos. An organizer pastes a public token (it starts with `pk.`) under Group > ••• > Settings. The token is stored in Firestore, not in this repo.
+- **Mapbox**: satellite photos. An admin pastes a public token (it starts with `pk.`) under Group > ••• > Settings. The token is stored in Firestore, not in this repo.
 
 ## Deploying
 

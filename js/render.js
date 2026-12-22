@@ -1,5 +1,5 @@
 // Drawing the current screen: routing, the header and the tab bar.
-import { app, h, hideToast, isFormScreen, isOrganizer, me, S, svgIcon } from './core.js';
+import { app, h, hideToast, isFormScreen, isAdmin, me, S, svgIcon } from './core.js';
 import { screenAuth, screenInstall, screenLinkEmail, screenSetup } from './signin.js';
 import { screenPending } from './invites.js';
 import { screenGuest, screenRound, screenRounds } from './rounds.js';
@@ -180,9 +180,9 @@ export function header(kicker, title, withBack, right, cls) {
     withBack ? h('button', { class: 'iconbtn', 'aria-label': 'Back', onClick: back }, svgIcon('M15 6l-6 6 6 6')) : null,
     h('div', { class: 'titles' }, h('div', { class: 'kicker' }, kicker), h('h1', null, title)), right || null);
 }
-// Organizers see a red count on the Group tab while someone is waiting to be approved or there's new feedback.
+// Admins see a red count on the Group tab while someone is waiting to be approved or there's new feedback.
 export function navBar(active) {
-  const pending = isOrganizer() ? S.requests.length + S.feedback.filter((f) => !f.done).length : 0;
+  const pending = isAdmin() ? S.requests.length + S.feedback.filter((f) => !f.done).length : 0;
   const icons = { rounds: 'M6 21V4M6 4h11l-2.5 4L17 12H6', courses: 'M12 21s-7-6.2-7-11a7 7 0 0114 0c0 4.8-7 11-7 11zM12 12.5a2.5 2.5 0 100-5 2.5 2.5 0 000 5z', profile: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4.5 21a7.5 7.5 0 0115 0', group: 'M16 20v-1.5a3.5 3.5 0 00-3.5-3.5h-5A3.5 3.5 0 004 18.5V20M10 11.5a3.25 3.25 0 100-6.5 3.25 3.25 0 000 6.5zM20 20v-1.5a3.5 3.5 0 00-2.6-3.38M15.5 5.13a3.25 3.25 0 010 6.24' };
   const item = (key, label) => h('button', { class: active === key ? 'on' : '', onClick: () => tab(key), 'aria-current': active === key ? 'page' : null },
     h('span', { class: 'ind' }, svgIcon(icons[key])), h('span', { class: 'lbl' }, label),

@@ -4,10 +4,10 @@ import {
   addDoc, collection, deleteDoc, doc, serverTimestamp, setDoc, updateDoc
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import {
-  auth, db, h, initialsOf, isIOS, isOrganizer, isRoster, isStandalone, listedOrganizer, me, S, safely,
+  auth, canPost, db, h, initialsOf, isIOS, isAdmin, isRoster, isStandalone, listedAdmin, me, S, safely,
   partnersOf, shrinkPhoto, TEE_COLOR, TEES, toast
 } from './core.js';
-import { confirmOrganizerCard } from './data.js';
+import { confirmAdminCard } from './data.js';
 import { back, go, header, navBar, tab } from './render.js';
 import { estimateLine } from './scores.js';
 
@@ -81,13 +81,13 @@ export function screenProfile(firstTime) {
     firstTime ? null : h('button', { class: 'btn ghost', onClick: () => go('help') }, 'Help'),
     firstTime ? null : h('button', { class: 'btn ghost', onClick: () => go('feedback') }, 'Send feedback or report a problem'),
     !firstTime && !isStandalone() ? h('button', { class: 'btn ghost', onClick: () => go('install') }, 'Add this app to your Home Screen') : null,
-    !firstTime && listedOrganizer() && !isOrganizer() ? confirmOrganizerCard() : null,
+    !firstTime && listedAdmin() && !isAdmin() ? confirmAdminCard() : null,
     !firstTime ? h('div', { class: 'muted small', style: 'text-align:center' }, 'Signed in as ' + (S.user.email || '')) : null,
     h('button', { class: 'btn quiet', onClick: () => signOut(auth) }, 'Sign out')), firstTime ? null : navBar('profile')];
 }
 
 // ---------- Feedback ----------
-// Anyone in the group can send an idea, a problem or anything else. Organizers read them from the Group tab's ••• menu.
+// Anyone in the group can send an idea, a problem or anything else. Admins read them from the Group tab's ••• menu.
 const FEEDBACK_KINDS = [['bug', 'Something is broken'], ['idea', 'An idea or request'], ['other', 'Something else']];
 export function screenFeedback() {
   let kind = 'bug';
@@ -97,7 +97,7 @@ export function screenFeedback() {
   const text = h('textarea', { rows: 6, maxlength: 2000, placeholder: 'What happened, or what would you like? For a problem, say what you tapped and what you expected.' });
   return [header('Profile', 'Send feedback', true), h('main', null,
     h('div', { class: 'card' },
-      h('div', { class: 'muted small' }, "The organizers see your message and your name, so they can follow up. Your message (without your name) is also posted on the app's public GitHub page so it can be fixed, so please leave out anything private."),
+      h('div', { class: 'muted small' }, "The admins see your message and your name, so they can follow up. Your message (without your name) is also posted on the app's public GitHub page so it can be fixed, so please leave out anything private."),
       kinds,
       h('label', null, 'Your message', text),
       h('button', { class: 'btn', onClick: () => {
@@ -107,7 +107,7 @@ export function screenFeedback() {
           await addDoc(collection(db, 'feedback'), { uid: S.user.uid, name: me()?.name || '', kind, text: t, at: serverTimestamp(),
             device: (isIOS() ? 'iPhone' : /android/i.test(navigator.userAgent) ? 'Android' : 'Computer') + (isStandalone() ? ', Home Screen app' : ', browser') });
           back();
-        }, 'Thanks! The organizers will see it.');
+        }, 'Thanks! The admins will see it.');
       } }, 'Send'))) ];
 }
 export function feedbackSection() {
@@ -176,11 +176,11 @@ const ALERT_TYPES = [
   ['foursomes', 'Foursomes are set or changed'],
   ['newRound', 'A new round is posted'],
   ['reminder', 'The evening before I play'],
-  ['nudge', 'The waitlist reaches 3 (organizers only)'],
+  ['nudge', 'The waitlist reaches 3 (rounds you run)'],
 ];
 function alertChoices() {
   const prefs = me()?.alerts || {};
-  return h('div', { class: 'list' }, ALERT_TYPES.filter(([key]) => key !== 'nudge' || isOrganizer()).map(([key, label]) => {
+  return h('div', { class: 'list' }, ALERT_TYPES.filter(([key]) => key !== 'nudge' || canPost()).map(([key, label]) => {
     const box = h('input', { type: 'checkbox', style: 'width:24px;min-height:24px;height:24px;flex-shrink:0;accent-color:var(--green)', checked: prefs[key] !== false });
     box.addEventListener('change', () => safely(() => updateDoc(doc(db, 'members', S.user.uid), { ['alerts.' + key]: box.checked })));
     return h('label', { class: 'row', style: 'flex-direction:row;font-weight:500;cursor:pointer' }, box, h('span', { class: 'grow' }, label));

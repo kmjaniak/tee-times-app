@@ -4,7 +4,7 @@ import { render } from './render.js';
 import { holeLength, svgEl } from './holes.js';
 
 // ---------- Satellite hole view ----------
-// With a Mapbox key (pasted by an organizer in the group's Settings, kept in the database), each hole is shown
+// With a Mapbox key (pasted by an admin in the group's Settings, kept in the database), each hole is shown
 // on satellite photos, turned so the tee is at the bottom and the green at the top, with pinch zoom and drag.
 // Our OpenStreetMap hole data is drawn on top. With GPS on and you near the hole, it shows yards from where
 // you stand to the front, middle and back of the green. Elevation (free, from Open-Meteo) says if it plays uphill.

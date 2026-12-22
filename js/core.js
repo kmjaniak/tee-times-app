@@ -65,8 +65,8 @@ export const S = {
   gps: { watch: null, on: false, pos: null, listeners: new Set() }
 };
 const FORM_SCREENS = new Set(['scores', 'feedback', 'editGolfer', 'profile', 'editRound', 'editCourse', 'setup', 'guest', 'pending', 'hole']);
-// The organizers' group pages with text boxes are protected too; join requests and feedback update live.
-export const isFormScreen = () => FORM_SCREENS.has(S.screen) || (S.screen === 'organizers' && ['invites', 'organizers', 'settings', 'group'].includes(S.params.section));
+// The admins' group pages with text boxes are protected too; join requests and feedback update live.
+export const isFormScreen = () => FORM_SCREENS.has(S.screen) || (S.screen === 'organizers' && ['invites', 'roles', 'settings', 'group'].includes(S.params.section));
 
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.installPrompt = e; });
 
@@ -74,9 +74,22 @@ window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.in
 export const isStandalone = () => window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
 export const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 export const me = () => S.members[S.user?.uid];
-// Listed as an organizer by email. The powers also need that email confirmed (the database rules check both).
-export const listedOrganizer = () => !!(S.user && S.settings && (S.settings.organizers || []).includes((S.user.email || '').toLowerCase()));
-export const isOrganizer = () => listedOrganizer() && !!S.user.emailVerified;
+// Three roles, which admins set on the Group tab:
+//  - Admins run the group (golfers, invites, courses, settings) and every round. They're listed by email in
+//    settings.organizers (its name from before there were roles), and need that email confirmed.
+//  - Organizers (settings.roundOrganizers, by uid) can post rounds, and run the rounds they post or are added to.
+//  - Members are everyone else. The database rules check all of this too.
+export const listedAdmin = () => !!(S.user && S.settings && (S.settings.organizers || []).includes((S.user.email || '').toLowerCase()));
+export const isAdmin = () => listedAdmin() && !!S.user.emailVerified;
+export const roleOf = (uid) => {
+  const m = S.members[uid];
+  if (isRoster(uid) || !m) return 'member';
+  return m.email && (S.settings?.organizers || []).includes(m.email) ? 'admin' : (S.settings?.roundOrganizers || []).includes(uid) ? 'organizer' : 'member';
+};
+export const canPost = () => isAdmin() || !!S.user && (S.settings?.roundOrganizers || []).includes(S.user.uid);
+// Who runs a round: whoever posted it, unless others were added or it was handed over.
+export const organizersOf = (r) => r.organizers || (r.createdBy ? [r.createdBy] : []);
+export const runsRound = (r) => isAdmin() || (canPost() && organizersOf(r).includes(S.user.uid));
 // Guests are sign-ups whose id starts with "guest_"; their name and handicap live on the sign-up itself.
 export const isGuest = (uid) => String(uid).startsWith('guest_');
 // Golfers an organizer added by hand (no login yet) have ids starting with "m_".
@@ -185,7 +198,7 @@ export async function safely(fn, okMsg) {
 }
 export function friendlyError(e) {
   const c = e?.code || '';
-  if (c.includes('permission-denied')) return "That isn't allowed. Sign-ups may be closed, or only organizers can do this.";
+  if (c.includes('permission-denied')) return "That isn't allowed. Sign-ups may be closed, or only the organizer or an admin can do this.";
   if (c.includes('wrong-password') || c.includes('invalid-credential')) return 'That email and password don\'t match.';
   if (c.includes('user-not-found')) return 'No account with that email. Tap "Create account".';
   if (c.includes('email-already-in-use')) return 'That email already has an account. Tap "Sign in" instead.';
