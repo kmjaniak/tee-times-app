@@ -3,10 +3,10 @@ import {
   addDoc, collection, deleteDoc, doc, updateDoc
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import {
-  db, digits, fmtDay, fmtTime, h, isIOS, isOrganizer, S, safely, svgIcon, TEE_COLOR, teeOf, toast
+  db, digits, fmtDay, fmtTime, h, isIOS, isOrganizer, me, S, safely, sheet, svgIcon, TEE_COLOR, teeOf, TEES, toast
 } from './core.js';
 import { roundState } from './data.js';
-import { back, go, header, navBar, tab } from './render.js';
+import { back, go, header, navBar, render, tab } from './render.js';
 import { newCode } from './invites.js';
 import { myTime } from './rounds.js';
 import { findHoleMaps, holeMapsButton } from './holes.js';
@@ -76,12 +76,39 @@ export async function autoMatchCourse(c) {
     await updateDoc(doc(db, 'courses', c.id), upd);
   } catch (e) { console.error(e); }
 }
-// The tee set that best matches a golfer's tee color (men's ratings first), if the course has tee data.
+// The tees a golfer plays at a course: the ones they picked there, else the ones that match the tee color on
+// their profile (men's ratings first). Null when the course has no tee data or no tees of that color.
+const teeKey = (t) => (t.name + '|' + (t.gender || '')).toLowerCase();
+const teeColorKey = (t) => (t.color || t.name).toLowerCase();
 export function teeFor(c, uid) {
-  const tees = c?.og?.tees || [];
-  const want = teeOf(uid).toLowerCase();
-  const ok = (t) => t.rating && t.slope;
-  return tees.find((t) => ok(t) && t.color === want && /^m/i.test(t.gender)) || tees.find((t) => ok(t) && t.color === want) || null;
+  const tees = (c?.og?.tees || []).filter((t) => t.rating && t.slope);
+  const picked = S.members[uid]?.tees?.[c?.id], want = teeOf(uid).toLowerCase();
+  const same = (t) => teeColorKey(t) === want || t.name.toLowerCase() === want;
+  return tees.find((t) => teeKey(t) === picked) || tees.find((t) => same(t) && /^m/i.test(t.gender)) || tees.find(same) || null;
+}
+export const teeDot = (t) => TEE_COLOR[t.name] || TEE_COLOR[t.color.charAt(0).toUpperCase() + t.color.slice(1)] || '#ccc';
+const teeName = (t) => t.name + (t.gender && !/^m/i.test(t.gender) ? ' (' + t.gender.toLowerCase() + ')' : '');
+// Names of the tees a course really has, for the guest form; the usual colors when nobody has them on file.
+export function teeNames(c) {
+  const names = [...new Set((c?.og?.tees || []).filter((t) => t.rating && t.slope).map((t) => t.name))];
+  return names.length ? names : TEES;
+}
+// Courses name their tees differently, so the color on a profile can be missing at a course, or be a longer set than
+// it is elsewhere. This line says which tees the app is using for you here and lets you pick others.
+function pickTees(c) {
+  const mine = teeFor(c, S.user.uid);
+  sheet('Your tees at ' + c.name, c.og.tees.filter((t) => t.rating && t.slope).map((t) => ({
+    label: (t === mine ? '✓ ' : '') + teeName(t) + (t.yardage ? ' · ' + yds(t.yardage) + ' yds' : ''),
+    run: () => safely(async () => { await updateDoc(doc(db, 'members', S.user.uid), { ['tees.' + c.id]: teeKey(t) }); S.standings = null; render(true); }, 'Saved. You play the ' + t.name + ' tees at ' + c.name + '.') })));
+}
+export function myTeesRow(c) {
+  if (!me() || !(c?.og?.tees || []).some((t) => t.rating && t.slope)) return null;
+  const t = teeFor(c, S.user.uid);
+  return h('div', { class: 'teeline' },
+    t ? h('span', { class: 'dot', style: 'background:' + teeDot(t) }) : null,
+    h('span', { class: 'grow' }, t ? ['Your tees here: ', h('b', null, teeName(t)), t.yardage ? ' · ' + yds(t.yardage) + ' yds' : '']
+      : ['There are no ' + teeOf(S.user.uid).toLowerCase() + ' tees here. ', h('b', null, 'Which will you play?')]),
+    h('button', { class: 'smallbtn', style: 'flex:none', onClick: () => pickTees(c) }, t ? 'Change' : 'Pick tees'));
 }
 export const yds = (n) => n == null ? '–' : n.toLocaleString('en-US');
 function courseFacts(c) {
@@ -91,14 +118,14 @@ function courseFacts(c) {
   const tees = og.tees.filter((t) => t.yardage || t.rating);
   const holes = og.scorecard.filter((x) => x.par);
   const colors = [...new Set(holes.flatMap((x) => Object.keys(x.yards)))];
-  const mine = teeFor(c, S.user.uid)?.color || teeOf(S.user.uid).toLowerCase();
+  const my = teeFor(c, S.user.uid), mine = my ? teeColorKey(my) : '';
   const col = colors.includes(mine) ? mine : colors[0];
   return [
     facts.length ? h('div', { class: 'card' }, h('div', null, facts.join(' · ')),
       og.facilities.length ? h('div', { class: 'muted small' }, 'Has: ' + og.facilities.join(', ')) : null) : null,
-    tees.length ? [h('h2', null, 'Tees'), h('div', { class: 'list' }, tees.map((t) => h('div', { class: 'row' },
-      h('span', { class: 'dot', style: 'background:' + (TEE_COLOR[t.name] || TEE_COLOR[t.color.charAt(0).toUpperCase() + t.color.slice(1)] || '#ccc') }),
-      h('span', { class: 'grow', style: t.color === mine ? 'font-weight:700' : '' }, t.name + (t.gender && !/^m/i.test(t.gender) ? ' (' + t.gender.toLowerCase() + ')' : '')),
+    tees.length ? [h('h2', null, 'Tees'), myTeesRow(c), h('div', { class: 'list' }, tees.map((t) => h('div', { class: 'row' },
+      h('span', { class: 'dot', style: 'background:' + teeDot(t) }),
+      h('span', { class: 'grow', style: t === my ? 'font-weight:700' : '' }, teeName(t)),
       h('span', { class: 'muted small' }, yds(t.yardage) + ' yds' + (t.rating ? ' · ' + t.rating.toFixed(1) + ' / ' + (t.slope ?? '–') : '')))))] : null,
     holes.length ? h('details', { class: 'everyone' }, h('summary', null, 'Scorecard' + (col ? ' (' + col + ' tees)' : '')),
       h('div', { class: 'list' }, holes.map((x) => h('div', { class: 'row', style: 'min-height:40px;padding:8px 14px' },

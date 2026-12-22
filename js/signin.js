@@ -4,9 +4,9 @@ import {
   signInWithEmailAndPassword, signInWithEmailLink
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
 import { doc, setDoc } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
-import { app, auth, db, friendlyError, h, inviteCode, isIOS, isStandalone, S, safely, svgIcon, toast } from './core.js';
+import { auth, db, friendlyError, h, inviteCode, isIOS, isStandalone, S, safely, svgIcon, toast } from './core.js';
 import { checkGate } from './data.js';
-import { header, render, sendWithReturn } from './render.js';
+import { back, go, header, render, sendWithReturn } from './render.js';
 import { appUrl } from './invites.js';
 
 // ---------- Sign in ----------
@@ -107,7 +107,7 @@ export function screenAuth() {
     h('div', { class: 'brand' }, h('img', { src: 'icons/icon-192.png', alt: '' }), h('h1', null, 'Tee Times'),
       h('div', { class: 'muted' }, "See who's playing, sign up in one tap, and get your foursome.")),
     form,
-    !isStandalone() ? h('button', { class: 'btn ghost', onClick: () => { S.screen = 'install'; app.replaceChildren(...screenInstall(true)); } }, 'How to add this app to your Home Screen') : null)];
+    !isStandalone() ? h('button', { class: 'btn ghost', onClick: () => go('install') }, 'How to add this app to your Home Screen') : null)];
 }
 
 // ---------- First-time group setup ----------
@@ -129,7 +129,7 @@ export function screenInstall(fromAuth) {
   const share = h('span', { class: 'glyph', role: 'img', 'aria-label': 'Share button' }, svgIcon('M12 3v12M7 8l5-5 5 5M5 13v7h14v-7'));
   const dots = h('span', { class: 'glyph', role: 'img', 'aria-label': 'Menu button' }, svgIcon('M12 5v.5M12 12v.5M12 19v.5'));
   const step = (n, ...txt) => h('div', { class: 'step' }, h('div', { class: 'num' }, n), h('div', { class: 'txt' }, ...txt));
-  const backBtn = fromAuth ? h('button', { class: 'iconbtn', 'aria-label': 'Back', onClick: () => { S.screen = 'rounds'; render(true); } }, svgIcon('M15 6l-6 6 6 6')) : null;
+  const backBtn = fromAuth ? h('button', { class: 'iconbtn', 'aria-label': 'Back', onClick: back }, svgIcon('M15 6l-6 6 6 6')) : null;
   const iosSteps = [
     step(1, 'Open this page in ', h('b', null, 'Safari'), ' (the blue compass app).'),
     step(2, 'Tap the ', h('b', null, 'Share'), ' button ', share, '. If you don\'t see it, tap ', h('b', null, '•••'), ' first.'),
