@@ -225,7 +225,7 @@ export function textPlayers(r, st, text) {
 
 export function screenEditRound() {
   const r = S.params.id ? S.rounds.find((x) => x.id === S.params.id) : null;
-  const courses = Object.values(S.courses).sort((a, b) => a.name.localeCompare(b.name));
+  const courses = Object.values(S.courses).filter((c) => !c.hidden || c.id === r?.courseId).sort((a, b) => a.name.localeCompare(b.name));
   const date = h('input', { type: 'date', value: r?.date || '' });
   const course = h('select', null, h('option', { value: '' }, courses.length ? 'Choose a course' : 'Add a course on the Courses tab first'),
     courses.map((c) => h('option', { value: c.id, selected: r?.courseId === c.id ? true : null }, c.name)));

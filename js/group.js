@@ -93,6 +93,7 @@ function removeGolfer(uid, m) {
     safely(async () => {
       const b = writeBatch(db);
       b.delete(doc(db, 'members', uid));
+      b.update(doc(db, 'settings', 'app'), { ['former.' + uid]: { name: m.name || 'Golfer' } }); // past rounds keep their name
       b.delete(doc(db, 'access', uid));
       if (m.email) b.delete(doc(db, 'invites', m.email));
       S.linkInvites.filter((iv) => iv.usedBy === uid).forEach((iv) => b.delete(doc(db, 'linkInvites', iv.code)));

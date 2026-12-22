@@ -92,7 +92,7 @@ export async function mergeRoster(rid, uid, quiet) {
     // Joined mid-round: their scorecard comes along.
     const card = S.cards[r.id]?.[rid];
     if (card && !S.cards[r.id][uid]) {
-      b.set(doc(db, 'rounds', r.id, 'cards', uid), { holes: card.holes, hcp: card.hcp ?? null, by: S.user.uid, at: serverTimestamp() });
+      b.set(doc(db, 'rounds', r.id, 'cards', uid), { holes: card.holes, hcp: card.hcp ?? null, ...(card.tee ? { tee: card.tee } : {}), by: S.user.uid, at: serverTimestamp() });
       b.delete(doc(db, 'rounds', r.id, 'cards', rid));
     }
     if (r.pairings?.groups?.some((g) => g.players.includes(rid))) {
@@ -108,6 +108,7 @@ export async function mergeRoster(rid, uid, quiet) {
   for (const k of ['phone', 'handicap', 'tee', 'partner', 'partners']) if ((real[k] == null || real[k] === '') && rm[k] != null && rm[k] !== '') fill[k] = rm[k];
   if (Object.keys(fill).length) b.update(doc(db, 'members', uid), fill);
   b.delete(doc(db, 'members', rid));
+  b.update(doc(db, 'settings', 'app'), { ['former.' + rid]: { name: real.name || rm.name || '', now: uid } }); // their past rounds and scores count as theirs
   try { await b.commit(); toast((real.name || rm.name || 'A golfer') + ' joined the app, so their hand-added entry was linked to their login.'); }
   catch (e) { console.error(e); if (!quiet) toast(friendlyError(e)); }
 }

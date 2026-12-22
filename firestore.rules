@@ -224,6 +224,12 @@ service cloud.firestore {
         return exists(/databases/$(database)/documents/rounds/$(roundId)/signups/$(uid));
       }
 
+      // The tees a golfer played that day, like 'white|male', saved with their card and score.
+      function teeOk() {
+        let d = request.resource.data;
+        return !('tee' in d) || (d.tee is string && d.tee.size() <= 60);
+      }
+
       // Hole-by-hole cards for the live leaderboard: { holes: { '1': 5, ... } }. Usually one golfer in a
       // foursome keeps score, so anyone signed up for the round can fill in the card of anyone else in it.
       match /cards/{uid} {
@@ -233,7 +239,8 @@ service cloud.firestore {
         }
         allow read: if isApproved();
         allow create, update: if (isOrganizer() || (isApproved() && inRound(request.auth.uid) && inRound(uid)))
-          && request.resource.data.keys().hasOnly(['holes', 'up', 'hcp', 'by', 'at'])
+          && request.resource.data.keys().hasOnly(['holes', 'up', 'hcp', 'tee', 'by', 'at'])
+          && teeOk()
           // Holes where the golfer picked up: { '8': true }.
           && (!('up' in request.resource.data) || (request.resource.data.up is map && request.resource.data.up.keys().hasOnly(['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18'])))
           && request.resource.data.holes is map
@@ -292,12 +299,16 @@ service cloud.firestore {
         }
         allow read: if isApproved();
         allow create, update: if (isOrganizer() || (isApproved() && request.auth.uid == uid) || fromFullCard())
-          && request.resource.data.keys().hasOnly(['gross', 'hcp', 'by', 'at'])
+          && request.resource.data.keys().hasOnly(['gross', 'hcp', 'tee', 'by', 'at'])
+          && teeOk()
           && request.resource.data.gross is int
           && request.resource.data.gross >= 18 && request.resource.data.gross <= 200
           && (request.resource.data.hcp == null || request.resource.data.hcp is number)
           && request.resource.data.by == request.auth.uid
           && request.resource.data.at == request.time;
+        // Organizers can fill in the tees or handicap on an older score without changing who entered it.
+        allow update: if isOrganizer() && onlyChanges(['tee', 'hcp']) && teeOk()
+          && (request.resource.data.hcp == null || request.resource.data.hcp is number);
         allow delete: if isOrganizer() || (signedIn() && request.auth.uid == uid);
       }
 

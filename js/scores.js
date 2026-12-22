@@ -1,18 +1,18 @@
 // Scores, standings, handicaps and past rounds.
 import {
-  collection, doc, getDocs, limit, orderBy, query, serverTimestamp, where, writeBatch
+  collection, doc, getDocs, limit, orderBy, query, serverTimestamp, updateDoc, where, writeBatch
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import { splitSignups } from '../logic.js';
 import {
   avatar, courseName, db, firstOf, fmtDay, fmtTime, friendlyError, h, hcpRaw, isGuest, isOrganizer,
-  nameOf, S, safely, toast, todayStr
+  nameOf, nowIs, S, safely, toast, todayStr
 } from './core.js';
 import { roundState } from './data.js';
 import { back, go, header, render } from './render.js';
-import { myTeesRow, strokesAt, teeFor } from './courses.js';
-import { cappedTotal, cardTotal, watchCards } from './live.js';
+import { myTeesRow, strokesAt, teeFor, teeStamp } from './courses.js';
+import { cappedTotal, cardTotal, roundTeesRow, watchCards } from './live.js';
 import { infoBtn } from './help.js';
-import { currentGroups } from './pairings.js';
+import { currentGroups, foursomesSet } from './pairings.js';
 
 // ---------- Scores and standings ----------
 // After a round, golfers enter their own score (organizers can enter anyone's). Scores are kept per round
@@ -60,6 +60,7 @@ export function screenScores() {
     !playing.includes(uid) && !org ? h('div', { class: 'card' }, h('div', { class: 'muted' }, "You weren't in this round, so there's no score to enter.")) : null,
     people.length ? [people.every((u) => cardTotal(r, u)) ? h('div', { class: 'muted small' }, 'To change ' + (org ? 'a' : 'your') + ' score, change it on the hole where it\'s wrong. The total follows.') : h('div', { class: 'muted small' }, org ? 'Enter 18-hole scores (the total strokes). Leave a box empty if you don\'t know it.' : 'Your 18-hole score: the total strokes.'),
       h('div', { class: 'list' }, rows),
+      playing.includes(uid) ? roundTeesRow(r) : null,
       canScore(r) ? h('button', { class: Object.keys(inputs).length ? 'btn ghost' : 'btn', onClick: () => go('card', { id: r.id }) }, people.some((u) => cardTotal(r, u)) ? 'Change scores hole by hole' : 'Enter hole by hole') : null,
       !Object.keys(inputs).length ? null : h('button', { class: 'btn', onClick: () => {
         const b = writeBatch(db); let n = 0, bad = '';
@@ -70,7 +71,7 @@ export function screenScores() {
           if (!Number.isInteger(g) || g < 18 || g > 200) { bad = nameOf(u); break; }
           if (have[u]?.gross === g) continue;
           const hv = parseFloat(hcpRaw(u));
-          b.set(doc(db, 'rounds', r.id, 'scores', u), { gross: g, hcp: isNaN(hv) ? null : hv, by: uid, at: serverTimestamp() }); n++;
+          b.set(doc(db, 'rounds', r.id, 'scores', u), { gross: g, hcp: have[u]?.hcp ?? S.cards[r.id]?.[u]?.hcp ?? (isNaN(hv) ? null : hv), ...teeStamp(S.courses[r.courseId], u, have[u]?.tee ?? S.cards[r.id]?.[u]?.tee), by: uid, at: serverTimestamp() }); n++;
         }
         if (bad) { toast('Check the score for ' + bad + ': it should be a whole number between 18 and 200.'); return; }
         if (!n) { back(); return; }
@@ -86,9 +87,9 @@ function scoresSummary(rid) {
 
 // Score differential for one round, if the course has a rating and slope.
 // Score differential, using the course database's rating and slope for the tees the golfer plays
-// (the tee color on their profile). Null if the course has no tee data.
-function differential(r, gross, uid) {
-  const t = teeFor(S.courses[r.courseId], uid);
+// (the ones saved with that round). Null if the course has no tee data.
+function differential(r, gross, uid, tee) {
+  const t = teeFor(S.courses[r.courseId], uid, tee);
   return t ? Math.round((113 / t.slope) * (gross - t.rating) * 10) / 10 : null;
 }
 // World Handicap System: average of the best differentials from the most recent 20, with the
@@ -115,7 +116,29 @@ async function fetchStandings() {
     const rounds = await Promise.all(snap.docs.map(async (x) => { const r = { id: x.id, ...x.data() }; const [scores, cs] = await Promise.all([loadScores(r.id), getDocs(collection(db, 'rounds', r.id, 'cards'))]);
       const cards = {}; cs.forEach((d) => { cards[d.id] = d.data().holes; }); return { r, scores, cards }; }));
     S.standings = { loading: false, rounds };
+    fillHistory(rounds);
   } catch (e) { console.error(e); S.standings = { loading: false, rounds: [], error: true }; }
+}
+// Fills in what older rounds are missing, once, from an organizer's phone, so later changes leave them alone: the
+// tees and handicap each golfer has now, and which login a hand-added golfer from back then has today.
+async function fillHistory(rounds) {
+  if (!isOrganizer()) return;
+  const todo = [];
+  for (const { r, scores } of rounds) for (const [k, x] of Object.entries(scores)) {
+    const u = nowIs(k), hv = parseFloat(S.members[u]?.handicap);
+    if (isGuest(k) || !S.members[u]) continue;
+    const add = { ...(x.tee ? {} : teeStamp(S.courses[r.courseId], u)), ...(x.hcp == null && !isNaN(hv) ? { hcp: hv } : {}) };
+    if (Object.keys(add).length) todo.push({ x, add, ref: doc(db, 'rounds', r.id, 'scores', k) });
+  }
+  try {
+    for (let i = 0; i < todo.length; i += 400) {
+      const b = writeBatch(db), part = todo.slice(i, i + 400);
+      part.forEach((q) => b.update(q.ref, q.add));
+      await b.commit(); part.forEach((q) => Object.assign(q.x, q.add));
+    }
+    const joined = S.linkInvites.filter((iv) => iv.memberId && iv.usedBy && !S.members[iv.memberId] && S.members[iv.usedBy] && !S.settings.former?.[iv.memberId]);
+    if (joined.length) await updateDoc(doc(db, 'settings', 'app'), Object.fromEntries(joined.map((iv) => ['former.' + iv.memberId, { name: nameOf(iv.usedBy), now: iv.usedBy }])));
+  } catch (e) { console.error(e); }
 }
 // Under Handicap on Profile: works out the golfer's estimate when they ask, and offers to fill it in.
 export function estimateLine(use) {
@@ -134,20 +157,21 @@ export function estimateLine(use) {
   return box;
 }
 // A golfer's score differentials over the past year, newest first.
-const diffsOf = (uid) => S.standings.rounds.filter(({ scores }) => scores[uid]).map(({ r, scores, cards }) =>
-  differential(r, cappedTotal(r, uid, cards[uid], scores[uid].hcp) ?? scores[uid].gross, uid)).filter((d) => d != null);
+const diffsOf = (uid) => S.standings.rounds.flatMap(({ r, scores, cards }) => Object.entries(scores).filter(([k]) => nowIs(k) === uid).map(([k, x]) =>
+  differential(r, cappedTotal(r, uid, cards[k], x.hcp, x.tee) ?? x.gross, uid, x.tee))).filter((d) => d != null);
 // Courses someone has scores at where the app doesn't know which tees they play, so can't rate those rounds.
-const needTees = (uid) => [...new Set(S.standings.rounds.filter(({ r, scores }) => scores[uid] && !teeFor(S.courses[r.courseId], uid)).map(({ r }) => r.courseId))].map((id) => S.courses[id]).filter((c) => c?.og?.tees?.some((t) => t.rating && t.slope));
+const needTees = (uid) => [...new Set(S.standings.rounds.filter(({ r, scores }) => scores[uid] && !teeFor(S.courses[r.courseId], uid, scores[uid].tee)).map(({ r }) => r.courseId))].map((id) => S.courses[id]).filter((c) => c?.og?.tees?.some((t) => t.rating && t.slope));
 export function screenStandings() {
   if (!S.standings) { setTimeout(loadStandings, 0); return [header('This year', 'Standings', true), h('main', null, h('div', { class: 'center' }, 'Loading…'))]; }
   if (S.standings.loading) return [header('This year', 'Standings', true), h('main', null, h('div', { class: 'center' }, 'Loading…'))];
   const year = String(new Date().getFullYear());
   const per = {}; // uid -> { gross: [], net: [], diffs: [] (newest first) }
-  for (const { r, scores, cards } of S.standings.rounds) for (const [u, x] of Object.entries(scores)) {
+  for (const { r, scores, cards } of S.standings.rounds) for (const [k, x] of Object.entries(scores)) {
+    const u = nowIs(k);
     if (isGuest(u) || !S.members[u]) continue;
     const p = per[u] ||= { gross: [], net: [], diffs: [] };
-    const dv = differential(r, cappedTotal(r, u, cards[u], x.hcp) ?? x.gross, u); if (dv != null) p.diffs.push(dv);
-    if (r.date.startsWith(year)) { p.gross.push(x.gross); const hc = strokesAt(S.courses[r.courseId], u, x.hcp ?? S.members[u].handicap); if (hc != null) p.net.push(x.gross - hc); }
+    const dv = differential(r, cappedTotal(r, u, cards[k], x.hcp, x.tee) ?? x.gross, u, x.tee); if (dv != null) p.diffs.push(dv);
+    if (r.date.startsWith(year)) { p.gross.push(x.gross); const hc = strokesAt(S.courses[r.courseId], u, x.hcp ?? S.members[u].handicap, 18, 1, x.tee); if (hc != null) p.net.push(x.gross - hc); }
   }
   const avg = (xs) => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
   const table = Object.entries(per).filter(([, p]) => p.gross.length).map(([u, p]) => ({ u, n: p.gross.length, best: Math.min(...p.gross), avgGross: avg(p.gross), avgNet: avg(p.net), est: handicapEstimate(p.diffs) }))
@@ -169,11 +193,11 @@ export function screenStandings() {
 }
 
 // ---------- Past rounds ----------
-// Loaded when opened (not kept live): the last 20 rounds, who played, and the foursomes.
-async function loadPast() {
+// Loaded when opened (not kept live): the last 20 rounds (more on request), who played, and the foursomes.
+async function loadPast(count = 20) {
   S.past = { loading: true, rounds: [] }; render(true);
   try {
-    const snap = await getDocs(query(collection(db, 'rounds'), where('date', '<', todayStr()), orderBy('date', 'desc'), limit(20)));
+    const snap = await getDocs(query(collection(db, 'rounds'), where('date', '<', todayStr()), orderBy('date', 'desc'), limit(count)));
     const rounds = await Promise.all(snap.docs.map(async (d) => {
       const r = { id: d.id, ...d.data() };
       const ss = await getDocs(query(collection(db, 'rounds', d.id, 'signups'), orderBy('createdAt')));
@@ -185,9 +209,22 @@ async function loadPast() {
       await loadScores(d.id).catch(() => {});
       return { r, signups };
     }));
-    S.past = { loading: false, rounds };
+    S.past = { loading: false, rounds, count, more: rounds.length === count };
+    fixGroups(rounds);
   } catch (e) { console.error(e); S.past = { loading: false, rounds: [], error: true }; }
   if (S.screen === 'history') render(true);
+}
+// Someone added after the foursomes were approved gets a group worked out from today's handicaps. Once the round is
+// over, an organizer's phone saves where they ended up, so it stays put.
+async function fixGroups(rounds) {
+  if (!isOrganizer()) return;
+  for (const { r, signups } of rounds) {
+    if (!foursomesSet(r)) continue;
+    const { playing } = splitSignups(signups, (r.teeTimes || []).length * 4), saved = new Set(r.pairings.groups.flatMap((g) => g.players));
+    if (playing.every((u) => saved.has(u))) continue;
+    const groups = currentGroups(r, { playing });
+    try { await updateDoc(doc(db, 'rounds', r.id), { 'pairings.groups': groups }); r.pairings.groups = groups; } catch (e) { console.error(e); }
+  }
 }
 export function screenHistory() {
   if (!S.past) { setTimeout(loadPast, 0); return [header('History', 'Past rounds', true), h('main', null, h('div', { class: 'center' }, 'Loading…'))]; }
@@ -197,12 +234,14 @@ export function screenHistory() {
     const spots = (r.teeTimes || []).length * 4;
     const { playing, waiting } = splitSignups(signups, spots);
     const st = { spots, playing, waiting, inRound: playing.includes(S.user.uid), onWait: false, full: playing.length >= spots };
-    const groups = currentGroups(r, st).filter((g) => g.players.length);
+    // Foursomes nobody approved were only a draft, so just list who played.
+    const groups = foursomesSet(r) ? currentGroups(r, st).filter((g) => g.players.length) : [];
+    const played = playing.some((u) => nowIs(u) === S.user.uid);
     return h('div', { class: 'card' },
       h('div', { class: 'title' }, fmtDay(r.date, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) + ' · ' + courseName(r.courseId)),
-      st.inRound ? h('div', null, h('span', { class: 'badge in' }, 'You played')) : null,
+      played ? h('div', null, h('span', { class: 'badge in' }, 'You played')) : null,
       groups.length ? groups.map((g) => h('div', { class: 'muted' }, h('b', { style: 'color:var(--ink)' }, fmtTime(g.time) + ': '), g.players.map(nameOf).join(', ')))
-        : h('div', { class: 'muted' }, 'Nobody signed up.'),
+        : h('div', { class: 'muted' }, playing.length ? playing.map(nameOf).join(', ') : 'Nobody signed up.'),
       scoresSummary(r.id) ? h('div', null, h('b', null, 'Scores: '), scoresSummary(r.id)) : null,
       (st.inRound || isOrganizer()) && playing.length ? h('button', { class: 'smallbtn', style: 'align-self:flex-start', onClick: () => go('scores', { id: r.id }) },
         isOrganizer() ? 'Enter 18-hole totals' : (scoresOf(r.id)[S.user.uid] ? 'Change my score' : 'Enter my score')) : null,
@@ -213,5 +252,6 @@ export function screenHistory() {
   return [header('History', 'Past rounds', true), h('main', null,
     p.error ? h('div', { class: 'card' }, "Couldn't load past rounds. Check your connection and try again.") : null,
     cards.length ? cards : (p.error ? null : h('div', { class: 'card' }, h('div', { class: 'muted' }, 'No past rounds yet.'))),
-    h('button', { class: 'btn quiet', onClick: () => loadPast() }, 'Refresh'))];
+    p.more ? h('button', { class: 'btn ghost', onClick: () => loadPast(p.count + 20) }, 'Show older rounds') : null,
+    h('button', { class: 'btn quiet', onClick: () => loadPast(p.count) }, 'Refresh'))];
 }
