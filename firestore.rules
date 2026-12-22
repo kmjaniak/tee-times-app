@@ -218,6 +218,31 @@ service cloud.firestore {
       allow read: if isApproved();
       allow write: if isOrganizer();
 
+      function inRound(uid) {
+        return exists(/databases/$(database)/documents/rounds/$(roundId)/signups/$(uid));
+      }
+
+      // Hole-by-hole cards for the live leaderboard: { holes: { '1': 5, ... } }. Usually one golfer in a
+      // foursome keeps score, so anyone signed up for the round can fill in the card of anyone else in it.
+      match /cards/{uid} {
+        function holeOk(n) {
+          let c = request.resource.data.holes;
+          return !(n in c) || (c[n] is int && c[n] >= 1 && c[n] <= 15);
+        }
+        allow read: if isApproved();
+        allow create, update: if (isOrganizer() || (isApproved() && inRound(request.auth.uid) && inRound(uid)))
+          && request.resource.data.keys().hasOnly(['holes', 'hcp', 'by', 'at'])
+          && request.resource.data.holes is map
+          && request.resource.data.holes.keys().hasOnly(['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18'])
+          && holeOk('1') && holeOk('2') && holeOk('3') && holeOk('4') && holeOk('5') && holeOk('6')
+          && holeOk('7') && holeOk('8') && holeOk('9') && holeOk('10') && holeOk('11') && holeOk('12')
+          && holeOk('13') && holeOk('14') && holeOk('15') && holeOk('16') && holeOk('17') && holeOk('18')
+          && (request.resource.data.hcp == null || request.resource.data.hcp is number)
+          && request.resource.data.by == request.auth.uid
+          && request.resource.data.at == request.time;
+        allow delete: if isOrganizer();
+      }
+
       // A sign-up's id is the golfer's uid, or "guest_..." for a guest that a golfer brings.
       match /signups/{uid} {
         function beforeDeadline() {
@@ -254,8 +279,15 @@ service cloud.firestore {
       // Scores: each golfer enters their own after the round; organizers can enter anyone's (guests too).
       // "by" records who typed it in, and "hcp" is the golfer's handicap at the time (for net scores).
       match /scores/{uid} {
+        // Whoever keeps score for the foursome can save a golfer's total, but only what their 18-hole card adds up to.
+        function fromFullCard() {
+          let c = getAfter(/databases/$(database)/documents/rounds/$(roundId)/cards/$(uid)).data.holes;
+          return isApproved() && inRound(request.auth.uid) && inRound(uid)
+            && request.resource.data.gross == c['1'] + c['2'] + c['3'] + c['4'] + c['5'] + c['6'] + c['7'] + c['8'] + c['9']
+              + c['10'] + c['11'] + c['12'] + c['13'] + c['14'] + c['15'] + c['16'] + c['17'] + c['18'];
+        }
         allow read: if isApproved();
-        allow create, update: if (isOrganizer() || (isApproved() && request.auth.uid == uid))
+        allow create, update: if (isOrganizer() || (isApproved() && request.auth.uid == uid) || fromFullCard())
           && request.resource.data.keys().hasOnly(['gross', 'hcp', 'by', 'at'])
           && request.resource.data.gross is int
           && request.resource.data.gross >= 18 && request.resource.data.gross <= 200

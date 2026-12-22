@@ -1,0 +1,282 @@
+// Hole-by-hole scorecards that everyone in the group can see, and the live leaderboard.
+import {
+  collection, deleteField, doc, onSnapshot, serverTimestamp, writeBatch
+} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
+import { bestBall, leaderboard, strokesByHole, strokesFor } from '../logic.js';
+import {
+  avatar, courseName, db, firstOf, fmtDay, fmtTime, friendlyError, h, hcpRaw, isGuest, isOrganizer, nameOf, S, toast, todayStr
+} from './core.js';
+import { go, header, render } from './render.js';
+import { canScore, roundForScores } from './scores.js';
+import { currentGroups, foursomesSet } from './pairings.js';
+import { hasMap, holeMapsButton, keepMyHoles } from './holes.js';
+import { infoBtn } from './help.js';
+
+// ---------- Scorecards ----------
+// rounds/{id}/cards/{uid} holds { holes: { '1': 5, '2': 4, ... }, hcp, by, at }. Anyone playing in the round
+// can fill in anyone's card, since usually one golfer in each foursome keeps score. Every phone listens to
+// the cards of today's rounds. When all 18 holes are in, the total is saved to scores/{uid} for Standings.
+let cardUnsubs = {};
+export function watchCards(rid) {
+  if (cardUnsubs[rid]) return;
+  loadEdits();
+  cardUnsubs[rid] = onSnapshot(collection(db, 'rounds', rid, 'cards'), (snap) => {
+    S.cards[rid] = {}; snap.forEach((d) => { S.cards[rid][d.id] = d.data(); });
+    const info = roundForScores(rid), mine = S.cards[rid][S.user?.uid];
+    if (info && mine) keepMyHoles(info.r.courseId, rid, info.r.date, mine.holes || {});
+    render();
+  }, (e) => { console.error(e); S.cards[rid] ||= {}; render(); });
+  flushSoon();
+}
+export function stopCards() {
+  Object.values(cardUnsubs).forEach((u) => u()); cardUnsubs = {};
+  clearTimeout(flushTimer); edits = null; S.cards = {};
+}
+
+// Scores typed on this phone wait here until the database has them, and survive closing the app, because
+// golf courses have patchy signal. { roundId: { uid: { hole: strokes, or 0 to clear } } }
+let edits = null, flushTimer = null, slow = false;
+const editsKey = () => 'cardEdits:' + S.user.uid;
+function loadEdits() {
+  if (edits) return;
+  try { edits = JSON.parse(localStorage.getItem(editsKey()) || '{}'); } catch { edits = {}; }
+}
+const storeEdits = () => localStorage.setItem(editsKey(), JSON.stringify(edits));
+export function holesOf(rid, uid) {
+  const out = { ...(S.cards[rid]?.[uid]?.holes || {}) };
+  for (const [n, v] of Object.entries(edits?.[rid]?.[uid] || {})) { if (v) out[n] = v; else delete out[n]; }
+  return out;
+}
+export function setHole(rid, uid, n, strokes) {
+  loadEdits();
+  ((edits[rid] ||= {})[uid] ||= {})[n] = strokes ? Math.max(1, Math.min(15, strokes)) : 0;
+  storeEdits();
+  flushSoon();
+}
+// Several quick taps on + become one save.
+function flushSoon() { clearTimeout(flushTimer); flushTimer = setTimeout(flush, 800); }
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && edits) { clearTimeout(flushTimer); flush(); } });
+function flush() {
+  if (!S.user || !edits) return;
+  for (const [rid, golfers] of Object.entries(edits)) {
+    const info = S.cards[rid] && roundForScores(rid);
+    if (!info) continue; // saved the next time that round is opened
+    for (const [uid, holes] of Object.entries(golfers)) saveCard(info.r, uid, { ...holes });
+  }
+}
+const sending = new Set();
+async function saveCard(r, uid, sent) {
+  const key = r.id + '|' + uid;
+  if (sending.has(key)) return; // one save at a time per golfer; the rest goes when it's done
+  sending.add(key);
+  const slowTimer = setTimeout(() => { slow = true; render(); }, 5000);
+  const all = holesOf(r.id, uid), list = holesFor(r.courseId);
+  const old = S.cards[r.id]?.[uid], hv = parseFloat(hcpRaw(uid));
+  const hcp = old?.hcp ?? (isNaN(hv) ? null : hv); // the handicap at the time of the round
+  const stamp = { hcp, by: S.user.uid, at: serverTimestamp() };
+  const b = writeBatch(db);
+  b.set(doc(db, 'rounds', r.id, 'cards', uid), { ...stamp, holes: Object.fromEntries(Object.entries(sent).map(([n, v]) => [n, v || deleteField()])) }, { merge: true });
+  const full = list.length === 18 && list.every((x) => all[x.n]);
+  const gross = full ? list.reduce((t, x) => t + all[x.n], 0) : null;
+  if (full) b.set(doc(db, 'rounds', r.id, 'scores', uid), { gross, ...stamp });
+  const me = S.user.uid;
+  const settle = () => { // drop what was sent, unless it was changed again meanwhile
+    const left = edits?.[r.id]?.[uid];
+    if (left) {
+      for (const [n, v] of Object.entries(sent)) if (left[n] === v) delete left[n];
+      if (!Object.keys(left).length) delete edits[r.id][uid];
+      if (!Object.keys(edits[r.id]).length) delete edits[r.id];
+      storeEdits();
+    }
+  };
+  try {
+    await b.commit();
+    if (S.user?.uid !== me) return;
+    settle();
+    if (full) {
+      if (S.scores[r.id]) S.scores[r.id][uid] = { gross, hcp };
+      S.standings = null;
+      toast('All 18 holes in. ' + (uid === me ? 'Your ' : firstOf(uid) + "'s ") + gross + ' is saved to Standings.');
+    }
+  } catch (e) {
+    console.error(e);
+    if (S.user?.uid !== me) return;
+    if (String(e.code).includes('permission-denied')) { settle(); toast("Couldn't save that score. Only golfers in this round can enter scores."); }
+    else toast(friendlyError(e));
+  } finally {
+    clearTimeout(slowTimer); sending.delete(key); slow = false;
+    if (S.user?.uid === me) { if (edits?.[r.id]?.[uid]) flushSoon(); render(); }
+  }
+}
+
+// The course's holes with par and handicap rank, from its scorecard, else its hole maps, else just numbers.
+export function holesFor(courseId) {
+  const card = S.courses[courseId]?.og?.scorecard || [];
+  const map = hasMap(courseId) ? S.maps[courseId].holes : [];
+  const nine = S.courses[courseId]?.og?.holes === 9 || (!S.courses[courseId]?.og?.holes && card.length === 9);
+  return Array.from({ length: nine ? 9 : 18 }, (_, i) => {
+    const a = card.find((x) => x.n === i + 1), b = map.find((x) => x.n === i + 1);
+    return { n: i + 1, par: a?.par || b?.par || null, hcp: a?.hcp || b?.hcp || null };
+  });
+}
+const toParText = (v) => (v === 0 ? 'E' : v > 0 ? '+' + v : '−' + -v);
+
+// ---------- Entering scores hole by hole ----------
+export function screenCard() {
+  const info = roundForScores(S.params.id);
+  if (!info) return [header('Scores', 'Not found', true), h('main', null, h('div', { class: 'card' }, 'This round was removed.'))];
+  const { r, st } = info, uid = S.user.uid, org = isOrganizer();
+  watchCards(r.id);
+  if (!S.cards[r.id]) return [header(courseName(r.courseId), 'Scores', true), h('main', null, h('div', { class: 'center' }, 'Loading…'))];
+  if (!canScore(r) || !(st.inRound || org)) return [header(courseName(r.courseId), 'Scores', true), h('main', null, h('div', { class: 'card' }, h('div', { class: 'muted' }, canScore(r) ? "You weren't in this round, so there's no score to enter." : 'You can enter scores on the day of the round.')))];
+  // Your foursome first; other groups are a tap away. While foursomes are a draft, golfers just see everyone.
+  const groups = foursomesSet(r) || org ? currentGroups(r, st).filter((g) => g.players.length) : [{ time: null, players: st.playing }];
+  const own = groups.findIndex((g) => g.players.includes(uid));
+  const gi = groups[S.params.g] ? S.params.g : Math.max(0, own);
+  const people = groups[gi]?.players || [];
+  const holes = holesFor(r.courseId);
+  // Opens at the first hole nobody in this group has a score on (someone who picked up has none).
+  if (!holes.some((x) => x.n === S.params.n)) S.params = { ...S.params, n: (holes.find((x) => !people.some((u) => holesOf(r.id, u)[x.n])) || holes[holes.length - 1]).n };
+  const i = holes.findIndex((x) => x.n === S.params.n), hole = holes[i];
+  const to = (n) => { S.params = { ...S.params, n }; render(true); };
+  const done = (n) => people.length && people.every((u) => holesOf(r.id, u)[n]);
+  const strip = h('div', { class: 'holestrip', role: 'tablist', 'aria-label': 'Holes' }, holes.map((x) =>
+    h('button', { class: (x.n === hole.n ? 'on' : '') + (done(x.n) ? ' done' : ''), role: 'tab', 'aria-selected': x.n === hole.n ? 'true' : 'false', 'aria-label': 'Hole ' + x.n + (done(x.n) ? ', scored' : ''), onClick: () => to(x.n) }, x.n)));
+  setTimeout(() => { const on = strip.querySelector('.on'); if (on) strip.scrollLeft = on.offsetLeft - strip.offsetLeft - strip.clientWidth / 2 + on.offsetWidth / 2; }, 0);
+  const bump = (u, d) => { const v = holesOf(r.id, u)[hole.n]; setHole(r.id, u, hole.n, v ? v + d : hole.par || 4); render(true); };
+  const rows = people.map((u) => {
+    const card = holesOf(r.id, u), v = card[hole.n];
+    const [row] = leaderboard([{ u, holes: card }], holes, false);
+    return h('div', { class: 'row' }, avatar(u),
+      h('div', { class: 'grow' }, h('div', { style: 'font-weight:' + (u === uid ? 700 : 600) }, nameOf(u)),
+        h('div', { class: 'muted small' }, row ? (row.toPar != null ? toParText(row.toPar) + ' · ' : '') + row.gross + ' thru ' + row.thru : 'No scores yet')),
+      h('div', { class: 'stepper' },
+        h('button', { 'aria-label': (v === 1 ? 'Clear the score for ' : 'One less for ') + nameOf(u), onClick: () => bump(u, -1) }, '−'),
+        h('span', { 'aria-live': 'polite', 'aria-label': nameOf(u) + ': ' + (v ? v + ' strokes' : 'no score yet') }, v || '–'),
+        h('button', { 'aria-label': 'One more for ' + nameOf(u), onClick: () => bump(u, 1) }, '+')));
+  });
+  const next = holes[i + 1];
+  return [header(courseName(r.courseId), 'Hole ' + hole.n + (hole.par ? ' · Par ' + hole.par : ''), true), h('main', null,
+    strip,
+    groups.length > 1 ? h('div', { class: 'pills' }, groups.map((g, k) => h('button', { class: 'pill' + (k === gi ? ' on' : ''), 'aria-pressed': k === gi ? 'true' : 'false', onClick: () => { S.params = { id: r.id, g: k }; render(true); } }, fmtTime(g.time) + (k === own ? ' (yours)' : '')))) : null,
+    h('div', { class: 'list' }, rows),
+    slow ? h('div', { class: 'notice', role: 'status' }, 'Weak signal. Your scores are safe on this phone and will send when it comes back.') : null,
+    next ? h('button', { class: 'btn', onClick: () => to(next.n) }, 'Hole ' + next.n + ' ›') : null,
+    h('button', { class: next ? 'btn ghost' : 'btn', onClick: () => go('live', { id: r.id }) }, 'See the leaderboard'),
+    h('div', { class: 'muted small' }, 'Tap + or − to start at ' + (hole.par ? 'par' : '4') + '. One person can keep score for the foursome. Leave a golfer blank if they picked up. The whole group can see these scores.'),
+    holeMapsButton(r.courseId, st.inRound ? r.id : null, 'Hole maps', 'linkbtn'),
+    h('button', { class: 'linkbtn', onClick: () => go('scores', { id: r.id }) }, 'Only have the 18-hole total? Enter that instead'))];
+}
+
+// ---------- Leaderboard ----------
+// The group's usual bet is best ball, foursome against foursome, so that comes first. Each golfer's own
+// standing follows.
+function cardsIn(r, uids) {
+  return uids.map((u) => { const hv = parseFloat(hcpRaw(u)); return { u, holes: holesOf(r.id, u), hcp: S.cards[r.id]?.[u]?.hcp ?? (isNaN(hv) ? null : hv) }; })
+    .filter((p) => Object.keys(p.holes).length);
+}
+// The approved foursomes, when there are at least two to compare.
+function teamsIn(r, st) {
+  const groups = foursomesSet(r) ? currentGroups(r, st).filter((g) => g.players.length) : [];
+  return groups.length > 1 ? groups.map((g, id) => ({ id, time: g.time, uids: g.players, players: cardsIn(r, g.players) })) : [];
+}
+const posText = (x) => (x.tied ? 'T' : '') + x.pos;
+const ordinal = (n) => n + (n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+const thruText = (x, holes) => (x.thru === holes.length ? 'Finished' : 'Thru ' + x.thru);
+const scoreText = (x) => (x.toPar != null ? toParText(x.toPar) : x.score);
+const firsts = (uids) => uids.map(firstOf).join(', ');
+// "2nd, 1 behind the 8:20 am group", "tied for the lead", "leading by 2".
+function standing(rows, mine, nameRow) {
+  const ahead = rows.filter((x) => x.pos === 1);
+  const place = mine.tied ? 'tied for ' + (mine.pos === 1 ? 'the lead' : ordinal(mine.pos)) : mine.pos === 1 ? 'leading' : ordinal(mine.pos);
+  if (rows.some((x) => x.toPar == null)) return place;
+  if (mine.pos > 1) return place + ', ' + (mine.toPar - ahead[0].toPar) + ' behind ' + (ahead.length === 1 ? nameRow(ahead[0]) : 'the leaders');
+  return mine.tied ? place : place + ' by ' + (rows[1].toPar - mine.toPar);
+}
+// One line of the leaderboard; tap it to open the card. Opened lines stay open when scores come in.
+function boardRow(key, x, holes, mine, pic, title, sub, card) {
+  return h('details', { class: 'lbrow' + (mine ? ' me' : ''), open: S.rosterOpen[key] || null, onToggle: (e) => { S.rosterOpen[key] = e.target.open; } },
+    h('summary', null, h('b', { class: 'pos' }, posText(x)), pic,
+      h('div', { class: 'grow' }, h('div', { style: 'font-weight:' + (mine ? 700 : 600) }, title), h('div', { class: 'muted small' }, sub)),
+      h('div', { class: 'lbscore' }, h('b', null, scoreText(x)), x.toPar != null ? h('span', { class: 'muted small' }, x.score) : null)),
+    card);
+}
+export function screenLive() {
+  const info = roundForScores(S.params.id);
+  if (!info) return [header('Leaderboard', 'Not found', true), h('main', null, h('div', { class: 'card' }, 'This round was removed.'))];
+  const { r, st } = info, uid = S.user.uid;
+  watchCards(r.id);
+  const head = header(courseName(r.courseId) + ' · ' + fmtDay(r.date), 'Leaderboard', true);
+  if (!S.cards[r.id]) return [head, h('main', null, h('div', { class: 'center' }, 'Loading…'))];
+  const enter = canScore(r) && (st.inRound || isOrganizer()) ? h('button', { class: 'btn', onClick: () => go('card', { id: r.id }) }, 'Enter scores') : null;
+  const players = cardsIn(r, st.playing);
+  if (!players.length) return [head, h('main', null,
+    h('div', { class: 'card' }, h('div', { class: 'title' }, 'No scores yet'), h('div', { class: 'muted' }, 'Standings show up here as soon as someone enters a hole.')), enter)];
+  const net = S.params.view === 'net', holes = holesFor(r.courseId);
+  const ranked = strokesByHole(0, holes) !== null; // are the course's hole handicaps on file?
+  const teams = teamsIn(r, st), teamRows = bestBall(teams, holes, net);
+  const rows = leaderboard(players, holes, net);
+  const groupName = (x) => 'the ' + fmtTime(teams[x.id].time) + ' group';
+  const myTeam = teamRows.find((x) => teams[x.id].uids.includes(uid)), me = rows.find((x) => x.u === uid);
+  const teamLine = myTeam && teamRows.length > 1 ? 'Your foursome is ' + standing(teamRows, myTeam, groupName) : null;
+  const ownLine = me && rows.length > 1 ? "you're " + standing(rows, me, (x) => firstOf(x.u)) : null;
+  const pick = (val, label, on) => h('button', { class: 'pill' + (on ? ' on' : ''), 'aria-pressed': on ? 'true' : 'false', onClick: () => { S.params = { ...S.params, view: val }; render(true); } }, label);
+  const missing = st.playing.filter((u) => !players.some((p) => p.u === u));
+  const noHcp = net ? players.filter((p) => p.hcp == null).map((p) => p.u) : [];
+  return [head, h('main', null,
+    teamLine || ownLine ? h('div', { class: 'status', role: 'status' },
+      h('div', { class: 'big' }, teamLine || ownLine[0].toUpperCase() + ownLine.slice(1)),
+      teamLine && ownLine ? h('div', null, 'On your own, ' + ownLine + '.') : null) : null,
+    h('div', { class: 'pills' }, pick('gross', 'No handicaps', !net), pick('net', 'With handicaps', net)),
+    teams.length ? [h('h2', null, 'Foursomes', infoBtn('leaderboard')),
+      h('div', { class: 'muted small', style: 'margin:-4px 2px 0' }, 'Best ball: the lowest score in the group counts on each hole' + (net && ranked ? ', after handicap strokes.' : '.')),
+      h('div', { class: 'list' }, teamRows.map((x) => {
+        const t = teams[x.id];
+        return boardRow('team:' + t.time, x, holes, x === myTeam, null, firsts(t.uids), fmtTime(t.time) + ' · ' + thruText(x, holes), teamCard(x, holes));
+      }), teams.filter((t) => !teamRows.some((x) => x.id === t.id)).map((t) => h('div', { class: 'row muted' }, firsts(t.uids) + ': no scores yet')))]
+      : foursomesSet(r) ? null : h('div', { class: 'muted small' }, 'Foursome standings show here once the organizer approves the foursomes.'),
+    enter,
+    h('h2', null, 'Golfers'),
+    h('div', { class: 'list' }, rows.map((x) => boardRow('live:' + x.u, x, holes, x.u === uid, avatar(x.u),
+      [nameOf(x.u), isGuest(x.u) ? h('span', { class: 'muted small' }, ' (guest)') : null], thruText(x, holes), golferCard(players.find((p) => p.u === x.u), holes, net)))),
+    missing.length ? h('div', { class: 'muted small' }, 'No scores yet: ' + firsts(missing) + '.') : null,
+    net && !ranked ? h('div', { class: 'muted small' }, "This course's hole handicaps aren't on file, so best ball uses gross scores, and golfers' strokes are spread evenly over the round.") : null,
+    net ? h('div', { class: 'muted small' }, "This takes off strokes using the handicap on each golfer's profile, rounded." + (noHcp.length ? ' No handicap, so no strokes: ' + firsts(noHcp) + '.' : '')) : null)];
+}
+const grid = (holes, cell) => h('div', { class: 'lbgrid' }, holes.map((x) => { const [v, mark, say] = cell(x); return h('div', { role: 'img', 'aria-label': 'Hole ' + x.n + ': ' + (say || 'no score') }, h('span', { class: 'muted' }, x.n), h('b', null, v ?? '–'), h('i', null, mark)); }));
+const nines = (holes, at) => { const sum = (from, to) => holes.filter((x) => x.n >= from && x.n <= to).reduce((t, x) => t + (at(x.n) || 0), 0);
+  return (holes.length === 18 ? 'Front ' + (sum(1, 9) || '–') + ' · Back ' + (sum(10, 18) || '–') + ' · ' : '') + 'Total ' + sum(1, 18); };
+// A golfer's gross scores. A dot marks a hole where they get a stroke.
+function golferCard(p, holes, net) {
+  const by = net ? strokesByHole(p.hcp, holes) : null, total = net ? strokesFor(p.hcp, holes) : 0;
+  return h('div', { class: 'lbcard' },
+    grid(holes, (x) => { const v = p.holes[x.n], s = by?.[x.n] || 0; return [v, s > 0 ? '•'.repeat(s) : s < 0 ? '+' : '', (v || 'no score') + (s ? ', ' + (s > 0 ? 'gets ' + s : 'gives back ' + -s) : '')]; }),
+    h('div', { class: 'muted small' }, nines(holes, (n) => p.holes[n]) + ' gross' + (total ? ' · ' + (total > 0 ? 'gets ' + total : 'gives back ' + -total) + (Math.abs(total) === 1 ? ' stroke' : ' strokes') : '')));
+}
+// The score that counted on each hole, with the initial of whoever made it (= when golfers tied).
+function teamCard(x, holes) {
+  const used = {};
+  for (const b of Object.values(x.best)) if (b.by.length === 1) used[b.by[0]] = (used[b.by[0]] || 0) + 1;
+  const top = Object.entries(used).sort((a, b) => b[1] - a[1]);
+  return h('div', { class: 'lbcard' },
+    grid(holes, (q) => { const b = x.best[q.n]; return b ? [b.v, b.by.length > 1 ? '=' : firstOf(b.by[0]).slice(0, 3), b.v + ' by ' + b.by.map(firstOf).join(' and ')] : [null, '', '']; }),
+    h('div', { class: 'muted small' }, nines(holes, (n) => x.best[n]?.v)),
+    top.length ? h('div', { class: 'muted small' }, 'Best ball alone: ' + top.map(([u, n]) => firstOf(u) + ' ' + n).join(', ') + '. The rest were ties (=).') : null);
+}
+
+// The top of the leaderboard on the round page, once someone has a score in: foursomes when they're set.
+export function livePeek(r, st) {
+  if (r.date !== todayStr()) return null;
+  const players = cardsIn(r, st.playing);
+  if (!players.length) return null;
+  const holes = holesFor(r.courseId), uid = S.user.uid, teams = teamsIn(r, st);
+  const rows = teams.length ? bestBall(teams, holes, false) : leaderboard(players, holes, false);
+  const isMine = (x) => (teams.length ? teams[x.id].uids.includes(uid) : x.u === uid);
+  const top = rows.slice(0, 3), mine = rows.find(isMine);
+  if (mine && !top.includes(mine)) top.push(mine);
+  return [h('h2', null, 'Leaderboard'), h('button', { class: 'list peek', onClick: () => go('live', { id: r.id }) },
+    top.map((x) => h('div', { class: 'row' }, h('b', { class: 'pos' }, posText(x)),
+      h('span', { class: 'grow', style: isMine(x) ? 'font-weight:700' : '' }, teams.length ? firsts(teams[x.id].uids) : nameOf(x.u)),
+      h('span', { class: 'muted small', style: 'white-space:nowrap' }, thruText(x, holes)), h('b', { class: 'num' }, scoreText(x)))),
+    h('div', { class: 'row more' }, teams.length ? 'Best ball · See everyone' : 'See everyone'))];
+}

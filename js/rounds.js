@@ -16,6 +16,7 @@ import { infoBtn } from './help.js';
 import { jokeCard } from './jokes.js';
 import { copyPairings, currentGroups, foursomesSet, myGroup, pairingsSection, roundStep, stepTrack, textPlayers } from './pairings.js';
 import { canScore } from './scores.js';
+import { livePeek } from './live.js';
 import { pushKey, turnOnAlerts } from './profile.js';
 import { holeMapsButton } from './holes.js';
 
@@ -230,7 +231,7 @@ export function screenRound() {
         : h('div', null, org ? 'Your tee time shows here once you approve the foursomes.' : 'Your tee time and foursome show here once the organizer sets them' + (closed ? '.' : ', after sign-ups close.')),
       noteLine,
       h('div', { class: 'btns' }, today ? [dirBtn, holeMapsButton(r.courseId, scoring ? r.id : null, 'Hole maps', 'smallbtn')] : [calendarButton(r, st), guestBtn]),
-      scoring ? h('button', { class: 'btn', onClick: () => go('scores', { id: r.id }) }, 'Enter my score') : null);
+      scoring ? h('button', { class: 'btn', onClick: () => go('card', { id: r.id }) }, 'Enter scores') : null);
   } else if (st.onWait) {
     status = h('div', { class: 'status wait', role: 'status' },
       h('div', { class: 'big' }, h('span', { class: 'sicon' }, svgIcon('M12 7v5l3 2M12 21a9 9 0 100-18 9 9 0 000 18z')), "You're #" + (st.waiting.indexOf(uid) + 1) + ' on the waitlist'),
@@ -297,7 +298,8 @@ export function screenRound() {
     status,
     nudge,
     closedNote,
-    // Same order for everyone, every time: you, weather, organizer steps, foursomes, who's coming, details.
+    livePeek(r, st),
+    // Same order for everyone, every time: you, leaderboard, weather, organizer steps, foursomes, who's coming, details.
     weatherCard(r, myTime(r, st) || (r.teeTimes || [])[0] || '08:00'),
     org ? organizerSteps(r, st, closed) : null,
     // Foursomes come first once they matter to you: approved and you're in, or you're organizing past sign-ups.
@@ -311,7 +313,7 @@ export function screenRound() {
         c ? h('button', { class: 'smallbtn', onClick: () => go('course', { id: c.id }) }, 'Directions') : null,
         today ? null : holeMapsButton(r.courseId, null, 'Hole maps', 'smallbtn'),
         st.inRound ? null : calendarButton(r, st))),
-    org && canScore(r) && st.playing.length ? h('button', { class: 'btn', onClick: () => go('scores', { id: r.id }) }, 'Enter scores') : null,
+    org && canScore(r) && st.playing.length && !st.inRound ? h('button', { class: 'btn', onClick: () => go('card', { id: r.id }) }, 'Enter scores') : null,
     // Less common actions sit together at the bottom, quietest last.
     h('div', { class: 'btns', style: 'margin-top:6px' },
       leaveBtn),
@@ -391,7 +393,7 @@ function roundMenu(r, st) {
       if (!confirm('Delete this round and all its sign-ups? This cannot be undone.')) return;
       await safely(async () => {
         const b = writeBatch(db);
-        for (const sub of ['signups', 'maybes', 'outs', 'scores']) (await getDocs(collection(db, 'rounds', r.id, sub))).forEach((d) => b.delete(d.ref));
+        for (const sub of ['signups', 'maybes', 'outs', 'scores', 'cards']) (await getDocs(collection(db, 'rounds', r.id, sub))).forEach((d) => b.delete(d.ref));
         b.delete(doc(db, 'rounds', r.id)); await b.commit();
         tab('rounds');
       }, 'Round deleted.');

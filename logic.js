@@ -210,3 +210,76 @@ export function partnerPairsFor(playing, guestHost, partnerOf) {
   for (const u of playing) for (const p of [].concat(partnerOf(u) || [])) if (p && p !== u && inRound.has(p)) pairs.push([u, p]);
   return pairs;
 }
+
+// ---------- Live leaderboard ----------
+// holes is [{ n, par, hcp }]: par and hcp (the hole's handicap rank, 1 = hardest) can be null when nobody
+// has them on file. A golfer's card is { hole number: strokes }.
+
+// The handicap strokes a golfer gets on each hole: one on each of the hardest holes, two when their
+// handicap is over 18, and so on. A plus handicap gives strokes back on the easiest holes.
+// null when the course's hole rankings aren't on file.
+export function strokesByHole(handicap, holes) {
+  if (!holes.length || holes.some((x) => !x.hcp) || new Set(holes.map((x) => x.hcp)).size !== holes.length) return null;
+  const total = strokesFor(handicap, holes), n = holes.length;
+  const ranked = holes.slice().sort((a, b) => a.hcp - b.hcp);
+  const out = {};
+  ranked.forEach((x, i) => {
+    out[x.n] = total >= 0 ? Math.floor(total / n) + (i < total % n ? 1 : 0)
+      : -(Math.floor(-total / n) + (n - 1 - i < -total % n ? 1 : 0));
+  });
+  return out;
+}
+// Strokes for the whole round: the handicap rounded (half of it for nine holes). No handicap, no strokes.
+export function strokesFor(handicap, holes) {
+  const v = parseFloat(handicap);
+  return isNaN(v) ? 0 : Math.round(v * holes.length / 18) || 0;
+}
+
+// Standings, best first. players is [{ u, holes, hcp }]. Golfers have played different numbers of holes
+// mid-round, so they're ranked against par for the holes they've played, like on TV.
+// Each row: { u, thru, gross, score (gross or net), toPar (null without pars), pos, tied }.
+export function leaderboard(players, holes, net) {
+  return rank(players.map(({ u, holes: card, hcp }) => {
+    const played = holes.filter((x) => card[x.n]);
+    const gross = played.reduce((t, x) => t + card[x.n], 0);
+    let strokes = 0;
+    if (net) {
+      const by = strokesByHole(hcp, holes);
+      // Without hole rankings, spread the strokes evenly over the round.
+      strokes = by ? played.reduce((t, x) => t + by[x.n], 0) : Math.round(strokesFor(hcp, holes) * played.length / holes.length);
+    }
+    return { u, thru: played.length, gross, score: gross - strokes, toPar: versusPar(gross - strokes, played) };
+  }));
+}
+const versusPar = (score, played) => (played.every((x) => x.par) ? score - played.reduce((t, x) => t + x.par, 0) : null);
+function rank(all) {
+  const rows = all.filter((x) => x.thru);
+  const pars = rows.every((x) => x.toPar != null);
+  const key = (x) => (pars ? x.toPar : x.score / x.thru);
+  rows.sort((a, b) => key(a) - key(b) || b.thru - a.thru);
+  rows.forEach((x) => {
+    x.pos = 1 + rows.filter((y) => key(y) < key(x)).length;
+    x.tied = rows.some((y) => y !== x && key(y) === key(x));
+  });
+  return rows;
+}
+
+// Best ball, foursome against foursome: a team's score on a hole is the lowest score anyone in it made.
+// A golfer who picked up just has no score on that hole. teams is [{ id, players: [{ u, holes, hcp }] }].
+// Net needs the course's hole rankings; without them this uses gross scores.
+// Rows are like leaderboard()'s, plus id and best: { hole number: { v: score, by: [who made it] } }.
+export function bestBall(teams, holes, net) {
+  return rank(teams.map(({ id, players }) => {
+    const strokes = players.map((p) => (net ? strokesByHole(p.hcp, holes) : null));
+    const best = {};
+    for (const x of holes) {
+      const sc = players.map((p, i) => ({ u: p.u, v: p.holes[x.n] ? p.holes[x.n] - (strokes[i]?.[x.n] || 0) : null })).filter((q) => q.v != null);
+      if (!sc.length) continue;
+      const v = Math.min(...sc.map((q) => q.v));
+      best[x.n] = { v, by: sc.filter((q) => q.v === v).map((q) => q.u) };
+    }
+    const played = holes.filter((x) => best[x.n]);
+    const score = played.reduce((t, x) => t + best[x.n].v, 0);
+    return { id, best, thru: played.length, score, toPar: versusPar(score, played) };
+  }));
+}
