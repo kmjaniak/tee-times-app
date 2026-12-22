@@ -6,12 +6,12 @@ import {
   db, digits, firstOf, fmtDay, fmtTime, h, hcpRaw, isIOS, isOrganizer, me, S, safely, sheet, svgIcon, TEE_COLOR, teeOf, TEES, toast
 } from './core.js';
 import { roundState } from './data.js';
-import { courseHandicap } from '../logic.js';
+import { courseHandicap, strokesByHole } from '../logic.js';
 import { back, go, header, navBar, render, tab } from './render.js';
 import { infoIcon } from './help.js';
 import { newCode } from './invites.js';
 import { myTime } from './rounds.js';
-import { findHoleMaps, holeMapsButton } from './holes.js';
+import { courseWords, findHoleMaps, holeMapsButton } from './holes.js';
 
 // ---------- Course details from OpenGolfAPI ----------
 // OpenGolfAPI is a free, open database of US golf courses (OpenStreetMap data, ODbL license), no key
@@ -19,7 +19,7 @@ import { findHoleMaps, holeMapsButton } from './holes.js';
 // tees (rating, slope, yardage), par, hole-by-hole scorecard and a few facts on the course.
 const OG = 'https://api.opengolfapi.org';
 const OG_CREDIT = 'Course data © OpenStreetMap contributors (ODbL) via OpenGolfAPI';
-const ogSearch = async (q) => (await (await fetch(OG + '/v1/courses/search?q=' + encodeURIComponent(q))).json()).courses || [];
+const ogSearch = async (q, near) => (await (await fetch(OG + '/v1/courses/search?q=' + encodeURIComponent(q) + (near ? '&lat=' + near.lat + '&lng=' + near.lng : ''))).json()).courses || [];
 // Keep just what the app shows, without empty values.
 function ogTrim(d) {
   const num = (v) => (typeof v === 'number' && isFinite(v) ? v : null);
@@ -35,6 +35,21 @@ async function ogDetail(id) {
   const d = await (await fetch(OG + '/api/v1/courses/' + encodeURIComponent(id))).json();
   return { og: ogTrim(d), lat: d.lat ?? null, lng: d.lng ?? null, phone: d.phone || '', website: d.website || '', city: d.city || '', state: d.state || '' };
 }
+// The database has some half-filled courses: missing holes, or every hole down as par 4. Those cards are worse
+// than none, so the app only uses one that covers 9, 18 or 27 holes with a believable mix of pars.
+const fullCard = (og) => { const x = og?.scorecard || []; return x.length > 0 && x.length % 9 === 0 && x.every((q) => q.par) && new Set(x.map((q) => q.par)).size > 1; };
+export const scorecardOf = (c) => (fullCard(c?.og) ? c.og.scorecard : []);
+const kmApart = (a, b) => Math.hypot((a.lat - b.lat) * 111, (a.lng - b.lng) * 111 * Math.cos(a.lat * Math.PI / 180));
+// Some courses are listed twice, once half-filled. When this entry has no usable scorecard, look for the other one:
+// within 3 km, with the same words in its name.
+async function fullerEntry(det) {
+  const words = courseWords(det.og.name);
+  if (fullCard(det.og) || det.lat == null || !words.length) return det;
+  const list = (await ogSearch(words.join(' '), det)).filter((x) => x.id !== det.og.id && kmApart(det, { lat: x.latitude, lng: x.longitude }) < 3
+    && words.every((w) => courseWords(x.course_name || x.name).includes(w)));
+  for (const x of list.slice(0, 3)) { const other = await ogDetail(x.id); if (fullCard(other.og)) return other; }
+  return det;
+}
 // The lookup box on the course form. onPick gets the saved details.
 function ogLookup(nameInput, onPick) {
   const box = h('div', { style: 'display:flex;flex-direction:column;gap:8px' });
@@ -47,7 +62,7 @@ function ogLookup(nameInput, onPick) {
       const list = await ogSearch(q);
       results.replaceChildren(...(list.length ? list.slice(0, 6).map((x) => h('button', { type: 'button', class: 'row hubrow', onClick: async () => {
         results.hidden = true;
-        try { const det = await ogDetail(x.id); onPick(det); }
+        try { const det = await fullerEntry(await ogDetail(x.id)); onPick(det); }
         catch (e) { console.error(e); toast("Couldn't get that course's scorecard. Try again later."); }
       } }, h('div', { class: 'grow' }, h('div', { style: 'font-weight:600' }, x.course_name || x.name), h('div', { class: 'muted small' }, [x.city, x.state].filter(Boolean).join(', ') + (x.par ? ' · par ' + x.par : ''))))) 
         : [h('div', { class: 'row muted small' }, 'No match in the open course database. Try a shorter name, like just "Baytowne".')]));
@@ -60,11 +75,17 @@ function ogLookup(nameInput, onPick) {
 }
 // Looks a course up in the course database by itself (organizers' phones, once per course) and saves the
 // match when it's clearly the same course: close to its map position, or the only result in its state.
+// A course saved with a half-filled scorecard is looked up again, and replaced if there's a full one.
 const ogTried = new Set();
 export async function autoMatchCourse(c) {
-  if (!c?.id || c.og || ogTried.has(c.id) || !isOrganizer() || !c.name) return;
+  if (!c?.id || fullCard(c.og) || ogTried.has(c.id) || !isOrganizer() || !c.name) return;
   ogTried.add(c.id);
   try {
+    if (c.og) {
+      const det = await fullerEntry(await ogDetail(c.og.id));
+      if (fullCard(det.og)) await updateDoc(doc(db, 'courses', c.id), { og: det.og });
+      return;
+    }
     const list = await ogSearch(c.name.replace(/\b(golf|country|club|course|resort|cc|the)\b/gi, ' ').replace(/\s+/g, ' ').trim() || c.name);
     const st = ((c.address || '').match(/\b([A-Z]{2})\b(?:\s+\d{5})?\s*$/) || [])[1];
     const km = (x) => c.lat == null ? Infinity : Math.hypot((x.latitude - c.lat) * 111, (x.longitude - c.lng) * 111 * Math.cos(c.lat * Math.PI / 180));
@@ -72,7 +93,7 @@ export async function autoMatchCourse(c) {
     const inState = st ? list.filter((x) => x.state === st) : [];
     const pick = near[0] || (inState.length === 1 ? inState[0] : null) || (list.length === 1 && !st ? list[0] : null);
     if (!pick) return;
-    const det = await ogDetail(pick.id);
+    const det = await fullerEntry(await ogDetail(pick.id));
     const upd = { og: det.og };
     if (c.lat == null && det.lat != null) Object.assign(upd, { lat: det.lat, lng: det.lng });
     await updateDoc(doc(db, 'courses', c.id), upd);
@@ -90,7 +111,7 @@ export function teeFor(c, uid) {
 }
 // The strokes a golfer gets at a course from the tees they play there (their course handicap).
 // handicap is the one they had for the round; null when they have none.
-const parFor = (c, t) => { const pars = (c?.og?.scorecard || []).map((x) => x.par); return t?.par || c?.og?.par || (pars.length && pars.every(Boolean) ? pars.reduce((a, b) => a + b, 0) : null); };
+const parFor = (c, t) => { const pars = scorecardOf(c).map((x) => x.par); return t?.par || c?.og?.par || (pars.length && pars.every(Boolean) ? pars.reduce((a, b) => a + b, 0) : null); };
 export function strokesAt(c, uid, handicap, count, share) {
   const t = teeFor(c, uid);
   return courseHandicap(handicap, t, parFor(c, t), count, share);
@@ -146,10 +167,12 @@ function courseFacts(c) {
   if (!og) return null;
   const facts = [og.holes && og.holes + ' holes', og.par && 'par ' + og.par, og.yardage && yds(og.yardage) + ' yards', og.type, og.architect && 'designed by ' + og.architect, og.yearBuilt && 'built ' + og.yearBuilt].filter(Boolean);
   const tees = og.tees.filter((t) => t.yardage || t.rating);
-  const holes = og.scorecard.filter((x) => x.par);
+  const holes = scorecardOf(c);
   const colors = [...new Set(holes.flatMap((x) => Object.keys(x.yards)))];
   const my = teeFor(c, S.user.uid), mine = my ? teeColorKey(my) : '';
   const col = colors.includes(mine) ? mine : colors[0];
+  const ranked = holes.length > 0 && holes.every((x) => x.hcp), n = strokesAt(c, S.user.uid, hcpRaw(S.user.uid));
+  const by = ranked && my && n != null ? strokesByHole(n, holes) : null;
   return [
     facts.length ? h('div', { class: 'card' }, h('div', null, facts.join(' · ')),
       og.facilities.length ? h('div', { class: 'muted small' }, 'Has: ' + og.facilities.join(', ')) : null) : null,
@@ -157,9 +180,13 @@ function courseFacts(c) {
       h('span', { class: 'dot', style: 'background:' + teeDot(t) }),
       h('span', { class: 'grow', style: t === my ? 'font-weight:700' : '' }, teeName(t)),
       h('span', { class: 'muted small' }, yds(t.yardage) + ' yds' + (t.rating ? ' · ' + t.rating.toFixed(1) + ' / ' + (t.slope ?? '–') : '')))))] : null,
-    holes.length ? h('details', { class: 'everyone' }, h('summary', null, 'Scorecard' + (col ? ' (' + col + ' tees)' : '')),
-      h('div', { class: 'list' }, holes.map((x) => h('div', { class: 'row', style: 'min-height:40px;padding:8px 14px' },
-        h('b', { style: 'width:28px' }, x.n), h('span', { class: 'grow' }, 'Par ' + x.par + (x.hcp ? ' · hcp ' + x.hcp : '')), h('span', { class: 'muted small' }, col && x.yards[col] ? x.yards[col] + ' yds' : ''))))) : null,
+    holes.length ? h('details', { class: 'everyone', open: S.rosterOpen['card:' + c.id] || null, onToggle: (e) => { S.rosterOpen['card:' + c.id] = e.target.open; } }, h('summary', null, ranked ? 'Scorecard and hole rankings' : 'Scorecard'),
+      h('table', { class: 'scard' },
+        h('thead', null, h('tr', null, ['Hole', 'Par', col ? 'Yards' : null, ranked ? 'Ranking' : null].filter(Boolean).map((x) => h('th', { scope: 'col' }, x)))),
+        h('tbody', null, holes.map((x) => h('tr', null, h('th', { scope: 'row' }, x.n), h('td', null, x.par), col ? h('td', null, x.yards[col] || '–') : null,
+          ranked ? h('td', { 'aria-label': 'Ranking ' + x.hcp + (by?.[x.n] > 0 ? ', you get ' + by[x.n] : '') }, x.hcp, h('span', { class: 'sdot' }, by?.[x.n] > 0 ? '•'.repeat(by[x.n]) : '')) : null)))),
+      h('div', { class: 'muted small', style: 'margin-top:8px' }, [col ? 'Yards are from the ' + (col === mine ? teeName(my) : col) + ' tees.' : null, ranked ? 'Ranking 1 is the hardest hole.' : null, by && n > 0 ? 'Each dot is a stroke you get.' : null].filter(Boolean).join(' ')))
+      : h('div', { class: 'muted small' }, "This course's hole-by-hole scorecard isn't on file."),
     h('div', { class: 'muted small' }, OG_CREDIT + '. Community data, so it may be incomplete.')];
 }
 
@@ -178,7 +205,7 @@ export function screenCourse() {
   if (!c) return [header('Course', 'Not found', true), h('main', null)];
   const mapUrl = (isIOS() ? 'https://maps.apple.com/?q=' : 'https://www.google.com/maps/search/?api=1&query=') + encodeURIComponent(c.address || c.name);
   const site = c.website && /^https?:\/\//i.test(c.website) ? c.website : (c.website ? 'https://' + c.website : '');
-  if (!c.og) setTimeout(() => autoMatchCourse(c), 0);
+  if (!fullCard(c.og)) setTimeout(() => autoMatchCourse(c), 0);
   return [header('Course', c.name, true), h('main', null,
     h('div', { class: 'card' },
       c.address ? h('div', null, c.address) : null,
@@ -220,7 +247,7 @@ export function screenEditCourse() {
   let og = c?.og || null;
   const ogNote = h('div', { class: 'muted small' });
   const drawOg = () => {
-    ogNote.textContent = og ? 'Scorecard and tees saved from the open course database: ' + og.name + (og.tees.length ? ' (' + og.tees.length + ' tees)' : '') + '.' : '';
+    ogNote.textContent = og ? (fullCard(og) ? 'Scorecard and tees' : 'Tees') + ' saved from the open course database: ' + og.name + (og.tees.length ? ' (' + og.tees.length + ' tees)' : '') + '.' : '';
   };
   const err = h('div', { class: 'err' });
   drawOg();
@@ -234,7 +261,7 @@ export function screenEditCourse() {
         if (!address.value && det.city) address.value = [det.city, det.state].filter(Boolean).join(', ');
         if (geo.lat == null && det.lat != null) Object.assign(geo, { lat: det.lat, lng: det.lng, address: address.value });
         drawOg();
-        toast('Got the scorecard' + (og.tees.length ? ' and ' + og.tees.length + ' tees' : '') + '. Tap Save course to keep it.');
+        toast((fullCard(og) ? 'Got the scorecard' + (og.tees.length ? ' and ' + og.tees.length + ' tees' : '') : 'Got the course, but its hole-by-hole scorecard isn\'t in the database') + '. Tap Save course to keep it.');
       }),
       ogNote,
 

@@ -28,7 +28,7 @@ async function overpass(q) {
 }
 // Words that say nothing about which course it is.
 const COURSE_FILLER = new Set(['golf', 'club', 'course', 'country', 'the', 'cc', 'gc', 'resort', 'and', 'at', 'of', 'g']);
-const courseWords = (s) => (s || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w && !COURSE_FILLER.has(w));
+export const courseWords = (s) => (s || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w && !COURSE_FILLER.has(w));
 const wordMatch = (a, b) => { const B = new Set(courseWords(b)); return courseWords(a).filter((w) => B.has(w)).length; };
 // Find the course's outline in OpenStreetMap: first by name and town, then by what's near its position.
 async function findCourseOutline(c) {

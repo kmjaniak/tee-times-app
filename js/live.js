@@ -10,7 +10,7 @@ import { go, header, render } from './render.js';
 import { canScore, roundForScores } from './scores.js';
 import { currentGroups, foursomesSet } from './pairings.js';
 import { hasMap, holeMapsButton, keepMyHoles } from './holes.js';
-import { strokesAt, strokesInfo, strokesText } from './courses.js';
+import { scorecardOf, strokesAt, strokesInfo, strokesText } from './courses.js';
 import { infoBtn } from './help.js';
 
 // ---------- Scorecards ----------
@@ -127,7 +127,7 @@ async function saveCard(r, uid, sent) {
 
 // The course's holes with par and handicap rank, from its scorecard, else its hole maps, else just numbers.
 export function holesFor(courseId) {
-  const card = S.courses[courseId]?.og?.scorecard || [];
+  const card = scorecardOf(S.courses[courseId]);
   const map = hasMap(courseId) ? S.maps[courseId].holes : [];
   const nine = S.courses[courseId]?.og?.holes === 9 || (!S.courses[courseId]?.og?.holes && card.length === 9);
   return Array.from({ length: nine ? 9 : 18 }, (_, i) => {
