@@ -9,7 +9,7 @@ A golf group app: who's playing, where, and with whom. Plain JavaScript with no 
 - **Hole maps**: satellite photos of each hole from Mapbox, rotated so the tee is at the bottom, with yards to the front, middle and back of the green from where you stand, and how much the hole plays uphill or downhill. Without a Mapbox token the app draws the hole instead.
 - **Scores**: enter a gross score, or score hole by hole for your whole foursome. "Picked up" puts down net double bogey so the round still counts. Golfers pick which of a course's tees they play, for handicap estimates. Scores are saved on the phone until there's signal.
 - **Live leaderboard**: on round day everyone sees best ball (foursome against foursome) and individual standings, with or without handicaps (course handicaps from each golfer's tees, given on the hardest holes; best ball uses 75% of them or all, as the organizer sets), update as holes are entered. Each golfer can keep private notes on any hole and see their past scores on it.
-- **Group**: a tab where everyone sees the roster. Organizers can see who has opened the app, add golfers without inviting them, sign people up for rounds, and send invites by link, so phone numbers and emails never need to be shared. They can also add guests and set the group photo.
+- **Group**: a tab where everyone sees the roster. Organizers can see who has opened the app, add golfers without inviting them, sign people up for rounds, and send invites by link, so phone numbers and emails never need to be shared. The ••• button there has the group name and photo, organizers, feedback and settings. Standings are on this tab too.
 - **Alerts**: optional phone alerts when you come off the waitlist, foursomes are set, a new round is posted, or the evening before you play.
 - **Dad joke of the day**: on the home screen, the same joke for everyone each day. Tap for the punchline, or for another one. There are 365, so none repeats within a year. Add your own in `js/joke-list.js`.
 - **Help and feedback**: a help page in the app, and a feedback form that files a GitHub issue without the sender's name.
@@ -33,7 +33,7 @@ None of these need a paid account.
 - **Firebase**: sign-in and data.
 - **OpenStreetMap** (Nominatim and Overpass): course outlines and hole maps. Fetched once by an organizer and saved to Firestore.
 - **Open-Meteo**: weather forecasts and elevation for uphill/downhill.
-- **Mapbox**: satellite photos. An organizer pastes a public token (it starts with `pk.`) in Organizer tools > Settings. The token is stored in Firestore, not in this repo.
+- **Mapbox**: satellite photos. An organizer pastes a public token (it starts with `pk.`) under Group > ••• > Settings. The token is stored in Firestore, not in this repo.
 
 ## Deploying
 

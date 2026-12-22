@@ -9,6 +9,7 @@ import {
 } from './core.js';
 import { confirmOrganizerCard } from './data.js';
 import { back, go, header, navBar, tab } from './render.js';
+import { estimateLine } from './scores.js';
 
 // ---------- Profile ----------
 export function screenProfile(firstTime) {
@@ -68,6 +69,7 @@ export function screenProfile(firstTime) {
       h('label', null, 'Mobile number', phone),
       h('div', { class: 'muted small', style: 'margin-top:-2px' }, 'Organizers use this to text the foursomes.'),
       h('label', null, 'Handicap', hcp),
+      firstTime ? null : estimateLine((v) => { hcp.value = v.toFixed(1); }),
       h('div', { style: 'font-size:14px;font-weight:600' }, 'Tees you usually play'), teeWrap,
       h('div', { class: 'muted small', style: 'margin-top:-4px' }, 'Courses name their tees differently. Each round shows which ones you have there, and you can change them.'),
       firstTime ? null : h('div', { style: 'font-size:14px;font-weight:600' }, 'Like to play with'),
@@ -76,25 +78,16 @@ export function screenProfile(firstTime) {
       err,
       h('button', { class: 'btn', onClick: save }, firstTime ? 'Save and continue' : 'Save profile')),
     firstTime ? null : alertsCard(),
-    firstTime ? null : h('button', { class: 'btn ghost', onClick: () => go('help') }, 'How it works'),
+    firstTime ? null : h('button', { class: 'btn ghost', onClick: () => go('help') }, 'Help'),
     firstTime ? null : h('button', { class: 'btn ghost', onClick: () => go('feedback') }, 'Send feedback or report a problem'),
     !firstTime && !isStandalone() ? h('button', { class: 'btn ghost', onClick: () => go('install') }, 'Add this app to your Home Screen') : null,
-    !firstTime && isOrganizer() ? h('button', { class: 'btn ghost', onClick: () => go('organizers') }, 'Organizer tools') : null,
     !firstTime && listedOrganizer() && !isOrganizer() ? confirmOrganizerCard() : null,
     !firstTime ? h('div', { class: 'muted small', style: 'text-align:center' }, 'Signed in as ' + (S.user.email || '')) : null,
     h('button', { class: 'btn quiet', onClick: () => signOut(auth) }, 'Sign out')), firstTime ? null : navBar('profile')];
 }
 
-// Organizer tools: a short menu, and each part on its own page so nothing is buried.
-export const ORG_SECTIONS = [
-  ['requests', 'Join requests'],
-  ['feedback', 'Feedback'],
-  ['invites', 'Invite golfers'],
-  ['organizers', 'Organizers'],
-  ['settings', 'Group settings'],
-];
 // ---------- Feedback ----------
-// Anyone in the group can send an idea, a problem or anything else. Organizers read them in Organizer tools.
+// Anyone in the group can send an idea, a problem or anything else. Organizers read them from the Group tab's ••• menu.
 const FEEDBACK_KINDS = [['bug', 'Something is broken'], ['idea', 'An idea or request'], ['other', 'Something else']];
 export function screenFeedback() {
   let kind = 'bug';

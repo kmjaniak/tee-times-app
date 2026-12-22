@@ -28,7 +28,7 @@ async function overpass(q) {
 }
 // Words that say nothing about which course it is.
 const COURSE_FILLER = new Set(['golf', 'club', 'course', 'country', 'the', 'cc', 'gc', 'resort', 'and', 'at', 'of', 'g']);
-const courseWords = (s) => (s || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w && !COURSE_FILLER.has(w));
+export const courseWords = (s) => (s || '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\s+/).filter((w) => w && !COURSE_FILLER.has(w));
 const wordMatch = (a, b) => { const B = new Set(courseWords(b)); return courseWords(a).filter((w) => B.has(w)).length; };
 // Find the course's outline in OpenStreetMap: first by name and town, then by what's near its position.
 async function findCourseOutline(c) {
@@ -78,7 +78,7 @@ async function fetchHoleMap(c) {
 // Organizers: look the course up and save its hole maps. quiet = after saving a course, say nothing if none are found.
 export async function findHoleMaps(c, quiet) {
   if (!isOrganizer() || S.mapBusy[c.id]) return;
-  S.mapBusy[c.id] = true; if (!quiet) render(true);
+  S.mapBusy[c.id] = true;
   try {
     const got = await fetchHoleMap(c);
     if (!got) { if (!quiet) toast("No hole maps found for " + c.name + ". Nobody has mapped its holes in OpenStreetMap yet."); return; }

@@ -4,7 +4,7 @@ import { render } from './render.js';
 import { holeLength, svgEl } from './holes.js';
 
 // ---------- Satellite hole view ----------
-// With a Mapbox key (pasted by an organizer in Organizer tools, kept in the database), each hole is shown
+// With a Mapbox key (pasted by an organizer in the group's Settings, kept in the database), each hole is shown
 // on satellite photos, turned so the tee is at the bottom and the green at the top, with pinch zoom and drag.
 // Our OpenStreetMap hole data is drawn on top. With GPS on and you near the hole, it shows yards from where
 // you stand to the front, middle and back of the green. Elevation (free, from Open-Meteo) says if it plays uphill.
@@ -79,14 +79,14 @@ export function satMap(map, hole, key, courseId) {
   let loaded = 0, failed = 0, noted = false;
   const satNote = () => {
     if (noted || loaded) return; noted = true;
-    const note = h('div', { class: 'satnote' }, "Satellite photos didn't load. Check the Mapbox token in Organizer tools, Settings.");
+    const note = h('div', { class: 'satnote' }, "Satellite photos didn't load. Check the Mapbox token under Group, •••, Settings.");
     box.append(note);
     // Ask Mapbox why, so the message says what to fix.
     fetch(tileUrls(tx0 + ox / 256, ty0 + oy / 256)[0]).then(async (r) => {
       if (r.ok) return;
       let why = ''; try { why = (await r.json()).message || ''; } catch { /* not JSON */ }
-      note.textContent = "Satellite photos didn't load" + (why ? ' (Mapbox says: ' + why + ')' : ' (error ' + r.status + ')') + '. Check the Mapbox token in Organizer tools, Settings.';
-    }).catch(() => { note.textContent = "Satellite photos didn't load. Check your connection, or the Mapbox token in Organizer tools, Settings."; });
+      note.textContent = "Satellite photos didn't load" + (why ? ' (Mapbox says: ' + why + ')' : ' (error ' + r.status + ')') + '. Check the Mapbox token under Group, •••, Settings.';
+    }).catch(() => { note.textContent = "Satellite photos didn't load. Check your connection, or the Mapbox token under Group, •••, Settings."; });
   };
   for (let tx = tx0; tx <= tx1; tx++) for (let ty = ty0; ty <= ty1; ty++) {
     const urls = tileUrls(tx + ox / 256, ty + oy / 256);

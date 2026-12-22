@@ -134,7 +134,7 @@ function startData() {
   }, onErr));
   unsubs.push(onSnapshot(collection(db, 'courses'), (snap) => {
     S.courses = {}; snap.forEach((d) => { S.courses[d.id] = { id: d.id, ...d.data() }; }); render();
-    Object.values(S.courses).forEach((c) => { if (!c.og) autoMatchCourse(c); }); // fill in tees for courses added before
+    Object.values(S.courses).forEach((c) => { autoMatchCourse(c); }); // fill in tees for courses added before, and fix half-filled ones
   }, onErr));
   unsubs.push(onSnapshot(collection(db, 'invites'), (snap) => {
     S.invites = snap.docs.map((d) => ({ email: d.id, ...d.data() })); render();

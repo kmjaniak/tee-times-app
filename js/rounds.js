@@ -17,7 +17,7 @@ import { jokeCard } from './jokes.js';
 import { copyPairings, currentGroups, foursomesSet, myGroup, pairingsSection, roundStep, stepTrack, textPlayers } from './pairings.js';
 import { canScore } from './scores.js';
 import { livePeek, roundResult } from './live.js';
-import { myTeesRow, teeDot, teeFor, teeNames } from './courses.js';
+import { mapUrl, myTeesRow, teeDot, teeFor, teeNames } from './courses.js';
 import { pushKey, turnOnAlerts } from './profile.js';
 import { holeMapsButton } from './holes.js';
 
@@ -144,6 +144,7 @@ export function screenRounds() {
   const logo = S.settings.logo ? h('img', { class: 'grouplogo', src: S.settings.logo, alt: (S.settings.groupName || 'Group') + ' logo' }) : null;
   if (!next && S.lastRound === undefined) setTimeout(loadLastRound, 0);
   const last = !next && S.lastRound ? S.lastRound : null;
+  const pastRow = h('button', { class: 'round', onClick: () => { S.past = null; go('history'); } }, h('div', { style: 'flex:1;min-width:0' }, h('div', { class: 'title' }, 'Past rounds')), chev());
   return [header(S.settings.groupName || 'Our golf group', hello, false, logo, 'overlap'), h('main', null,
     nextCard,
     todayBtns,
@@ -151,19 +152,15 @@ export function screenRounds() {
     waiting,
     newsBox,
     cards.length ? h('h2', null, 'Upcoming') : null,
-    cards.length ? h('div', { class: 'rounds' }, cards) : null,
+    cards.length ? h('div', { class: 'rounds' }, cards, pastRow) : null,
     last ? h('h2', null, 'Last time out') : null,
     last ? h('div', { class: 'rounds' }, h('button', { class: 'round', onClick: () => { S.past = null; go('history'); } },
       h('span', { class: 'sr' }, 'Last round: ' + fmtDay(last.date, { weekday: 'long', month: 'short', day: 'numeric' }) + '. '),
       dateCol(last.date, true),
       h('div', { style: 'flex:1;min-width:0' }, h('div', { class: 'title' }, courseName(last.courseId)), h('div', { class: 'muted small', style: 'margin-top:2px' }, 'See who played and the scores')),
-      chev())) : null,
+      chev()), pastRow) : null,
     isOrganizer() && next ? h('button', { class: 'btn dashed', onClick: () => go('editRound', {}) }, '+ New round') : null,
-    S.roundsLoaded ? jokeCard() : null,
-    h('div', { style: 'display:flex;justify-content:center;gap:28px' },
-      h('button', { class: 'linkbtn', onClick: () => { S.past = null; go('history'); } }, 'Past rounds'),
-      h('button', { class: 'linkbtn', onClick: () => { S.standings = null; go('standings'); } }, 'Standings'),
-      h('button', { class: 'linkbtn', onClick: () => go('help') }, 'Help'))), navBar('rounds')];
+    S.roundsLoaded ? jokeCard() : null), navBar('rounds')];
 }
 
 // Nothing posted yet: say so, and offer what helps. Organizers get "Add a round"; golfers can turn on
@@ -226,7 +223,7 @@ export function screenRound() {
   const c = S.courses[r.courseId];
   const pin = 'M12 21s-7-6.2-7-11.5a7 7 0 0114 0C19 14.8 12 21 12 21zM12 12a2.5 2.5 0 100-5 2.5 2.5 0 000 5z';
   const noteLine = r.notes ? h('div', { class: 'snote' }, svgIcon(pin), h('span', { style: 'white-space:pre-line' }, r.notes)) : null;
-  const dirBtn = c ? h('button', { class: 'smallbtn', onClick: () => go('course', { id: c.id }) }, today ? 'Directions' : 'Course info') : null;
+  const dirLink = c ? () => h('a', { class: 'smallbtn', style: 'display:flex;align-items:center;justify-content:center;text-decoration:none', href: mapUrl(c), target: '_blank', rel: 'noopener' }, 'Directions') : () => null;
   const scoring = st.inRound && canScore(r);
   // Bringing a guest is part of saying you're coming (a guest takes a spot), so it sits with I'm in.
   const guestBtn = !closed || org ? h('button', { class: 'smallbtn', onClick: () => go('guest', { id: r.id }) }, '+ Bring a guest') : null;
@@ -240,7 +237,7 @@ export function screenRound() {
         : h('div', null, org ? 'Your tee time shows here once you approve the foursomes.' : 'Your tee time and foursome show here once the organizer sets them' + (closed ? '.' : ', after sign-ups close.')),
       noteLine,
       myTeesRow(c),
-      h('div', { class: 'btns' }, today ? [dirBtn, holeMapsButton(r.courseId, scoring ? r.id : null, 'Hole maps', 'smallbtn')] : [calendarButton(r, st), guestBtn]),
+      h('div', { class: 'btns' }, today ? [dirLink(), holeMapsButton(r.courseId, scoring ? r.id : null, 'Hole maps', 'smallbtn')] : [calendarButton(r, st), guestBtn]),
       scoring ? h('button', { class: 'btn', onClick: () => go('card', { id: r.id }) }, 'Enter scores') : null);
   } else if (st.onWait) {
     status = h('div', { class: 'status wait', role: 'status' },
@@ -320,7 +317,8 @@ export function screenRound() {
       h('div', null, 'Tee times: ' + (r.teeTimes || []).map(fmtTime).join(', ')),
       h('div', { class: 'muted' }, (closed ? 'Sign-ups closed ' : 'Sign-ups close ') + fmtDeadline(r.deadline)),
       h('div', { class: 'btns', style: 'flex-wrap:wrap' },
-        c ? h('button', { class: 'smallbtn', onClick: () => go('course', { id: c.id }) }, 'Directions') : null,
+        dirLink(),
+        c ? h('button', { class: 'smallbtn', onClick: () => go('course', { id: c.id }) }, 'Course info') : null,
         today ? null : holeMapsButton(r.courseId, null, 'Hole maps', 'smallbtn'),
         st.inRound ? null : calendarButton(r, st))),
     org && canScore(r) && st.playing.length && !st.inRound ? h('button', { class: 'btn', onClick: () => go('card', { id: r.id }) }, 'Enter scores') : null,
@@ -524,7 +522,7 @@ export function logoCard() {
       h('div', { style: 'display:flex;flex-direction:column;gap:6px;flex:1' },
         h('button', { class: 'btn ghost', type: 'button', onClick: () => picker.click() }, cur ? 'Change picture' : 'Add a picture'),
         cur ? h('button', { class: 'linkbtn', type: 'button', onClick: () => safely(async () => { await updateDoc(doc(db, 'settings', 'app'), { logo: deleteField() }); render(true); }, 'Removed.') }, 'Remove picture') : null)),
-    h('div', { class: 'muted small' }, 'Shows at the top of the home screen for everyone in the group. It\'s cropped to a square.'),
+    h('div', { class: 'muted small' }, 'Everyone sees it on the Rounds and Group tabs. It\'s cropped to a square.'),
     picker);
 }
 
