@@ -98,7 +98,7 @@
   .avatar.sm { width: 24px; height: 24px; font-size: 11px; }
   .avatar.lg { width: 88px; height: 88px; font-size: 30px; }
   .dot { width: 12px; height: 12px; border-radius: 6px; border: 1px solid #8A918C; flex-shrink: 0; display: inline-block; }
-  .pills { display: flex; flex-wrap: wrap; gap: 8px; }
+  .pills { align-items: center; display: flex; flex-wrap: wrap; gap: 8px; }
   .pill { min-height: 44px; padding: 0 14px; border-radius: 22px; display: inline-flex; align-items: center; gap: 8px; font-size: 0.882rem; font-weight: 600; background: #fff; border: 1.5px solid #D9D6CC; }
   .pill.on { background: var(--tint); border-color: var(--green); }
   .group { background: var(--card); border: 0; border-radius: 20px; box-shadow: var(--lift); padding: 14px 16px; display: flex; flex-direction: column; gap: 8px; }
@@ -143,7 +143,9 @@
   .swapbar .grow { flex: 1; font-size: 0.941rem; }
   .swapbar button { background: #fff; color: var(--green-dark); border: none; border-radius: 10px; min-height: 44px; padding: 0 14px; font-weight: 700; }
   .sheet-bg { position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 40; display: flex; align-items: flex-end; justify-content: center; }
-  .sheet { background: var(--bg); width: 100%; max-width: 560px; border-radius: 20px 20px 0 0; padding: 16px 16px calc(env(safe-area-inset-bottom) + 16px); display: flex; flex-direction: column; gap: 10px; }
+  .sheet { background: var(--bg); width: 100%; max-width: 560px; border-radius: 20px 20px 0 0; padding: 16px 16px calc(env(safe-area-inset-bottom) + 16px); display: flex; flex-direction: column; gap: 10px; max-height: 88vh; overflow-y: auto; }
+  .sheet > * { flex-shrink: 0; }
+  .sumline { display: flex; justify-content: space-between; gap: 12px; font-variant-numeric: tabular-nums; } .sumline > :last-child { white-space: nowrap; } .sumline.total { border-top: 1px solid var(--line); padding-top: 8px; font-weight: 700; }
   .sheet .title { text-align: center; padding: 4px 0 6px; } .sheet .title:focus { outline: none; }
   .count { display: inline-flex; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 11px; background: var(--red); color: #fff; font-size: 0.765rem; font-weight: 700; align-items: center; justify-content: center; }
   nav button { position: relative; }
@@ -197,12 +199,12 @@
   .info { width: 26px; height: 26px; min-width: 26px; border-radius: 50%; border: 1.5px solid #B8C9BE; background: #fff; color: var(--green); font: italic 700 0.82rem/1 Georgia, serif; display: inline-flex; align-items: center; justify-content: center; padding: 0; margin-left: 4px; position: relative; }
   .info::after { content: ''; position: absolute; inset: -9px; } /* 44px tap area */
   h2 .info { text-transform: none; }
-  details.faq { border-top: 1px solid var(--line); } details.faq:first-child { border-top: 0; }
+  details.faq { scroll-margin-top: 14px; border-top: 1px solid var(--line); } details.faq:first-child { border-top: 0; }
   details.faq > summary { list-style: none; cursor: pointer; padding: 14px 16px; min-height: 48px; font-weight: 600; display: flex; justify-content: space-between; gap: 12px; align-items: center; }
   details.faq > summary::-webkit-details-marker { display: none; }
   details.faq > summary::after { content: '+'; color: var(--green); font-size: 1.3rem; font-weight: 400; }
   details.faq[open] > summary::after { content: '–'; }
-  details.faq .ans { padding: 0 16px 16px; color: var(--muted); line-height: 1.5; }
+  details.faq .ans { white-space: pre-line; padding: 0 16px 16px; color: var(--muted); line-height: 1.5; }
   /* Home: your next tee time on a white card floating over the green header. */
   .nextcard { margin-top: -70px; position: relative; border: 0; border-radius: 20px; background: var(--card); box-shadow: var(--float); text-align: left; width: 100%; padding: 20px; color: var(--ink); display: block; transition: transform .12s ease; }
   button.nextcard:active { transform: scale(.99); }

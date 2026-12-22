@@ -9,7 +9,7 @@ import {
 } from './core.js';
 import { roundState } from './data.js';
 import { back, go, header, render } from './render.js';
-import { myTeesRow, teeFor } from './courses.js';
+import { myTeesRow, strokesAt, teeFor } from './courses.js';
 import { cardTotal, watchCards } from './live.js';
 import { infoBtn } from './help.js';
 import { currentGroups } from './pairings.js';
@@ -124,7 +124,7 @@ export function screenStandings() {
     if (isGuest(u) || !S.members[u]) continue;
     const p = per[u] ||= { gross: [], net: [], diffs: [] };
     const dv = differential(r, x.gross, u); if (dv != null) p.diffs.push(dv);
-    if (r.date.startsWith(year)) { p.gross.push(x.gross); const hc = x.hcp ?? parseFloat(S.members[u].handicap); if (!isNaN(hc)) p.net.push(x.gross - hc); }
+    if (r.date.startsWith(year)) { p.gross.push(x.gross); const hc = strokesAt(S.courses[r.courseId], u, x.hcp ?? S.members[u].handicap); if (hc != null) p.net.push(x.gross - hc); }
   }
   const avg = (xs) => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
   const table = Object.entries(per).filter(([, p]) => p.gross.length).map(([u, p]) => ({ u, n: p.gross.length, best: Math.min(...p.gross), avgGross: avg(p.gross), avgNet: avg(p.net), est: handicapEstimate(p.diffs) }))
@@ -133,7 +133,7 @@ export function screenStandings() {
   return [header(year, 'Standings', true), h('main', null,
     S.standings.error ? h('div', { class: 'card' }, "Couldn't load scores. Check your connection and try again.") : null,
     table.length ? [
-      h('div', { class: 'muted small' }, 'Ranked by average net score this year (score minus handicap at the time, or your handicap now if you hadn\'t entered one). Enter scores from Past rounds.'),
+      h('div', { class: 'muted small' }, 'Ranked by average net score this year. Enter scores from Past rounds.', infoBtn('net')),
       h('div', { class: 'list' }, table.map((t, i) => h('div', { class: 'row' },
         h('b', { style: 'width:24px;text-align:right;flex-shrink:0' }, i + 1),
         avatar(t.u),
@@ -144,7 +144,7 @@ export function screenStandings() {
     mine ? needTees(S.user.uid).slice(0, 3).map((c) => h('div', { class: 'card' }, h('div', { class: 'title' }, c.name), myTeesRow(c), h('div', { class: 'muted small' }, 'Once you pick, your rounds here count toward your handicap estimate.'))) : null,
     myEst != null ? h('div', { class: 'card' },
       h('div', { class: 'title', style: 'display:flex;align-items:center;gap:6px' }, 'Your estimated handicap: ' + myEst.toFixed(1), infoBtn('handicap')),
-      h('div', { class: 'muted small' }, 'Worked out from your last ' + Math.min(20, mine.diffs.length) + ' scores here, the official way, using the rating and slope of the tees you play at each course. Your handicap app may differ, since it sees rounds you play elsewhere. Your profile says ' + fmtHcp(S.user.uid) + '.'),
+      h('div', { class: 'muted small' }, 'Worked out from your last ' + Math.min(20, mine.diffs.length) + ' scores here. Your profile says ' + fmtHcp(S.user.uid) + '.'),
       h('button', { class: 'linkbtn', onClick: () => safely(() => updateDoc(doc(db, 'members', S.user.uid), { handicap: myEst }), 'Handicap updated to ' + myEst.toFixed(1) + '.') }, 'Use ' + myEst.toFixed(1) + ' on my profile'))
       : (mine && mine.gross.length ? h('div', { class: 'muted small' }, 'Handicap estimates appear after 3 scores at courses the open course database has tee ratings for.') : null),
     h('button', { class: 'btn quiet', onClick: () => loadStandings() }, 'Refresh'))];

@@ -159,15 +159,17 @@ export function toast(msg, action) {
   clearTimeout(toast._t); toast._t = setTimeout(hide, Math.min(10000, Math.max(5500, msg.length * 70)) + (action ? 3000 : 0));
 }
 // A simple menu that slides up from the bottom. items: [{ label, run, cls }] or null for a gap.
-export function sheet(title, items) {
+// body (optional) is text to read instead of, or above, the buttons.
+export function sheet(title, items, body) {
   const opener = document.activeElement;
   const close = () => { bg.remove(); document.removeEventListener('keydown', onKey); if (opener?.isConnected) opener.focus({ preventScroll: true }); };
   const onKey = (e) => { if (e.key === 'Escape') close(); };
   const bg = h('div', { class: 'sheet-bg', onClick: (e) => { if (e.target === bg) close(); } },
     h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
       h('div', { class: 'title', tabindex: '-1' }, title),
+      body ? h('div', { class: 'card' }, body) : null,
       items.map((it) => it ? h('button', { class: 'btn ' + (it.cls || 'ghost'), onClick: () => { close(); it.run(); } }, it.label) : h('div', { style: 'height:10px' })),
-      h('button', { class: 'btn quiet', onClick: close }, 'Cancel')));
+      h('button', { class: 'btn quiet', onClick: close }, body ? 'Close' : 'Cancel')));
   document.body.append(bg);
   document.addEventListener('keydown', onKey);
   // Move screen reader focus into the menu, so it reads the menu's title first.
