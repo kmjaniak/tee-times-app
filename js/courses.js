@@ -43,7 +43,7 @@ export async function ogDetail(id) {
 }
 // The database has some half-filled courses: missing holes, or every hole down as par 4. Those cards are worse
 // than none, so the app only uses one that covers 9, 18 or 27 holes with a believable mix of pars.
-const fullCard = (og) => { const x = og?.scorecard || []; return x.length > 0 && x.length % 9 === 0 && x.every((q) => q.par) && new Set(x.map((q) => q.par)).size > 1; };
+export const fullCard = (og) => { const x = og?.scorecard || []; return x.length > 0 && x.length % 9 === 0 && x.every((q) => q.par) && new Set(x.map((q) => q.par)).size > 1; };
 export const scorecardOf = (c) => (fullCard(c?.og) ? c.og.scorecard : []);
 const kmApart = (a, b) => Math.hypot((a.lat - b.lat) * 111, (a.lng - b.lng) * 111 * Math.cos(a.lat * Math.PI / 180));
 // Some courses are listed twice, once half-filled. When this entry has no usable scorecard, look for the other one:

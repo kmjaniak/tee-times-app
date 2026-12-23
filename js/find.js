@@ -1,6 +1,6 @@
 // Finding courses: one search box that asks Google Places and OpenGolfAPI together, distance from your phone, and states.
 import { h, S, STATES, toast } from './core.js';
-import { fullerEntry, ogDetail, ogSearch } from './courses.js';
+import { fullCard, fullerEntry, ogDetail, ogSearch } from './courses.js';
 import { courseWords } from './holes.js';
 import { newCode } from './invites.js';
 import { coursePosition } from './weather.js';
@@ -120,42 +120,103 @@ async function searchPlaces(q, from, session) {
   });
 }
 
-// ---------- One list from both ----------
-// The same course: every telling word of the scorecard entry's name is in Google's name. The other way round isn't
-// enough, or "Sandestin Golf Resort" would get the card of just one of its four courses.
-const wordsWithin = (small, big) => { const a = courseWords(small), b = new Set(courseWords(big)); return a.length > 0 && a.every((w) => b.has(w)); };
-const sameWords = (a, b) => wordsWithin(a, b) && wordsWithin(b, a);
-function sameCourse(g, o, others) {
-  if (!wordsWithin(o.name, g.name) || (g.state && o.state && g.state !== o.state)) return false;
+// Google's suggestions come without a map position, which is what shows that two names are one course. Asking for just
+// the position is Google's cheapest lookup, and each place is asked about once. No session token here: it would end the session.
+const placeSpots = new Map();
+async function addSpots(rows, from) {
+  await Promise.all(rows.filter((x) => x.golf).map(async (x) => {
+    const id = x.place.placeId;
+    if (!placeSpots.has(id)) placeSpots.set(id, placesFetch('places/' + encodeURIComponent(id), { headers: { 'X-Goog-FieldMask': 'location' } })
+      .then((d) => (d.location ? { lat: d.location.latitude, lng: d.location.longitude } : null))
+      .catch((e) => { console.error(e); placeSpots.delete(id); return null; }));
+    x.spot = await placeSpots.get(id) || undefined;
+    if (from && x.spot) x.miles = milesBetween(from, x.spot);
+  }));
+}
+
+// ---------- One list from both, each course once ----------
+// The databases often name a course differently: "Raven Golf Club" is also "Raven At Sandestin Golf And Beach Resort".
+// Two results are one course when they're at the same place and one's own name is within the other's. "Raven at
+// Sandestin" goes by "Raven", so it isn't mixed up with "Baytowne at Sandestin" next door.
+const ownWords = (name) => { const first = courseWords(name.split(/\s+at\s+/i)[0]); return first.length ? first : courseWords(name); };
+const names = (big, small) => { const own = ownWords(small), all = new Set(courseWords(big)); return own.length > 0 && own.every((w) => all.has(w)); };
+// "Pines Course" and "River Course" are two courses, whatever else the names share. "BlackWolf" and "Black Wolf" are one.
+const courseTag = (name) => courseWords((name.match(/(\S+)\s+course\s*$/i) || [])[1]).join('');
+const squash = (name) => courseWords(name).join('');
+function related(a, b) {
+  const ta = courseTag(a), tb = courseTag(b);
+  if (ta && tb && ta !== tb) return false;
+  return names(a, b) || names(b, a) || (!!squash(a) && squash(a) === squash(b));
+}
+// A full course and the short course beside it can share a name, but not a par.
+const parsFit = (a, b) => !a.og?.par || !b.og?.par || Math.abs(a.og.par - b.og.par) <= 6;
+const sameEntry = (a, b) => related(a.name, b.name) && milesBetween(a.spot, b.spot) < 1 && parsFit(a, b);
+// The open database's own doubles become one result; alts are the other entries, in case only one has the full scorecard.
+// An entry for a whole club is dropped when its separate courses are listed.
+function tidy(list) {
+  const real = list.filter((x) => !notACourse.test(x.name)), kept = [];
+  const isClub = (x) => { const r = real.filter((y) => y !== x && names(y.name, x.name) && sameEntry(x, y)); return r.some((y) => r.some((z) => !related(y.name, z.name))); };
+  for (const x of real.filter((y) => !isClub(y))) {
+    const twin = kept.find((y) => sameEntry(x, y));
+    if (twin) twin.alts.push(x.og); else kept.push({ ...x, alts: [] });
+  }
+  return kept;
+}
+function samePlace(g, o, all) {
+  if (g.state && o.state && g.state !== o.state) return false;
+  if (g.spot && o.spot) return milesBetween(g.spot, o.spot) < 2;
   if (isFinite(g.miles) && isFinite(o.miles)) return Math.abs(g.miles - o.miles) < 2;
   if (g.city && g.city.toLowerCase() === o.city.toLowerCase()) return true;
-  return !!g.state && g.state === o.state && others.filter((x) => x.state === o.state && wordsWithin(x.name, g.name)).length === 1;
+  return !!g.state && g.state === o.state && all.filter((x) => x.state === o.state && related(x.name, g.name)).length === 1;
 }
-// Some courses are in the open database twice, at the same spot under the same name.
-const tidy = (list) => list.filter((x, i) => !notACourse.test(x.name) && !list.slice(0, i).some((y) => sameWords(x.name, y.name) && milesBetween(x.spot, y.spot) < 1));
 export function mergeResults(places, ogs) {
-  let left = tidy(ogs);
-  const merged = places.map((g) => {
-    const match = left.filter((o) => sameCourse(g, o, left)).sort((a, b) => courseWords(b.name).length - courseWords(a.name).length)[0];
-    if (!match) return g;
-    left = left.filter((o) => o !== match);
-    return { ...g, golf: true, og: match.og, spot: match.spot, miles: Math.min(g.miles, match.miles) };
+  const courses = tidy(ogs);
+  const spots = places.filter((g, i) => !places.slice(0, i).some((p) => p.golf && g.golf && related(p.name, g.name) && milesBetween(p.spot, g.spot) < 0.5));
+  // ownName: Google only has the club, so the course keeps its own name and takes the club's address and phone.
+  const join = (o, g, ownName) => { if (!o.place) Object.assign(o, { place: g.place, where: g.where || o.where, state: g.state || o.state, ownName }, ownName ? {} : { name: g.name }); };
+  let left = spots.filter((g) => {
+    const own = g.name, hits = courses.filter((o) => related(own, o.name) && (names(own, o.name) || squash(own) === squash(o.name)) && samePlace(g, o, courses));
+    if (!hits.length) return true;
+    join(hits.sort((a, b) => ownWords(b.name).length - ownWords(a.name).length || Math.abs(a.miles - g.miles) - Math.abs(b.miles - g.miles))[0], g, false);
+    return false;
+  });
+  left = left.filter((g) => {
+    const hits = courses.filter((o) => related(o.name, g.name) && samePlace(g, o, courses));
+    hits.forEach((o) => join(o, g, true));
+    return !hits.length;
+  });
+  // Nothing alike in the names, but one course from each at the same spot: a course that changed its name.
+  const at = (x, list) => list.filter((y) => y.golf && milesBetween(x.spot, y.spot) < 0.3);
+  left = left.filter((g) => {
+    if (!g.golf || !g.spot) return true;
+    const os = at(g, courses);
+    if (os.length !== 1 || os[0].place || at(os[0], left).length !== 1) return true;
+    join(os[0], g, false);
+    return false;
   });
   const rank = (x) => (x.golf ? 0 : 2) + (x.state ? 0 : 1);
-  return [...merged, ...left].map((x, i) => ({ x, i }))
+  return [...courses.filter((x) => x.place), ...left, ...courses.filter((x) => !x.place)].map((x, i) => ({ x, i }))
     .sort((a, b) => rank(a.x) - rank(b.x) || (a.x.miles === b.x.miles ? a.i - b.i : a.x.miles - b.x.miles)).map(({ x }) => x).slice(0, 8);
 }
-const onList = (x) => Object.values(S.courses).some((c) => !c.hidden && ((x.og && c.og?.id === x.og.id) || (sameWords(c.name, x.name) && (milesBetween(c, x.spot) < 2 || (!!x.state && stateOf(c) === x.state && !x.spot)))));
+const onList = (x) => Object.values(S.courses).some((c) => !c.hidden && ((x.og && c.og && [x.og, ...(x.alts || [])].some((o) => o.id === c.og.id))
+  || (related(c.name, x.name) && (milesBetween(c, x.spot) < 1 || (!x.spot && !!x.state && stateOf(c) === x.state)))));
+// The first of a course's entries with a full scorecard, or just the first.
+async function cardOf(x) {
+  const first = await ogDetail(x.og.id).then(fullerEntry);
+  if (fullCard(first.og)) return first;
+  for (const o of (x.alts || []).slice(0, 3)) { const other = await ogDetail(o.id).catch(() => null); if (fullCard(other?.og)) return other; }
+  return first;
+}
 
 // Everything both databases have on one result.
 async function detailsOf(x, session) {
   const out = { name: x.name, address: x.where, phone: '', website: '', lat: x.spot?.lat ?? null, lng: x.spot?.lng ?? null, og: null, google: false };
   const [d, det] = await Promise.all([
     x.place ? placesFetch('places/' + encodeURIComponent(x.place.placeId) + '?sessionToken=' + session, { headers: { 'X-Goog-FieldMask': 'displayName,formattedAddress,nationalPhoneNumber,websiteUri,location' } }).catch((e) => { console.error(e); return null; }) : null,
-    x.og ? ogDetail(x.og.id).then(fullerEntry).catch((e) => { console.error(e); return null; }) : null]);
+    x.og ? cardOf(x).catch((e) => { console.error(e); return null; }) : null]);
   if (d) {
     out.google = true;
-    if (d.displayName?.text) out.name = d.displayName.text;
+    if (d.displayName?.text && !x.ownName) out.name = d.displayName.text;
     if (d.formattedAddress) out.address = d.formattedAddress.replace(/, (USA|United States)$/, '');
     if (d.location) Object.assign(out, { lat: d.location.latitude, lng: d.location.longitude });
   }
@@ -164,7 +225,7 @@ async function detailsOf(x, session) {
   if (!x.og && d?.location) {
     try {
       const from = { lat: out.lat, lng: out.lng };
-      const hit = (await ogSearch('', from, { radius_mi: 3, limit: 100 })).map((o) => fromOg(o, from)).filter((o) => o.miles < 2 && wordsWithin(o.name, out.name))
+      const hit = (await ogSearch('', from, { radius_mi: 3, limit: 100 })).map((o) => fromOg(o, from)).filter((o) => o.miles < 2 && names(out.name, o.name))
         .sort((a, b) => courseWords(b.name).length - courseWords(a.name).length || a.miles - b.miles)[0];
       if (hit) card = await fullerEntry(await ogDetail(hit.og.id));
     } catch (e) { console.error(e); }
@@ -213,6 +274,7 @@ export function courseFinder(input, { nearby, onPick, busy }) {
     if (mine !== seq || !list.isConnected) return;
     [g, o].forEach((r) => { if (r.status === 'rejected') console.error(r.reason); });
     if (o.status === 'rejected' && (!key || g.status === 'rejected')) { say("Course search isn't working right now. You can type the details in instead."); return; }
+    if (g.value?.length) { await addSpots(g.value, from); if (mine !== seq || !list.isConnected) return; }
     const rows = mergeResults(g.value || [], (o.value || []).map((x) => fromOg(x, from)));
     if (rows.length) show(rows, "Don't see it? Add the state, like \"raven fl\".");
     else say('No match. Try a shorter name, like just "Baytowne", or type the details in below.');
