@@ -264,27 +264,45 @@ service cloud.firestore {
         return !('tee' in d) || (d.tee is string && d.tee.size() <= 60);
       }
 
+      // Members keep score for their own foursome. Until foursomes are approved, that's anyone in the round. So is
+      // someone who joined after the foursomes were last saved, since only the app knows where it put them.
+      function keepsScoreFor(uid) {
+        return isApproved() && inRound(request.auth.uid)
+          && (request.auth.uid == uid || (inRound(uid) && sameFoursome(uid)));
+      }
+      function sameFoursome(uid) {
+        let p = get(/databases/$(database)/documents/rounds/$(roundId)).data.get('pairings', {});
+        let g = p.get('groups', []);
+        let two = [request.auth.uid, uid];
+        return p.get('published', false) != true
+          || inGroup(g, 0, two) || inGroup(g, 1, two) || inGroup(g, 2, two) || inGroup(g, 3, two) || inGroup(g, 4, two)
+          || inGroup(g, 5, two) || inGroup(g, 6, two) || inGroup(g, 7, two) || inGroup(g, 8, two) || inGroup(g, 9, two)
+          || !playersIn(g, 0).concat(playersIn(g, 1)).concat(playersIn(g, 2)).concat(playersIn(g, 3)).concat(playersIn(g, 4))
+            .concat(playersIn(g, 5)).concat(playersIn(g, 6)).concat(playersIn(g, 7)).concat(playersIn(g, 8)).concat(playersIn(g, 9)).hasAll(two);
+      }
+      function playersIn(g, i) {
+        return g.size() > i ? g[i].players : [];
+      }
+      function inGroup(g, i, two) {
+        return g.size() > i && g[i].players.hasAll(two);
+      }
+
       // Hole-by-hole cards for the live leaderboard: { holes: { '1': 5, ... } }. Usually one golfer in a
-      // foursome keeps score, so anyone signed up for the round can fill in the card of anyone else in it.
+      // foursome keeps score, so golfers can fill in the cards of everyone in theirs.
       match /cards/{uid} {
-        function holeOk(n) {
-          let c = request.resource.data.holes;
-          return !(n in c) || (c[n] is int && c[n] >= 1 && c[n] <= 15);
-        }
         allow read: if isApproved();
-        allow create, update: if (runsRound() || (isApproved() && inRound(request.auth.uid) && inRound(uid)))
-          && request.resource.data.keys().hasOnly(['holes', 'up', 'hcp', 'tee', 'by', 'at'])
+        allow create, update: if request.resource.data.keys().hasOnly(['holes', 'up', 'hcp', 'tee', 'by', 'at'])
           && teeOk()
           // Holes where the golfer picked up: { '8': true }.
           && (!('up' in request.resource.data) || (request.resource.data.up is map && request.resource.data.up.keys().hasOnly(['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18'])))
           && request.resource.data.holes is map
           && request.resource.data.holes.keys().hasOnly(['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18'])
-          && holeOk('1') && holeOk('2') && holeOk('3') && holeOk('4') && holeOk('5') && holeOk('6')
-          && holeOk('7') && holeOk('8') && holeOk('9') && holeOk('10') && holeOk('11') && holeOk('12')
-          && holeOk('13') && holeOk('14') && holeOk('15') && holeOk('16') && holeOk('17') && holeOk('18')
+          // One check for all 18: Firebase stops a rule after 1,000 steps, and checking each hole used most of them.
+          && request.resource.data.holes.values().hasOnly([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
           && (request.resource.data.hcp == null || request.resource.data.hcp is number)
           && request.resource.data.by == request.auth.uid
-          && request.resource.data.at == request.time;
+          && request.resource.data.at == request.time
+          && (runsRound() || keepsScoreFor(uid));
         allow delete: if runsRound();
       }
 
@@ -321,29 +339,23 @@ service cloud.firestore {
           || (signedIn() && isGuestId() && resource.data.host == request.auth.uid && beforeDeadline());
       }
 
-      // Scores: each golfer enters their own after the round; organizers can enter anyone's (guests too).
+      // Scores: golfers enter them for their foursome (guests too); organizers for anyone in their round, and admins for anyone.
       // "by" records who typed it in, and "hcp" is the golfer's handicap at the time (for net scores).
       match /scores/{uid} {
-        // Whoever keeps score for the foursome can save a golfer's total, but only what their 18-hole card adds up to.
-        function fromFullCard() {
-          let c = getAfter(/databases/$(database)/documents/rounds/$(roundId)/cards/$(uid)).data.holes;
-          return isApproved() && inRound(request.auth.uid) && inRound(uid)
-            && request.resource.data.gross == c['1'] + c['2'] + c['3'] + c['4'] + c['5'] + c['6'] + c['7'] + c['8'] + c['9']
-              + c['10'] + c['11'] + c['12'] + c['13'] + c['14'] + c['15'] + c['16'] + c['17'] + c['18'];
-        }
         allow read: if isApproved();
-        allow create, update: if (runsRound() || (isApproved() && request.auth.uid == uid) || fromFullCard())
-          && request.resource.data.keys().hasOnly(['gross', 'hcp', 'tee', 'by', 'at'])
+        allow create, update: if request.resource.data.keys().hasOnly(['gross', 'hcp', 'tee', 'by', 'at'])
           && teeOk()
           && request.resource.data.gross is int
           && request.resource.data.gross >= 18 && request.resource.data.gross <= 200
           && (request.resource.data.hcp == null || request.resource.data.hcp is number)
           && request.resource.data.by == request.auth.uid
-          && request.resource.data.at == request.time;
+          && request.resource.data.at == request.time
+          && (runsRound() || (isApproved() && request.auth.uid == uid) || keepsScoreFor(uid));
         // Organizers can fill in the tees or handicap on an older score without changing who entered it.
-        allow update: if runsRound() && onlyChanges(['tee', 'hcp']) && teeOk()
-          && (request.resource.data.hcp == null || request.resource.data.hcp is number);
-        allow delete: if runsRound() || (signedIn() && request.auth.uid == uid);
+        allow update: if onlyChanges(['tee', 'hcp']) && teeOk()
+          && (request.resource.data.hcp == null || request.resource.data.hcp is number)
+          && runsRound();
+        allow delete: if (signedIn() && request.auth.uid == uid) || runsRound() || keepsScoreFor(uid);
       }
 
       // "Maybe" marks: a golfer says they might come. They hold no spot. Each golfer adds or removes
