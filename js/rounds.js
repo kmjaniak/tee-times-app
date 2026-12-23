@@ -290,7 +290,7 @@ export function screenRound() {
       isGuest(u) ? h('span', { class: 'muted small' }, ' · guest of ' + firstOf(S.guests[u]?.host)) : null),
     h('span', { class: 'muted small', 'aria-label': 'Handicap ' + fmtHcp(u) + ', ' + teeOf(u) + ' tees' }, 'Hcp ' + fmtHcp(u)),
     isGuest(u) && (org || S.guests[u]?.host === uid) ? h('button', { class: 'linkbtn', 'aria-label': 'Edit ' + nameOf(u), onClick: () => go('guest', { id: r.id, gid: u }) }, 'Edit') : null,
-    org || (isGuest(u) && S.guests[u]?.host === uid && !closed) ? h('button', { class: 'iconbtn', 'aria-label': 'Remove ' + nameOf(u), onClick: () => { if (confirm('Remove ' + nameOf(u) + ' from this round?')) leave(r, u); } }, svgIcon('M6 6l12 12M18 6L6 18')) : null);
+    org && !isGuest(u) ? answerBtn(r, u, st) : org || (isGuest(u) && S.guests[u]?.host === uid && !closed) ? h('button', { class: 'iconbtn', 'aria-label': 'Remove ' + nameOf(u), onClick: () => { if (confirm('Remove ' + nameOf(u) + ' from this round?')) leave(r, u); } }, svgIcon('M6 6l12 12M18 6L6 18')) : null);
 
   const maybes = (S.maybes[r.id] || []).filter((u) => !st.playing.includes(u) && !st.waiting.includes(u));
   const menu = org ? h('button', { class: 'iconbtn', 'aria-label': 'Organizer menu', style: 'font-size:1.3rem;font-weight:700;letter-spacing:1px;color:var(--green)', onClick: () => roundMenu(r, st) }, '•••') : null;
@@ -333,14 +333,34 @@ export function screenRound() {
     null)];
 }
 
+// Organizers can record an answer for someone else, for example a golfer who doesn't use the app.
+function answerBtn(r, u, st) {
+  return h('button', { class: 'iconbtn dots', 'aria-label': 'Change the answer for ' + nameOf(u), onClick: () => answerSheet(r, u, st) }, '•••');
+}
+function answerSheet(r, u, st) {
+  const inRound = st.playing.includes(u), signedUp = inRound || st.waiting.includes(u);
+  // Taking someone off the round or the waitlist loses their place, so check first.
+  const sure = (run) => () => {
+    if (signedUp && !confirm('Take ' + nameOf(u) + (inRound ? ' out of this round?' + (st.waiting.length ? ' The next person on the waitlist gets the spot.' : '') : ' off the waitlist?'))) return;
+    run();
+  };
+  const maybe = !signedUp && isMaybe(r, u), out = !signedUp && !maybe && isOut(r, u);
+  sheet(nameOf(u), [
+    maybe ? null : { label: 'Maybe', run: sure(() => setMaybe(r, true, u)) },
+    out ? null : { label: "Can't make it", run: sure(() => setOut(r, true, u)) },
+    maybe || out ? { label: 'Clear their answer', run: () => (maybe ? setMaybe : setOut)(r, false, u) } : null,
+    signedUp ? { label: inRound ? 'Remove from round' : 'Remove from waitlist', cls: 'danger', run: sure(() => leave(r, u)) } : null,
+  ].filter(Boolean));
+}
+
 // Who's coming, in one card: In, Maybe and Waitlist for everyone, plus No reply for organizers, who can
-// put anyone in with one tap (that's how golfers without the app get added).
+// put anyone in with one tap (that's how golfers without the app get added), or tap ••• for maybe or can't make it.
 function roster(r, st, maybes, { org, uid, closed, personRow, collapseIn }) {
   const outs = (S.outs[r.id] || []).filter((u) => !st.playing.includes(u) && !st.waiting.includes(u) && !maybes.includes(u));
   const noReply = org ? Object.keys(S.members).filter((u) => !st.playing.includes(u) && !st.waiting.includes(u) && !maybes.includes(u) && !outs.includes(u))
     .sort((a, b) => nameOf(a).localeCompare(nameOf(b))) : [];
   const putIn = (u) => org ? h('button', { class: 'smallbtn inbtn', 'aria-label': 'Put ' + nameOf(u) + ' in', onClick: () => join(r, u) }, st.full ? '+ Waitlist' : '+ In') : null;
-  const simpleRow = (u) => h('div', { class: 'row' }, avatar(u), h('span', { class: 'grow', style: u === uid ? 'font-weight:700' : '' }, nameOf(u)), putIn(u));
+  const simpleRow = (u) => h('div', { class: 'row' }, avatar(u), h('span', { class: 'grow', style: u === uid ? 'font-weight:700' : '' }, nameOf(u)), putIn(u), org ? answerBtn(r, u, st) : null);
   // Long or secondary groups fold to a row of faces; tap to open. Each group remembers if you opened it.
   const fold = (key, headEl, uids, rows) => h('details', { class: 'rin', open: S.rosterOpen[key] || null, onToggle: (e) => { S.rosterOpen[key] = e.target.open; } },
     h('summary', null, headEl, faces(uids)), rows);
@@ -371,7 +391,7 @@ function organizerSteps(r, st, closed) {
   let title, text, actions;
   if (step === 1) {
     title = 'Sign-ups are open';
-    text = count + '. They close ' + fmtDeadline(r.deadline) + ". To add someone who doesn't use the app, tap + In next to their name in Who's coming.";
+    text = count + '. They close ' + fmtDeadline(r.deadline) + ". To add someone who doesn't use the app, tap + In next to their name in Who's coming, or ••• to mark them maybe or can't make it.";
     actions = [h('button', { class: 'btn ghost', onClick: () => closeSignups(r) }, 'Close sign-ups now'), st.playing.length ? open('Preview the foursomes') : null];
   } else if (step === 2) {
     title = 'Set the foursomes';
@@ -448,20 +468,32 @@ export async function join(r, uid) {
 export async function leave(r, uid) {
   await safely(() => deleteDoc(doc(db, 'rounds', r.id, 'signups', uid)), uid === S.user.uid ? "You're out. The next person on the waitlist moves up." : 'Removed from the round.');
 }
-// "Maybe" doesn't hold a spot; it just lets the organizer know who might come.
-async function setMaybe(r, on) {
-  const ref = doc(db, 'rounds', r.id, 'maybes', S.user.uid);
-  const b = writeBatch(db);
-  if (on) { b.set(ref, { createdAt: serverTimestamp() }); if (isOut(r)) b.delete(doc(db, 'rounds', r.id, 'outs', S.user.uid)); } else b.delete(ref);
-  await safely(() => b.commit(), on ? "Marked as maybe. This doesn't hold a spot: tap I'm in when you know." : 'Maybe removed.');
+// "Maybe" doesn't hold a spot; it just lets the organizer know who might come. "Can't make it" lets the
+// organizer stop waiting on you. Golfers mark themselves, and organizers can mark anyone.
+function setMaybe(r, on, uid = S.user.uid) {
+  const own = uid === S.user.uid;
+  return setAnswer(r, on, uid, 'maybes', on
+    ? (own ? "Marked as maybe. This doesn't hold a spot: tap I'm in when you know." : nameOf(uid) + ' is marked "Maybe."')
+    : (own ? 'Maybe removed.' : 'Answer cleared.'));
 }
-
-// "Can't make it" lets the organizer stop waiting on you. It replaces a maybe.
-async function setOut(r, on) {
-  const ref = doc(db, 'rounds', r.id, 'outs', S.user.uid);
+function setOut(r, on, uid = S.user.uid) {
+  const own = uid === S.user.uid;
+  return setAnswer(r, on, uid, 'outs', on
+    ? (own ? 'Got it. Thanks for letting everyone know.' : nameOf(uid) + ' is marked "Can\'t make it."')
+    : (own ? 'Taken back.' : 'Answer cleared.'));
+}
+// A golfer has one answer at a time, so a new one replaces a sign-up or the other mark.
+async function setAnswer(r, on, uid, kind, msg) {
   const b = writeBatch(db);
-  if (on) { b.set(ref, { createdAt: serverTimestamp() }); if (isMaybe(r)) b.delete(doc(db, 'rounds', r.id, 'maybes', S.user.uid)); } else b.delete(ref);
-  await safely(() => b.commit(), on ? "Got it. Thanks for letting everyone know." : 'Taken back.');
+  const at = (sub) => doc(db, 'rounds', r.id, sub, uid);
+  const has = (sub) => (S[sub][r.id] || []).includes(uid);
+  if (on) {
+    const other = kind === 'maybes' ? 'outs' : 'maybes';
+    if (!has(kind)) b.set(at(kind), { createdAt: serverTimestamp() });
+    if (has(other)) b.delete(at(other));
+    if ((S.signups[r.id] || []).some((x) => x.uid === uid)) b.delete(at('signups'));
+  } else b.delete(at(kind));
+  await safely(() => b.commit(), msg);
 }
 
 // ---------- Add to calendar ----------
