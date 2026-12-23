@@ -215,6 +215,13 @@ function yardsKey(holes, tees, t) {
   const named = (x) => keys.find((k) => plain(k) === plain(x.name));
   return named(t) || keys.find((k) => t.color && plain(k) === plain(t.color) && !tees.some((x) => named(x) === k));
 }
+// How long a hole is from the tees a golfer plays there (or played that day), from the course's scorecard:
+// { yards, tee: 'White' }. Null when the scorecard doesn't have them.
+export function holeYards(c, uid, n, played) {
+  const t = teeFor(c, uid, played), holes = scorecardOf(c).filter((x) => x.yards), key = t && yardsKey(holes, c.og.tees, t);
+  const yards = key && Number(holes.find((x) => x.n === n)?.yards[key]);
+  return yards ? { yards, tee: teeName(t) } : null;
+}
 // Every hole, with a total after each nine. t is the tees being looked at, n your course handicap from them (null when unknown).
 function scorecard(holes, t, tees, n) {
   const col = t && yardsKey(holes, tees, t);

@@ -1,12 +1,12 @@
 // Hole maps from OpenStreetMap, private hole notes and hole-by-hole scores.
 import { doc, getDoc, serverTimestamp, setDoc } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
-import { db, fmtDay, friendlyError, h, isFormScreen, ownsCourse, S, safely, toast } from './core.js';
-import { go, header, render } from './render.js';
+import { db, fmtDay, friendlyError, h, isFormScreen, ownsCourse, runsRound, S, safely, toast } from './core.js';
+import { followHole, go, header, render, switchTo } from './render.js';
 import { coursePosition } from './weather.js';
 import { canScore, roundForScores } from './scores.js';
 import { satMap } from './satellite.js';
-import { holesOf, setHole, watchCards } from './live.js';
-import { cheerHole } from './celebrate.js';
+import { holesFor, holesOf, playedTee, watchCards } from './live.js';
+import { holeYards } from './courses.js';
 
 // ---------- Hole maps ----------
 // Hole-by-hole maps come from OpenStreetMap, where volunteers map golf courses: each hole's line from tee
@@ -176,6 +176,13 @@ function holeSvg(map, hole) {
 }
 const HOLE_ORDER = ['fairway', 'water', 'water_hazard', 'tee', 'green', 'bunker'];
 
+// The line above "Hole 8 · Par 5" on the map and the scoring page: "554 yds · White · Hcp 5". Yards are the scorecard's
+// for your own tees; without them, measured on the map if there is one.
+export function holeFacts(c, hole, played) {
+  const card = holeYards(c, S.user.uid, hole.n, played), drawn = card ? null : S.maps[c?.id]?.holes?.find((x) => x.n === hole.n);
+  return [card ? card.yards + ' yds · ' + card.tee : drawn ? 'About ' + holeLength(drawn) + ' yds' : null, hole.hcp ? 'Hcp ' + hole.hcp : null].filter(Boolean).join(' · ');
+}
+
 export function screenHole() {
   const c = S.courses[S.params.course];
   if (!c) return [header('Hole maps', 'Not found', true), h('main', null)];
@@ -186,13 +193,14 @@ export function screenHole() {
   const holes = map.holes;
   let i = holes.findIndex((x) => x.n === Number(S.params.n)); if (i < 0) i = 0;
   const hole = holes[i];
-  const to = (k) => { if (k < 0 || k >= holes.length) return; S.params = { ...S.params, n: holes[k].n }; render(true); };
-  const yds = holeLength(hole);
+  const to = (k) => { if (k < 0 || k >= holes.length) return; S.params = { ...S.params, n: holes[k].n }; followHole(holes[k].n); render(true); };
+  // Par and ranking from the scorecard first, so this page and the scoring page always agree.
+  const listed = holesFor(c.id).find((x) => x.n === hole.n), par = listed?.par || hole.par, hcp = listed?.hcp || hole.hcp;
+  const r = S.params.round ? roundForScores(S.params.round) : null, played = r ? playedTee(r.r, S.user.uid) : undefined;
   const key = S.settings.mapboxKey;
-  const [satPic, satInfo] = key ? satMap(map, hole, key, c.id) : [null, null];
+  const [satPic, satInfo] = key ? satMap(map, hole, key, c.id, holeYards(c, S.user.uid, hole.n, played)) : [null, null];
   // Swipe left or right on the drawn map to change holes.
-  const pic = satPic || h('div', { class: 'holemap' }, holeSvg(map, hole),
-    h('div', { class: 'holechips' }, hole.par ? h('span', null, 'Par ' + hole.par) : null, h('span', null, yds + ' yds'), hole.hcp ? h('span', null, 'Hcp ' + hole.hcp) : null));
+  const pic = satPic || h('div', { class: 'holemap' }, holeSvg(map, hole));
   let sx = null;
   if (!satPic) pic.addEventListener('touchstart', (e) => { sx = e.touches[0].clientX; }, { passive: true });
   if (!satPic) pic.addEventListener('touchend', (e) => { if (sx == null) return; const dx = e.changedTouches[0].clientX - sx; sx = null; if (Math.abs(dx) > 50) to(i + (dx < 0 ? 1 : -1)); });
@@ -200,51 +208,22 @@ export function screenHole() {
     h('button', { class: k === i ? 'on' : '', role: 'tab', 'aria-selected': k === i ? 'true' : 'false', 'aria-label': 'Hole ' + x.n, onClick: () => to(k) }, x.n)));
   setTimeout(() => strip.querySelector('.on')?.scrollIntoView({ inline: 'center', block: 'nearest' }), 0);
   const mine = S.mine[c.id];
-  // Scoring: from a round you played that's today or already over.
-  const r = S.params.round ? roundForScores(S.params.round) : null;
-  let scoreCard = null;
-  if (r && canScore(r.r) && r.playing.includes(S.user.uid) && hole.n <= 18) {
-    const rid = r.r.id, uid = S.user.uid;
-    watchCards(rid);
-    // Rounds scored before scores were shared are only in your own history; the first change here shares that card.
-    const own = () => { const card = holesOf(rid, uid); return Object.keys(card).length ? card : Object.fromEntries((mine?.scores[rid] || []).slice(0, 18).map((v, k) => [k + 1, v]).filter(([, v]) => v)); };
-    const sumText = (card) => { const v = Object.values(card); return v.length ? v.length + (v.length === 1 ? ' hole · ' : ' holes · ') + v.reduce((x, y) => x + y, 0) + ' so far' : 'Tap + or − to start at ' + (hole.par ? 'par' : '4'); };
-    let cur = own()[hole.n];
-    const sum = h('div', { class: 'muted small' }, sumText(own()));
-    const num = h('span', { 'aria-live': 'polite', 'aria-label': cur ? cur + ' strokes' : 'No score yet' }, cur || '–');
-    const set = (v) => {
-      const card = own();
-      card[hole.n] = Math.max(1, Math.min(15, v));
-      const shared = holesOf(rid, uid);
-      for (const [n, x] of Object.entries(card)) if (shared[n] !== x) setHole(rid, uid, Number(n), x);
-      cheerHole(rid, uid, hole);
-      cur = card[hole.n]; num.textContent = cur; num.setAttribute('aria-label', cur + ' strokes');
-      sum.textContent = sumText(card);
-      keepMyHoles(c.id, rid, r.r.date, card);
-    };
-    scoreCard = h('div', { class: 'card' },
-      h('div', { style: 'display:flex;align-items:center;justify-content:space-between;gap:12px' },
-        h('div', null, h('div', { class: 'title' }, 'Your score'), sum),
-        h('div', { class: 'stepper' },
-          h('button', { 'aria-label': 'One less', onClick: () => set(cur ? cur - 1 : (hole.par || 4)) }, '−'),
-          num,
-          h('button', { 'aria-label': 'One more', onClick: () => set(cur ? cur + 1 : (hole.par || 4)) }, '+'))),
-      h('div', { class: 'btns' },
-        h('button', { class: 'smallbtn', onClick: () => go('card', { id: rid, n: hole.n }) }, 'Score my foursome'),
-        h('button', { class: 'smallbtn', onClick: () => go('live', { id: rid }) }, 'Leaderboard')));
+  // During a round, the Score button opens the scoring page at this hole.
+  let score = null;
+  if (r && canScore(r.r) && (r.playing.includes(S.user.uid) || runsRound(r.r)) && hole.n <= holesFor(c.id).length) {
+    watchCards(r.r.id);
+    score = h('button', { class: 'iconbtn textbtn', 'aria-label': 'Score hole ' + hole.n, onClick: () => switchTo('card', { id: r.r.id, n: hole.n }) }, 'Score');
   }
   // Your history on this hole, from every round you scored hole by hole here.
   let hist = null;
   if (mine) {
     const past = Object.entries(mine.scores).map(([rid, a]) => ({ d: mine.dates[rid] || '', v: a?.[hole.n - 1] })).filter((x) => x.v).sort((a, b) => b.d.localeCompare(a.d));
-    hist = h('div', { class: 'card' }, h('div', { class: 'title' }, 'Your history here'),
-      past.length ? [
-        h('div', { class: 'histline' },
-          h('div', null, h('b', null, (past.reduce((t, x) => t + x.v, 0) / past.length).toFixed(1)), h('span', null, 'average')),
-          h('div', null, h('b', null, Math.min(...past.map((x) => x.v))), h('span', null, 'best')),
-          h('div', null, h('b', null, past.length), h('span', null, past.length === 1 ? 'round' : 'rounds'))),
-        h('div', { class: 'muted small' }, 'Last: ' + past.slice(0, 5).map((x) => x.v + (x.d ? ' (' + fmtDay(x.d, { month: 'short', day: 'numeric' }) + ')' : '')).join(', '))]
-        : h('div', { class: 'muted small' }, 'Your scores on this hole show up here once you enter them hole by hole.'));
+    if (past.length) hist = h('div', { class: 'card' }, h('div', { class: 'title' }, 'Your history here'),
+      h('div', { class: 'histline' },
+        h('div', null, h('b', null, (past.reduce((t, x) => t + x.v, 0) / past.length).toFixed(1)), h('span', null, 'average')),
+        h('div', null, h('b', null, Math.min(...past.map((x) => x.v))), h('span', null, 'best')),
+        h('div', null, h('b', null, past.length), h('span', null, past.length === 1 ? 'round' : 'rounds'))),
+      h('div', { class: 'muted small' }, 'Last: ' + past.slice(0, 5).map((x) => x.v + (x.d ? ' (' + fmtDay(x.d, { month: 'short', day: 'numeric' }) + ')' : '')).join(', ')));
   }
   let notes = null;
   if (mine) {
@@ -252,20 +231,22 @@ export function screenHole() {
     box.addEventListener('input', () => { mine.notes[hole.n] = box.value.slice(0, 500); if (!mine.notes[hole.n]) delete mine.notes[hole.n]; saveMine(c.id); });
     notes = h('div', { class: 'card' }, h('label', null, 'My notes', box), h('div', { class: 'muted small' }, 'Only you can see these.'));
   }
-  return [header(c.name, 'Hole ' + hole.n, true), h('main', null,
+  return [header(holeFacts(c, { n: hole.n, hcp }, played) || c.name, 'Hole ' + hole.n + (par ? ' · Par ' + par : ''), true, score, 'holehead'), h('main', null,
     strip,
-    pic,
     satInfo,
+    pic,
     h('div', { class: 'btns' },
       h('button', { class: 'btn quiet', disabled: i === 0, onClick: () => to(i - 1) }, i > 0 ? '‹ Hole ' + holes[i - 1].n : '‹'),
       h('button', { class: 'btn quiet', disabled: i === holes.length - 1, onClick: () => to(i + 1) }, i < holes.length - 1 ? 'Hole ' + holes[i + 1].n + ' ›' : '›')),
-    scoreCard,
-    hist,
     notes,
+    hist,
+    score ? h('button', { class: 'btn ghost', onClick: () => go('live', { id: r.r.id }) }, 'See the leaderboard') : null,
     h('div', { class: 'muted small', style: 'text-align:center' }, 'Map data © OpenStreetMap contributors'))];
 }
 // The button that opens a course's hole maps (from the course page, a round, or scores).
+// From a round it opens at the first hole you have no score on.
 export function holeMapsButton(courseId, round, label, cls) {
   if (!hasMap(courseId)) return null;
-  return h('button', { class: cls || 'btn ghost', onClick: () => go('hole', { course: courseId, n: 1, round: round || null }) }, label || 'Hole maps');
+  const open = () => { const card = round ? holesOf(round, S.user.uid) : {}; go('hole', { course: courseId, n: S.maps[courseId].holes.find((x) => !card[x.n])?.n || 1, round: round || null }); };
+  return h('button', { class: cls || 'btn ghost', onClick: open }, label || 'Hole maps');
 }

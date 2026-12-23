@@ -73,6 +73,16 @@ export function back() {
   S.screen = prev.screen; S.params = prev.params; S.pick = null;
   render(true); window.scrollTo(0, 0);
 }
+// Between a hole's map and its scores. Going back and forth doesn't pile up screens: if the other page is the one you
+// came from, this goes back to it, on the hole you're on now. followHole keeps the page behind this one on the same
+// hole too, for the Back arrow.
+const PAIR = { card: 'hole', hole: 'card' };
+const behind = () => { const p = S.history[S.history.length - 1]; return p && p.screen === PAIR[S.screen] && (S.screen === 'card' ? p.params.round === S.params.id : p.params.id === S.params.round) ? p : null; };
+export function followHole(n) { const p = behind(); if (p) p.params = { ...p.params, n }; }
+export function switchTo(screen, params) {
+  const p = behind();
+  if (p) { p.params = { ...p.params, n: params.n }; back(); } else go(screen, params);
+}
 // From another tab, the phone's Back goes to Rounds before it leaves the app.
 export function tab(screen) { S.history = screen === 'rounds' ? [] : [{ screen: 'rounds', params: {} }]; S.screen = screen; S.params = {}; S.pick = null; render(true); window.scrollTo(0, 0); }
 
