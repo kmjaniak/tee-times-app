@@ -137,9 +137,8 @@ function teeSheet(title, c, now, pick) {
   sheet(title, c.og.tees.filter((t) => t.rating && t.slope).map((t) => ({
     label: (t === now ? '✓ ' : '') + teeName(t) + (t.yardage ? ' · ' + yds(t.yardage) + ' yds' : ''), run: () => pick(t) })));
 }
-function pickTees(c) {
-  teeSheet('Your tees at ' + c.name, c, teeFor(c, S.user.uid), (t) => safely(async () => { await updateDoc(doc(db, 'members', S.user.uid), { ['tees.' + c.id]: teeKey(t) }); S.standings = null; render(true); }, 'Saved. You play the ' + t.name + ' tees at ' + c.name + ' from now on.'));
-}
+const saveMyTees = (c, t) => safely(async () => { await updateDoc(doc(db, 'members', S.user.uid), { ['tees.' + c.id]: teeKey(t) }); S.standings = null; render(true); }, 'Saved. You play the ' + t.name + ' tees at ' + c.name + ' from now on.');
+function pickTees(c) { teeSheet('Your tees at ' + c.name, c, teeFor(c, S.user.uid), (t) => saveMyTees(c, t)); }
 // Once a round has scores it keeps its own tees. This changes them for that round only.
 export function pickRoundTees(r, uid, played) {
   const c = S.courses[r.courseId], mine = uid === S.user.uid;
@@ -179,30 +178,44 @@ function fold(key, label, sub, body) {
   return h('details', { class: 'faq', open: S.rosterOpen[key] || null, onToggle: (e) => { S.rosterOpen[key] = e.target.open; } },
     h('summary', null, h('div', { class: 'grow' }, label, h('div', { class: 'muted small' }, sub))), h('div', { class: 'fold' }, body));
 }
-// Your tees and course handicap, then rows for the scorecard, every set of tees and the hole maps.
+// Which tees to look at. It starts on the ones you play here, and the course handicap and scorecard follow it.
+// Looking at other tees changes nothing until you tap the button to play them from now on.
+function teePicker(c, tees, t, my, n) {
+  const key = teeKey(t), hcp = hcpRaw(S.user.uid), rated = t.rating && t.slope;
+  const facts = [t.rating && 'Rating ' + t.rating.toFixed(1), t.slope && 'slope ' + t.slope].filter(Boolean).join(' · ');
+  return h('div', { class: 'card' },
+    h('label', null, 'Tees', h('select', { onChange: (e) => { S.params.tee = e.target.value; render(true); } }, tees.map((x) =>
+      h('option', { value: teeKey(x), selected: x === t }, teeName(x) + (x.yardage ? ' · ' + yds(x.yardage) + ' yds' : '') + (x === my ? ' (yours)' : ''))))),
+    my ? null : h('div', { class: 'muted small' }, 'There are no ' + teeOf(S.user.uid).toLowerCase() + ' tees here, so pick the ones you play.'),
+    h('div', { class: 'muted small' }, facts || 'No rating and slope on file for these tees.'),
+    n != null ? h('div', { style: 'display:flex;align-items:center' }, h('span', null, 'Your course handicap: ', h('b', null, n < 0 ? '+' + -n : n)), strokesInfo(c, S.user.uid, hcp, 18, 100, key))
+      : rated && isNaN(parseFloat(hcp)) ? h('button', { class: 'linkbtn', onClick: () => tab('profile') }, 'Add your handicap to see your strokes here') : null,
+    rated && t !== my ? h('button', { class: 'smallbtn', style: 'align-self:flex-start', onClick: () => saveMyTees(c, t) }, 'Make these my tees here') : null);
+}
+// The tees to look at, then rows for the scorecard and the hole maps.
 function aboutTheHoles(c) {
-  const og = c.og, tees = (og?.tees || []).filter((t) => t.yardage || t.rating), holes = scorecardOf(c), maps = hasMap(c.id);
-  const my = teeFor(c, S.user.uid), hcp = hcpRaw(S.user.uid), n = my && !isNaN(parseFloat(hcp)) ? strokesAt(c, S.user.uid, hcp) : null;
-  const strokes = n != null ? h('div', { style: 'display:flex;align-items:center' }, h('span', null, 'Your course handicap: ', h('b', null, n < 0 ? '+' + -n : n)), strokesInfo(c, S.user.uid, hcp))
-    : my ? h('button', { class: 'linkbtn', onClick: () => tab('profile') }, 'Add your handicap to see your strokes here') : null;
-  const teesRow = myTeesRow(c);
+  const tees = (c.og?.tees || []).filter((t) => t.yardage || t.rating), holes = scorecardOf(c), maps = hasMap(c.id);
+  const my = teeFor(c, S.user.uid), t = tees.find((x) => teeKey(x) === S.params.tee) || my || tees[0];
+  const hcp = hcpRaw(S.user.uid), n = t?.rating && t.slope && !isNaN(parseFloat(hcp)) ? strokesAt(c, S.user.uid, hcp, 18, 1, teeKey(t)) : null;
   return [h('h2', null, 'The course'),
-    teesRow || strokes ? h('div', { class: 'card' }, teesRow, strokes) : null,
+    t ? teePicker(c, tees, t, my, n) : null,
     holes.length ? null : h('div', { class: 'card' }, h('div', { class: 'title' }, 'No scorecard yet'),
       h('div', { class: 'muted' }, "The app doesn't have this course's " + (tees.length ? 'hole-by-hole pars and yards' : 'pars, yards and tees') + ' on file.' + (isAdmin() ? ' To look for them, tap Edit course and pick it from the search again.' : ''))),
-    holes.length || maps || tees.length ? h('div', { class: 'list' },
-      holes.length ? fold('card:' + c.id, 'Scorecard', 'Pars, yards and the hardest holes', scorecard(holes, my, n)) : null,
-      tees.length ? fold('tees:' + c.id, 'All tees', tees.length + (tees.length === 1 ? ' set' : ' sets') + ', with yards, rating and slope', tees.map((t) => h('div', { class: 'row' },
-        h('span', { class: 'dot', style: 'background:' + teeDot(t) }),
-        h('span', { class: 'grow', style: t === my ? 'font-weight:700' : '' }, teeName(t)),
-        h('span', { class: 'muted small' }, yds(t.yardage) + ' yds' + (t.rating ? ' · ' + t.rating.toFixed(1) + ' / ' + (t.slope ?? '–') : ''))))) : null,
+    holes.length || maps ? h('div', { class: 'list' },
+      holes.length ? fold('card:' + c.id, 'Scorecard', t ? 'From the ' + teeName(t) + ' tees' : 'Pars and the hardest holes', scorecard(holes, t, tees, n)) : null,
       maps ? h('button', { class: 'row hubrow', onClick: () => go('hole', { course: c.id, n: 1, round: null }) },
         h('div', { class: 'grow' }, h('div', { style: 'font-weight:600' }, 'Hole maps'), h('div', { class: 'muted small' }, 'See each hole from tee to green')), svgIcon('M9 6l6 6-6 6')) : null) : null];
 }
-// Every hole, with a total after each nine. my is the tees they play here, n their course handicap (null when unknown).
-function scorecard(holes, my, n) {
-  const colors = [...new Set(holes.flatMap((x) => Object.keys(x.yards)))], mine = my ? teeColorKey(my) : '';
-  const col = colors.includes(mine) ? mine : colors[0];
+// Which of a scorecard's yardages belong to a set of tees. They're filed under its name ("red_fairlady_1") or, when
+// no other tees go by that name, its color. Undefined when the scorecard doesn't have these tees.
+function yardsKey(holes, tees, t) {
+  const plain = (x) => x.toLowerCase().replace(/[^a-z0-9]/g, ''), keys = [...new Set(holes.flatMap((x) => Object.keys(x.yards)))];
+  const named = (x) => keys.find((k) => plain(k) === plain(x.name));
+  return named(t) || keys.find((k) => t.color && plain(k) === plain(t.color) && !tees.some((x) => named(x) === k));
+}
+// Every hole, with a total after each nine. t is the tees being looked at, n your course handicap from them (null when unknown).
+function scorecard(holes, t, tees, n) {
+  const col = t && yardsKey(holes, tees, t);
   const ranked = holes.every((x) => x.hcp), by = n != null && ranked ? strokesByHole(n, holes) : null;
   const row = (x) => h('tr', null, h('th', { scope: 'row' }, x.n), h('td', null, x.par), col ? h('td', null, x.yards[col] || '–') : null,
     ranked ? h('td', { 'aria-label': 'Ranking ' + x.hcp + (by?.[x.n] > 0 ? ', you get ' + by[x.n] : '') }, x.hcp, h('span', { class: 'sdot' }, by?.[x.n] > 0 ? '•'.repeat(by[x.n]) : '')) : null);
@@ -213,7 +226,7 @@ function scorecard(holes, my, n) {
   return [h('table', { class: 'scard' },
     h('thead', null, h('tr', null, ['Hole', 'Par', col ? 'Yards' : null, ranked ? 'Ranking' : null].filter(Boolean).map((x) => h('th', { scope: 'col' }, x)))),
     h('tbody', null, nines.map((xs, i) => [xs.map(row), total(names[i], xs)]), nines.length === 2 ? total('Total', holes) : null)),
-  h('div', { class: 'muted small foldnote' }, [col ? 'Yards are from the ' + (col === mine ? teeName(my) : col) + ' tees.' : null, ranked ? 'Ranking 1 is the hardest hole.' : null, by && n > 0 ? 'Each dot is a stroke you get.' : null].filter(Boolean).join(' '))];
+  h('div', { class: 'muted small foldnote' }, [col ? null : 'Yards for each hole aren\'t on file for these tees.', ranked ? 'Ranking 1 is the hardest hole.' : null, by && n > 0 ? 'Each dot is a stroke you get.' : null].filter(Boolean).join(' '))];
 }
 
 // Your own scores from every round at a course. Shown from memory at once, and looked up again after a minute.
