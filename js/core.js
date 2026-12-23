@@ -77,16 +77,21 @@ export const me = () => S.members[S.user?.uid];
 // Three roles, which admins set on the Group tab:
 //  - Admins run the group (golfers, invites, courses, settings) and every round. They're listed by email in
 //    settings.organizers (its name from before there were roles), and need that email confirmed.
-//  - Organizers (settings.roundOrganizers, by uid) can post rounds, and run the rounds they post or are added to.
+//  - Organizers (settings.roundOrganizers) can post rounds, and run the rounds they post or are added to. They're
+//    listed by uid, or by email when they were given the role before they joined (it needs that email confirmed).
 //  - Members are everyone else. The database rules check all of this too.
 export const listedAdmin = () => !!(S.user && S.settings && (S.settings.organizers || []).includes((S.user.email || '').toLowerCase()));
 export const isAdmin = () => listedAdmin() && !!S.user.emailVerified;
 export const roleOf = (uid) => {
   const m = S.members[uid];
-  if (isRoster(uid) || !m) return 'member';
-  return m.email && (S.settings?.organizers || []).includes(m.email) ? 'admin' : (S.settings?.roundOrganizers || []).includes(uid) ? 'organizer' : 'member';
+  if (!m) return 'member';
+  const orgs = S.settings?.roundOrganizers || [];
+  return m.email && (S.settings?.organizers || []).includes(m.email) ? 'admin' : orgs.includes(uid) || (m.email && orgs.includes(m.email)) ? 'organizer' : 'member';
 };
-export const canPost = () => isAdmin() || !!S.user && (S.settings?.roundOrganizers || []).includes(S.user.uid);
+export const canPost = () => {
+  const orgs = S.settings?.roundOrganizers || [], u = S.user;
+  return isAdmin() || !!u && (orgs.includes(u.uid) || (!!u.emailVerified && !!u.email && orgs.includes(u.email.toLowerCase())));
+};
 // Who runs a round: whoever posted it, unless others were added or it was handed over.
 export const organizersOf = (r) => r.organizers || (r.createdBy ? [r.createdBy] : []);
 export const runsRound = (r) => isAdmin() || (canPost() && organizersOf(r).includes(S.user.uid));

@@ -50,11 +50,11 @@ const devices = {}; // uid -> [{ id, sub }]
   const x = d.data();
   if (x.uid && members[x.uid] && x.sub?.endpoint) (devices[x.uid] ||= []).push({ id: d.id, sub: x.sub });
 });
-// Admins are listed by email (settings.organizers), organizers by uid (see js/core.js).
+// Admins are listed by email (settings.organizers), organizers by uid or email (see js/core.js).
 const adminUids = Object.keys(members).filter((u) => members[u].email && (settings.organizers || []).includes(members[u].email));
 // Who runs a round: its own organizers, or every admin if none of those still has a role.
 const runners = (r) => {
-  const own = (r.organizers || [r.createdBy]).filter((u) => adminUids.includes(u) || (members[u] && (settings.roundOrganizers || []).includes(u)));
+  const own = (r.organizers || [r.createdBy]).filter((u) => adminUids.includes(u) || (members[u] && [u, members[u].email].some((x) => x && (settings.roundOrganizers || []).includes(x))));
   return own.length ? own : adminUids;
 };
 const metaRef = db.doc('alertState/_meta');
