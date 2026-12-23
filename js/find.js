@@ -102,7 +102,7 @@ async function nearbyCourses(from) {
 // The Google key is pasted by an admin in the group's Settings (kept in the database, not in the code), and only
 // works from this site. Google bills per request, so searches wait for a pause in typing and need 3+ letters.
 const PLACES = 'https://places.googleapis.com/v1/';
-async function placesFetch(path, opts = {}) {
+export async function placesFetch(path, opts = {}) {
   const r = await fetch(PLACES + path, { ...opts, headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': S.settings.placesKey, ...(opts.headers || {}) } });
   if (!r.ok) throw new Error('places ' + r.status);
   return r.json();
@@ -143,7 +143,7 @@ const names = (big, small) => { const own = ownWords(small), all = new Set(cours
 // "Pines Course" and "River Course" are two courses, whatever else the names share. "BlackWolf" and "Black Wolf" are one.
 const courseTag = (name) => courseWords((name.match(/(\S+)\s+course\s*$/i) || [])[1]).join('');
 const squash = (name) => courseWords(name).join('');
-function related(a, b) {
+export function related(a, b) {
   const ta = courseTag(a), tb = courseTag(b);
   if (ta && tb && ta !== tb) return false;
   return names(a, b) || names(b, a) || (!!squash(a) && squash(a) === squash(b));
@@ -210,7 +210,7 @@ async function cardOf(x) {
 
 // Everything both databases have on one result.
 async function detailsOf(x, session) {
-  const out = { name: x.name, address: x.where, phone: '', website: '', lat: x.spot?.lat ?? null, lng: x.spot?.lng ?? null, og: null, google: false };
+  const out = { name: x.name, address: x.where, phone: '', website: '', lat: x.spot?.lat ?? null, lng: x.spot?.lng ?? null, og: null, google: false, placeId: x.place?.placeId || '' };
   const [d, det] = await Promise.all([
     x.place ? placesFetch('places/' + encodeURIComponent(x.place.placeId) + '?sessionToken=' + session, { headers: { 'X-Goog-FieldMask': 'displayName,formattedAddress,nationalPhoneNumber,websiteUri,location' } }).catch((e) => { console.error(e); return null; }) : null,
     x.og ? cardOf(x).catch((e) => { console.error(e); return null; }) : null]);
