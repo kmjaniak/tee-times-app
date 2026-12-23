@@ -79,7 +79,7 @@ async function groupSheet() {
     { label: 'Create a group', run: () => go('createGroup') },
   ], h('div', null, "You're in ", h('b', null, nameFor(S.groupId)), '.'));
 }
-// The open group's name at the top of Home and Group. Tapping it switches.
+// The open group's name at the top of Home, Courses and Group. Tapping it switches.
 export const groupSwitch = () => h('button', { class: 'switch', 'aria-label': groupTitle() + ', switch groups', onClick: groupSheet }, h('span', null, groupTitle()), svgIcon('M6 9l6 6 6-6'));
 const groupTitle = () => S.settings.groupName || 'Our golf group';
 
