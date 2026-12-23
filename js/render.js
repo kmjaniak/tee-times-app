@@ -1,6 +1,6 @@
 // Drawing the current screen: routing, the header and the tab bar.
 import { app, h, hideToast, isFormScreen, isAdmin, me, S, svgIcon } from './core.js';
-import { screenAuth, screenInstall, screenLinkEmail, screenSetup } from './signin.js';
+import { screenAuth, screenInstall, screenLinkEmail } from './signin.js';
 import { screenPending } from './invites.js';
 import { screenGuest, screenRound, screenRounds } from './rounds.js';
 import { screenCourse, screenCourses, screenEditCourse } from './courses.js';
@@ -173,11 +173,9 @@ function route() {
   if (!S.gate.started) {
     const g = S.gate;
     if (g.access === undefined || g.self === undefined || (S.settings === undefined && !g.settingsDenied) || S.myRequest === undefined || S.myInvite === undefined) return [h('div', { class: 'center' }, 'Loading…')];
-    if (S.settings === null) { S.screen = 'setup'; return screenSetup(); }
     S.screen = 'pending'; return screenPending();
   }
-  if (S.settings === undefined || !S.membersLoaded) return [h('div', { class: 'center' }, 'Loading…')];
-  if (S.settings === null) { S.screen = 'setup'; return screenSetup(); }
+  if (!S.settings || !S.membersLoaded) return [h('div', { class: 'center' }, 'Loading…')];
   if (!me() && S.screen !== 'install') { S.screen = 'profile'; return screenProfile(true); }
   if (openRound && S.roundsLoaded) {
     if (S.rounds.some((x) => x.id === openRound)) { S.history = [{ screen: 'rounds', params: {} }]; S.screen = 'round'; S.params = { id: openRound }; }

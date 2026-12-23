@@ -1,12 +1,12 @@
 // The rounds list, a round, signing up, guests and adding to calendar.
 import {
-  collection, deleteDoc, deleteField, doc, getDocs, limit, orderBy, query, serverTimestamp, setDoc, Timestamp, updateDoc,
-  where, writeBatch
+  deleteDoc, deleteField, getDocs, limit, orderBy, query, serverTimestamp, setDoc, Timestamp, updateDoc, where,
+  writeBatch
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import {
-  avatar, canPost, courseName, db, digits, faces, firstOf, fmtDay, fmtDeadline, fmtHcp, fmtTime, h, isClosed, isGuest,
-  isAdmin, isIOS, isRoster, isStandalone, me, nameOf, organizersOf, parseDay, roleOf, runsRound, S, safely, sheet, SHOW_CALENDAR, shrinkPhoto,
-  svgIcon, TEE_COLOR, teeOf, toast, todayStr
+  avatar, canPost, courseName, db, digits, faces, firstOf, fmtDay, fmtDeadline, fmtHcp, fmtTime, gcol, gdoc, h,
+  isClosed, isGuest, isAdmin, isIOS, isRoster, isStandalone, me, nameOf, organizersOf, parseDay, roleOf, runsRound, S,
+  safely, sheet, SHOW_CALENDAR, shrinkPhoto, svgIcon, TEE_COLOR, teeOf, toast, todayStr
 } from './core.js';
 import { roundState } from './data.js';
 import { back, countdownText, go, header, navBar, render, tab } from './render.js';
@@ -180,9 +180,9 @@ function emptyNextCard() {
   else {
     body.push(h('div', { class: 'muted', style: 'margin-top:6px' }, 'When the organizer posts the next round, it shows up right here.'));
     if (on && me()?.alerts?.newRound !== false) body.push(h('div', { class: 'small', style: 'margin-top:14px;font-weight:600;color:var(--green)' }, "You'll get an alert when it's posted."));
-    else if (on) body.push(h('button', { class: 'btn', onClick: () => safely(() => updateDoc(doc(db, 'members', S.user.uid), { 'alerts.newRound': true }), "You'll get an alert when the next round is posted.") }, bell, "Notify me when it's posted"));
+    else if (on) body.push(h('button', { class: 'btn', onClick: () => safely(() => updateDoc(gdoc('members', S.user.uid), { 'alerts.newRound': true }), "You'll get an alert when the next round is posted.") }, bell, "Notify me when it's posted"));
     else if (can && S.settings.vapidPublicKey && Notification.permission !== 'denied') body.push(h('button', { class: 'btn', onClick: () => safely(async () => {
-      if (await turnOnAlerts()) { if (me()?.alerts?.newRound === false) await updateDoc(doc(db, 'members', S.user.uid), { 'alerts.newRound': true }); render(true); }
+      if (await turnOnAlerts()) { if (me()?.alerts?.newRound === false) await updateDoc(gdoc('members', S.user.uid), { 'alerts.newRound': true }); render(true); }
     }) }, bell, "Notify me when it's posted"));
     else if (isIOS() && !isStandalone()) body.push(h('button', { class: 'btn', onClick: () => go('install') }, bell, 'Get alerts on my phone'));
   }
@@ -192,7 +192,7 @@ function emptyNextCard() {
 async function loadLastRound() {
   S.lastRound = null;
   try {
-    const snap = await getDocs(query(collection(db, 'rounds'), where('date', '<', todayStr()), orderBy('date', 'desc'), limit(1)));
+    const snap = await getDocs(query(gcol('rounds'), where('date', '<', todayStr()), orderBy('date', 'desc'), limit(1)));
     S.lastRound = snap.empty ? null : { id: snap.docs[0].id, ...snap.docs[0].data() };
   } catch (e) { console.error(e); }
   if (S.screen === 'rounds' || !S.screen) render();
@@ -412,7 +412,7 @@ function organizerSteps(r, st, closed) {
 }
 async function closeSignups(r) {
   if (!confirm('Close sign-ups now? Golfers can\'t sign up or drop out in the app after this. You can still add or remove people.')) return;
-  await safely(() => updateDoc(doc(db, 'rounds', r.id), { deadline: Timestamp.now() }), 'Sign-ups closed. Next, check the foursomes.');
+  await safely(() => updateDoc(gdoc('rounds', r.id), { deadline: Timestamp.now() }), 'Sign-ups closed. Next, check the foursomes.');
 }
 
 // The ••• menu on a round, for organizers. Delete sits apart at the bottom.
@@ -427,8 +427,8 @@ function roundMenu(r, st) {
       if (!confirm('Delete this round and all its sign-ups? This cannot be undone.')) return;
       await safely(async () => {
         const b = writeBatch(db);
-        for (const sub of ['signups', 'maybes', 'outs', 'scores', 'cards']) (await getDocs(collection(db, 'rounds', r.id, sub))).forEach((d) => b.delete(d.ref));
-        b.delete(doc(db, 'rounds', r.id)); await b.commit();
+        for (const sub of ['signups', 'maybes', 'outs', 'scores', 'cards']) (await getDocs(gcol('rounds', r.id, sub))).forEach((d) => b.delete(d.ref));
+        b.delete(gdoc('rounds', r.id)); await b.commit();
         tab('rounds');
       }, 'Round deleted.');
     } },
@@ -438,7 +438,7 @@ function roundMenu(r, st) {
 // an admin made organizers (or admins) can be picked, and a round always keeps at least one.
 function organizersSheet(r) {
   const now = organizersOf(r).filter((u) => roleOf(u) !== 'member');
-  const save = (list, msg) => safely(() => updateDoc(doc(db, 'rounds', r.id), { organizers: list }), msg);
+  const save = (list, msg) => safely(() => updateDoc(gdoc('rounds', r.id), { organizers: list }), msg);
   const others = Object.keys(S.members).filter((u) => !isRoster(u) && roleOf(u) !== 'member' && !now.includes(u)).sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
   sheet('Who organizes this round', [
     ...(now.length > 1 ? now.map((u) => ({ label: 'Remove ' + nameOf(u), cls: 'danger', run: () => {
@@ -457,16 +457,16 @@ function addGolferSheet(r, st) {
 
 export async function join(r, uid) {
   const b = writeBatch(db);
-  b.set(doc(db, 'rounds', r.id, 'signups', uid), { createdAt: serverTimestamp() });
-  if (isMaybe(r, uid)) b.delete(doc(db, 'rounds', r.id, 'maybes', uid));
-  if (isOut(r, uid)) b.delete(doc(db, 'rounds', r.id, 'outs', uid));
+  b.set(gdoc('rounds', r.id, 'signups', uid), { createdAt: serverTimestamp() });
+  if (isMaybe(r, uid)) b.delete(gdoc('rounds', r.id, 'maybes', uid));
+  if (isOut(r, uid)) b.delete(gdoc('rounds', r.id, 'outs', uid));
   const who = uid === S.user.uid ? null : nameOf(uid);
   await safely(() => b.commit(), roundState(r).full
     ? (who ? who + ' is on the waitlist.' : "You're on the waitlist. You'll move up if someone drops.")
     : (who ? who + ' is in.' : "You're in!"));
 }
 export async function leave(r, uid) {
-  await safely(() => deleteDoc(doc(db, 'rounds', r.id, 'signups', uid)), uid === S.user.uid ? "You're out. The next person on the waitlist moves up." : 'Removed from the round.');
+  await safely(() => deleteDoc(gdoc('rounds', r.id, 'signups', uid)), uid === S.user.uid ? "You're out. The next person on the waitlist moves up." : 'Removed from the round.');
 }
 // "Maybe" doesn't hold a spot; it just lets the organizer know who might come. "Can't make it" lets the
 // organizer stop waiting on you. Golfers mark themselves, and organizers can mark anyone.
@@ -485,7 +485,7 @@ function setOut(r, on, uid = S.user.uid) {
 // A golfer has one answer at a time, so a new one replaces a sign-up or the other mark.
 async function setAnswer(r, on, uid, kind, msg) {
   const b = writeBatch(db);
-  const at = (sub) => doc(db, 'rounds', r.id, sub, uid);
+  const at = (sub) => gdoc('rounds', r.id, sub, uid);
   const has = (sub) => (S[sub][r.id] || []).includes(uid);
   if (on) {
     const other = kind === 'maybes' ? 'outs' : 'maybes';
@@ -562,7 +562,7 @@ export function logoCard() {
   const picker = h('input', { type: 'file', accept: 'image/*', style: 'display:none' });
   picker.addEventListener('change', async () => {
     const f = picker.files[0]; if (!f) return;
-    try { const logo = await shrinkPhoto(f); await safely(() => updateDoc(doc(db, 'settings', 'app'), { logo }), 'Group picture updated.'); render(true); }
+    try { const logo = await shrinkPhoto(f); await safely(() => updateDoc(gdoc(), { logo }), 'Group picture updated.'); render(true); }
     catch (e) { toast(e.message); }
   });
   const cur = S.settings.logo;
@@ -573,7 +573,7 @@ export function logoCard() {
         : h('div', { class: 'muted small', style: 'width:72px;height:72px;border-radius:50%;border:1.5px dashed #B9C2BC;display:flex;align-items:center;justify-content:center;text-align:center' }, 'None'),
       h('div', { style: 'display:flex;flex-direction:column;gap:6px;flex:1' },
         h('button', { class: 'btn ghost', type: 'button', onClick: () => picker.click() }, cur ? 'Change picture' : 'Add a picture'),
-        cur ? h('button', { class: 'linkbtn', type: 'button', onClick: () => safely(async () => { await updateDoc(doc(db, 'settings', 'app'), { logo: deleteField() }); render(true); }, 'Removed.') }, 'Remove picture') : null)),
+        cur ? h('button', { class: 'linkbtn', type: 'button', onClick: () => safely(async () => { await updateDoc(gdoc(), { logo: deleteField() }); render(true); }, 'Removed.') }, 'Remove picture') : null)),
     h('div', { class: 'muted small' }, 'Everyone sees it on the Rounds and Group tabs. It\'s cropped to a square.'),
     picker);
 }
@@ -608,13 +608,13 @@ export function screenGuest() {
         if (v && isNaN(parseFloat(v))) { toast('Handicap should be a number, or leave it blank.'); return; }
         const data = { name: n, handicap: v, tee: tee.value, phone: phone.value.trim() };
         if (g) {
-          safely(async () => { await updateDoc(doc(db, 'rounds', r.id, 'signups', gid), data); back(); }, 'Guest updated.');
+          safely(async () => { await updateDoc(gdoc('rounds', r.id, 'signups', gid), data); back(); }, 'Guest updated.');
           return;
         }
         const id = 'guest_' + S.user.uid.slice(0, 8) + '_' + Date.now().toString(36);
         const full = st.full;
         safely(async () => {
-          await setDoc(doc(db, 'rounds', r.id, 'signups', id), { createdAt: serverTimestamp(), guest: true, ...data, host: S.user.uid });
+          await setDoc(gdoc('rounds', r.id, 'signups', id), { createdAt: serverTimestamp(), guest: true, ...data, host: S.user.uid });
           back();
         }, full ? n + ' is on the waitlist.' : n + ' is in!');
       } }, g ? 'Save guest' : 'Add guest')))];

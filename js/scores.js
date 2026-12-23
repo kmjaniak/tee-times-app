@@ -1,11 +1,11 @@
 // Scores, standings, handicaps and past rounds.
 import {
-  collection, doc, getDocs, limit, orderBy, query, serverTimestamp, updateDoc, where, writeBatch
+  getDocs, limit, orderBy, query, serverTimestamp, updateDoc, where, writeBatch
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import { splitSignups } from '../logic.js';
 import {
-  avatar, courseName, db, firstOf, fmtDay, fmtTime, friendlyError, h, hcpRaw, isAdmin, isGuest,
-  nameOf, nowIs, runsRound, S, safely, toast, todayStr
+  avatar, courseName, db, firstOf, fmtDay, fmtTime, friendlyError, gcol, gdoc, h, hcpRaw, isAdmin, isGuest, nameOf,
+  nowIs, runsRound, S, safely, toast, todayStr
 } from './core.js';
 import { roundState } from './data.js';
 import { back, go, header, render } from './render.js';
@@ -21,7 +21,7 @@ import { canScoreFor, currentGroups, foursomesSet } from './pairings.js';
 // course database (looked up automatically) and the World Handicap System's "best of your last 20" table.
 const scoresOf = (rid) => S.scores[rid] || {};
 async function loadScores(rid) {
-  const ss = await getDocs(collection(db, 'rounds', rid, 'scores'));
+  const ss = await getDocs(gcol('rounds', rid, 'scores'));
   const out = {}; ss.forEach((d) => { out[d.id] = d.data(); });
   S.scores[rid] = out;
   return out;
@@ -66,12 +66,12 @@ export function screenScores() {
         const b = writeBatch(db); let n = 0, bad = '';
         for (const [u, inp] of Object.entries(inputs)) {
           const v = inp.value.trim();
-          if (v === '') { if (have[u]) { b.delete(doc(db, 'rounds', r.id, 'scores', u)); n++; } continue; }
+          if (v === '') { if (have[u]) { b.delete(gdoc('rounds', r.id, 'scores', u)); n++; } continue; }
           const g = Number(v);
           if (!Number.isInteger(g) || g < 18 || g > 200) { bad = nameOf(u); break; }
           if (have[u]?.gross === g) continue;
           const hv = parseFloat(hcpRaw(u));
-          b.set(doc(db, 'rounds', r.id, 'scores', u), { gross: g, hcp: have[u]?.hcp ?? S.cards[r.id]?.[u]?.hcp ?? (isNaN(hv) ? null : hv), ...teeStamp(S.courses[r.courseId], u, have[u]?.tee ?? S.cards[r.id]?.[u]?.tee), by: uid, at: serverTimestamp() }); n++;
+          b.set(gdoc('rounds', r.id, 'scores', u), { gross: g, hcp: have[u]?.hcp ?? S.cards[r.id]?.[u]?.hcp ?? (isNaN(hv) ? null : hv), ...teeStamp(S.courses[r.courseId], u, have[u]?.tee ?? S.cards[r.id]?.[u]?.tee), by: uid, at: serverTimestamp() }); n++;
         }
         if (bad) { toast('Check the score for ' + bad + ': it should be a whole number between 18 and 200.'); return; }
         if (!n) { back(); return; }
@@ -118,8 +118,8 @@ async function fetchStandings() {
   } catch (e) { console.error(e); S.standings = { loading: false, rounds: [], error: true }; }
 }
 async function roundsWithScores(...when) {
-  const snap = await getDocs(query(collection(db, 'rounds'), ...when, orderBy('date', 'desc')));
-  return Promise.all(snap.docs.map(async (x) => { const r = { id: x.id, ...x.data() }; const [scores, cs] = await Promise.all([loadScores(r.id), getDocs(collection(db, 'rounds', r.id, 'cards'))]);
+  const snap = await getDocs(query(gcol('rounds'), ...when, orderBy('date', 'desc')));
+  return Promise.all(snap.docs.map(async (x) => { const r = { id: x.id, ...x.data() }; const [scores, cs] = await Promise.all([loadScores(r.id), getDocs(gcol('rounds', r.id, 'cards'))]);
       const cards = {}; cs.forEach((d) => { cards[d.id] = d.data().holes; }); return { r, scores, cards }; }));
 }
 // Every round there has ever been, for the trophy case: the past year's, plus the older ones Standings leaves out.
@@ -146,7 +146,7 @@ async function fillHistory(rounds) {
     const u = nowIs(k), hv = parseFloat(S.members[u]?.handicap);
     if (isGuest(k) || !S.members[u]) continue;
     const add = { ...(x.tee ? {} : teeStamp(S.courses[r.courseId], u)), ...(x.hcp == null && !isNaN(hv) ? { hcp: hv } : {}) };
-    if (Object.keys(add).length) todo.push({ x, add, ref: doc(db, 'rounds', r.id, 'scores', k) });
+    if (Object.keys(add).length) todo.push({ x, add, ref: gdoc('rounds', r.id, 'scores', k) });
   }
   try {
     for (let i = 0; i < todo.length; i += 400) {
@@ -155,7 +155,7 @@ async function fillHistory(rounds) {
       await b.commit(); part.forEach((q) => Object.assign(q.x, q.add));
     }
     const joined = S.linkInvites.filter((iv) => iv.memberId && iv.usedBy && !S.members[iv.memberId] && S.members[iv.usedBy] && !S.settings.former?.[iv.memberId]);
-    if (joined.length) await updateDoc(doc(db, 'settings', 'app'), Object.fromEntries(joined.map((iv) => ['former.' + iv.memberId, { name: nameOf(iv.usedBy), now: iv.usedBy }])));
+    if (joined.length) await updateDoc(gdoc(), Object.fromEntries(joined.map((iv) => ['former.' + iv.memberId, { name: nameOf(iv.usedBy), now: iv.usedBy }])));
   } catch (e) { console.error(e); }
 }
 // Under Handicap on Profile: works out the golfer's estimate when they ask, and offers to fill it in.
@@ -215,10 +215,10 @@ export function screenStandings() {
 async function loadPast(count = 20) {
   S.past = { loading: true, rounds: [] }; render(true);
   try {
-    const snap = await getDocs(query(collection(db, 'rounds'), where('date', '<', todayStr()), orderBy('date', 'desc'), limit(count)));
+    const snap = await getDocs(query(gcol('rounds'), where('date', '<', todayStr()), orderBy('date', 'desc'), limit(count)));
     const rounds = await Promise.all(snap.docs.map(async (d) => {
       const r = { id: d.id, ...d.data() };
-      const ss = await getDocs(query(collection(db, 'rounds', d.id, 'signups'), orderBy('createdAt')));
+      const ss = await getDocs(query(gcol('rounds', d.id, 'signups'), orderBy('createdAt')));
       const signups = ss.docs.map((x) => {
         const data = x.data();
         if (isGuest(x.id)) S.guests[x.id] = { name: data.name, handicap: data.handicap, tee: data.tee, host: data.host, phone: data.phone || '' };
@@ -240,7 +240,7 @@ async function fixGroups(rounds) {
     const { playing } = splitSignups(signups, (r.teeTimes || []).length * 4), saved = new Set(r.pairings.groups.flatMap((g) => g.players));
     if (playing.every((u) => saved.has(u))) continue;
     const groups = currentGroups(r, { playing });
-    try { await updateDoc(doc(db, 'rounds', r.id), { 'pairings.groups': groups }); r.pairings.groups = groups; } catch (e) { console.error(e); }
+    try { await updateDoc(gdoc('rounds', r.id), { 'pairings.groups': groups }); r.pairings.groups = groups; } catch (e) { console.error(e); }
   }
 }
 export function screenHistory() {

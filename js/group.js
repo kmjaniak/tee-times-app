@@ -1,9 +1,9 @@
 // The Group tab: roster and golfer actions.
 import {
-  arrayRemove, doc, serverTimestamp, setDoc, writeBatch
+  arrayRemove, serverTimestamp, setDoc, writeBatch
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import {
-  avatar, courseName, db, fmtDay, h, isAdmin, isRoster, roleOf, S, safely, sheet, svgIcon, TEES, toast
+  avatar, courseName, db, fmtDay, gdoc, h, isAdmin, isRoster, roleOf, S, safely, sheet, svgIcon, TEES, toast
 } from './core.js';
 import { roundState } from './data.js';
 import { back, go, header, navBar, render } from './render.js';
@@ -96,27 +96,27 @@ function removeGolfer(uid, m) {
       const b = writeBatch(db);
       // A hand-added entry can share its email with a login that has joined, whose role stays.
       const shared = Object.keys(S.members).some((u) => u !== uid && m.email && S.members[u].email === m.email);
-      b.delete(doc(db, 'members', uid));
-      b.update(doc(db, 'settings', 'app'), { ['former.' + uid]: { name: m.name || 'Golfer' }, ...(shared ? { roundOrganizers: arrayRemove(uid) } : roleChange(uid, m, 'member', roleOf(uid))) }); // past rounds keep their name
-      b.delete(doc(db, 'access', uid));
-      if (m.email) b.delete(doc(db, 'invites', m.email));
-      S.linkInvites.filter((iv) => iv.usedBy === uid).forEach((iv) => b.delete(doc(db, 'linkInvites', iv.code)));
+      b.delete(gdoc('members', uid));
+      b.update(gdoc(), { ['former.' + uid]: { name: m.name || 'Golfer' }, ...(shared ? { roundOrganizers: arrayRemove(uid) } : roleChange(uid, m, 'member', roleOf(uid))) }); // past rounds keep their name
+      b.delete(gdoc('access', uid));
+      if (m.email) b.delete(gdoc('invites', m.email));
+      S.linkInvites.filter((iv) => iv.usedBy === uid).forEach((iv) => b.delete(gdoc('linkInvites', iv.code)));
       for (const r of S.rounds) for (const su of S.signups[r.id] || []) {
-        if (su.uid === uid || S.guests[su.uid]?.host === uid) b.delete(doc(db, 'rounds', r.id, 'signups', su.uid));
+        if (su.uid === uid || S.guests[su.uid]?.host === uid) b.delete(gdoc('rounds', r.id, 'signups', su.uid));
       }
-      for (const r of S.rounds) if ((S.maybes[r.id] || []).includes(uid)) b.delete(doc(db, 'rounds', r.id, 'maybes', uid));
-      for (const r of S.rounds) if ((S.outs[r.id] || []).includes(uid)) b.delete(doc(db, 'rounds', r.id, 'outs', uid));
+      for (const r of S.rounds) if ((S.maybes[r.id] || []).includes(uid)) b.delete(gdoc('rounds', r.id, 'maybes', uid));
+      for (const r of S.rounds) if ((S.outs[r.id] || []).includes(uid)) b.delete(gdoc('rounds', r.id, 'outs', uid));
       await b.commit();
       render(true);
     }, (m.name || 'They') + ' was removed from the group.');
 }
 function inviteGolfer(uid, m) {
     if (m.email) {
-      safely(async () => { await setDoc(doc(db, 'invites', m.email), { name: m.name || '', invitedBy: S.user.uid, at: serverTimestamp() }); go('organizers', { section: 'invites' }); },
+      safely(async () => { await setDoc(gdoc('invites', m.email), { name: m.name || '', invitedBy: S.user.uid, at: serverTimestamp() }); go('organizers', { section: 'invites' }); },
         'Invited. Tap Send next to ' + (m.name || 'them') + ' to let them know.');
     } else if (m.phone) {
       const iv = { code: newCode(), name: m.name || '', phone: m.phone };
-      safely(async () => { await setDoc(doc(db, 'linkInvites', iv.code), { name: iv.name, phone: iv.phone, memberId: uid, invitedBy: S.user.uid, at: serverTimestamp() }); go('organizers', { section: 'invites' }); },
+      safely(async () => { await setDoc(gdoc('linkInvites', iv.code), { name: iv.name, phone: iv.phone, memberId: uid, invitedBy: S.user.uid, at: serverTimestamp() }); go('organizers', { section: 'invites' }); },
         'Invited. Tap Text next to ' + (m.name || 'them') + ' to send their link.');
     } else toast('Add their email or cell number first (tap Edit).');
 }
@@ -151,15 +151,15 @@ export function screenEditGolfer() {
     const docId = id || 'm_' + newCode().slice(0, 16);
     const data = { name: n, handicap: v === '' ? null : Math.round(parseFloat(v) * 10) / 10, tee: tee.value, phone: phone.value.trim() };
     safely(async () => {
-      const b = writeBatch(db), settings = doc(db, 'settings', 'app');
-      b.set(doc(db, 'members', docId), roster ? { ...data, email: e, addedBy: S.user.uid } : data, { merge: true });
+      const b = writeBatch(db), settings = gdoc();
+      b.set(gdoc('members', docId), roster ? { ...data, email: e, addedBy: S.user.uid } : data, { merge: true });
       if (!id && now !== 'member') b.update(settings, roleChange(docId, { email: e }, now, was));
       // A role waiting under their old email moves to the new one.
       if (id && roster && was !== 'member' && e !== (m.email || '')) {
         const key = was === 'admin' ? 'organizers' : 'roundOrganizers';
         b.update(settings, { [key]: [...(S.settings[key] || []).filter((x) => x !== m.email && x !== id && x !== e), e || id] });
       }
-      if (invite) b.set(doc(db, 'invites', e), { name: n, invitedBy: S.user.uid, at: serverTimestamp() });
+      if (invite) b.set(gdoc('invites', e), { name: n, invitedBy: S.user.uid, at: serverTimestamp() });
       await b.commit();
       back();
       if (invite) sheet(n + ' is added and invited', [{ label: 'Send the invite', cls: 'solid', run: () => shareInvite(e) }],

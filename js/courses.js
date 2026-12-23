@@ -1,9 +1,11 @@
 // Courses: the list, a course page, editing, and course details from OpenGolfAPI.
 import {
-  addDoc, arrayRemove, arrayUnion, collection, deleteDoc, doc, getDoc, getDocs, limit, query, serverTimestamp, updateDoc, where, writeBatch
+  arrayRemove, arrayUnion, collection, deleteDoc, doc, getDoc, getDocs, limit, query, serverTimestamp,
+  updateDoc, where, writeBatch
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import {
-  db, digits, firstOf, fmtDay, fmtTime, h, hcpRaw, isIOS, isAdmin, me, nowIs, S, safely, sheet, svgIcon, TEE_COLOR, teeOf, TEES, toast, todayStr
+  db, digits, firstOf, fmtDay, fmtTime, gcol, gdoc, h, hcpRaw, isIOS, isAdmin, me, nowIs, ownsCourse, S, safely, sheet, svgIcon,
+  TEE_COLOR, teeOf, TEES, toast, todayStr
 } from './core.js';
 import { roundState } from './data.js';
 import { courseHandicap, strokesByHole } from '../logic.js';
@@ -62,12 +64,12 @@ export async function fullerEntry(det) {
 // A course saved with a half-filled scorecard is looked up again, and replaced if there's a full one.
 const ogTried = new Set();
 export async function autoMatchCourse(c) {
-  if (!c?.id || fullCard(c.og) || ogTried.has(c.id) || !isAdmin() || !c.name) return;
+  if (!c?.id || fullCard(c.og) || ogTried.has(c.id) || !ownsCourse(c) || !c.name) return;
   ogTried.add(c.id);
   try {
     if (c.og) {
       const det = await fullerEntry(await ogDetail(c.og.id));
-      if (fullCard(det.og)) await updateDoc(doc(db, 'courses', c.id), { og: det.og });
+      if (fullCard(det.og)) await updateDoc(doc(db, 'courseLibrary', c.id), { og: det.og });
       return;
     }
     const list = await ogSearch(c.name.replace(/\b(golf|country|club|course|resort|cc|the)\b/gi, ' ').replace(/\s+/g, ' ').trim() || c.name);
@@ -80,7 +82,7 @@ export async function autoMatchCourse(c) {
     const det = await fullerEntry(await ogDetail(pick.id));
     const upd = { og: det.og };
     if (c.lat == null && det.lat != null) Object.assign(upd, { lat: det.lat, lng: det.lng });
-    await updateDoc(doc(db, 'courses', c.id), upd);
+    await updateDoc(doc(db, 'courseLibrary', c.id), upd);
   } catch (e) { console.error(e); }
 }
 // The tees a golfer plays at a course: the ones they picked there, else the ones that match the tee color on
@@ -137,14 +139,14 @@ function teeSheet(title, c, now, pick) {
   sheet(title, c.og.tees.filter((t) => t.rating && t.slope).map((t) => ({
     label: (t === now ? '✓ ' : '') + teeName(t) + (t.yardage ? ' · ' + yds(t.yardage) + ' yds' : ''), run: () => pick(t) })));
 }
-const saveMyTees = (c, t) => safely(async () => { await updateDoc(doc(db, 'members', S.user.uid), { ['tees.' + c.id]: teeKey(t) }); S.standings = null; render(true); }, 'Saved. You play the ' + t.name + ' tees at ' + c.name + ' from now on.');
+const saveMyTees = (c, t) => safely(async () => { await updateDoc(gdoc('members', S.user.uid), { ['tees.' + c.id]: teeKey(t) }); S.standings = null; render(true); }, 'Saved. You play the ' + t.name + ' tees at ' + c.name + ' from now on.');
 function pickTees(c) { teeSheet('Your tees at ' + c.name, c, teeFor(c, S.user.uid), (t) => saveMyTees(c, t)); }
 // Once a round has scores it keeps its own tees. This changes them for that round only.
 export function pickRoundTees(r, uid, played) {
   const c = S.courses[r.courseId], mine = uid === S.user.uid;
   teeSheet((mine ? 'Your tees' : firstOf(uid) + "'s tees") + ' on ' + fmtDay(r.date), c, teeFor(c, uid, played), (t) => safely(async () => {
     const b = writeBatch(db), stamp = { tee: teeKey(t), by: S.user.uid, at: serverTimestamp() };
-    for (const kind of ['cards', 'scores']) if (S[kind][r.id]?.[uid]) b.set(doc(db, 'rounds', r.id, kind, uid), stamp, { merge: true });
+    for (const kind of ['cards', 'scores']) if (S[kind][r.id]?.[uid]) b.set(gdoc('rounds', r.id, kind, uid), stamp, { merge: true });
     await b.commit(); S.standings = null; render(true);
   }, 'Saved for ' + fmtDay(r.date) + ' only.'));
 }
@@ -245,8 +247,8 @@ async function loadScoresHere(id) {
   try {
     // Rounds from before they had their own login are under the id they were added with.
     const ids = [uid, ...Object.keys(S.settings.former || {}).filter((k) => nowIs(k) === uid && k !== uid)];
-    const rounds = (await getDocs(query(collection(db, 'rounds'), where('courseId', '==', id)))).docs.map((d) => ({ id: d.id, date: d.data().date })).filter((r) => r.date <= todayStr());
-    const got = await Promise.all(rounds.map(async (r) => ({ date: r.date, gross: (await Promise.all(ids.map((u) => getDoc(doc(db, 'rounds', r.id, 'scores', u))))).find((d) => d.exists())?.data().gross })));
+    const rounds = (await getDocs(query(gcol('rounds'), where('courseId', '==', id)))).docs.map((d) => ({ id: d.id, date: d.data().date })).filter((r) => r.date <= todayStr());
+    const got = await Promise.all(rounds.map(async (r) => ({ date: r.date, gross: (await Promise.all(ids.map((u) => getDoc(gdoc('rounds', r.id, 'scores', u))))).find((d) => d.exists())?.data().gross })));
     here[id].list = got.filter((x) => x.gross).sort((a, b) => b.date.localeCompare(a.date));
     if (S.screen === 'course') render(true);
   } catch (e) { console.error(e); delete here[id]; }
@@ -268,7 +270,7 @@ function favoriteButton(c) {
   if (!me() || c.hidden) return null;
   const on = isFavorite(c.id);
   return h('button', { class: 'iconbtn', 'aria-label': 'Favorite', 'aria-pressed': String(on),
-    onClick: () => safely(() => updateDoc(doc(db, 'members', S.user.uid), { favorites: on ? arrayRemove(c.id) : arrayUnion(c.id) }),
+    onClick: () => safely(() => updateDoc(gdoc('members', S.user.uid), { favorites: on ? arrayRemove(c.id) : arrayUnion(c.id) }),
       on ? 'Removed from your favorites.' : 'Added to your favorites, at the top of your Courses page.') },
   svgIcon('M12 3.2l2.7 5.6 6.1.8-4.5 4.3 1.1 6.1-5.4-3-5.4 3 1.1-6.1-4.5-4.3 6.1-.8z', on ? 'starred' : ''));
 }
@@ -336,7 +338,7 @@ function upcomingAt(courseId) {
   }))];
 }
 export function screenEditCourse() {
-  const c = S.params.id ? S.courses[S.params.id] : null;
+  const c = S.params.id ? S.courses[S.params.id] : null, mine = !c || ownsCourse(c);
   const f = (ph, v, type) => h('input', { placeholder: ph, value: v || '', type: type || 'text' });
   const name = f('Start typing to search', c?.name), address = f('Street, city', c?.address), phone = f('Pro shop phone', c?.phone, 'tel'), website = f('Website', c?.website, 'url');
   const notes = h('textarea', { placeholder: 'Green fees, cart rules, dress code' }, c?.notes || '');
@@ -370,30 +372,37 @@ export function screenEditCourse() {
   save.addEventListener('click', () => {
     if (!name.value.trim()) { err.textContent = 'Give the course a name.'; return; }
     const moved = address.value.trim() !== geo.address; // typed a new address by hand: look the position up again later
-    const data = { name: name.value.trim(), address: address.value.trim(), phone: phone.value.trim(), website: website.value.trim(), notes: notes.value.trim(),
+    const data = { name: name.value.trim(), address: address.value.trim(), phone: phone.value.trim(), website: website.value.trim(),
       lat: moved ? null : geo.lat, lng: moved ? null : geo.lng, og, placeId: moved ? '' : placeId };
     safely(async () => {
-      let id = c?.id;
-      if (c) await updateDoc(doc(db, 'courses', c.id), data); else id = (await addDoc(collection(db, 'courses'), data)).id;
-      if (!data.og) autoMatchCourse({ id, ...data });
-      if (!S.maps[id]) findHoleMaps({ id, ...data }, true);
+      const shared = c ? doc(db, 'courseLibrary', c.id) : doc(collection(db, 'courseLibrary')), id = shared.id, b = writeBatch(db);
+      if (!c) b.set(shared, { ...data, group: S.groupId }); else if (mine) b.update(shared, data);
+      b.set(gdoc('courses', id), { notes: notes.value.trim() }, { merge: true }); // the group's notes stay in the group
+      await b.commit();
+      if (mine) {
+        const saved = { id, ...data, group: S.groupId };
+        if (!data.og) autoMatchCourse(saved);
+        if (!S.maps[id]) findHoleMaps(saved, true);
+      }
       back();
     }, 'Course saved.');
   });
   const finder = courseFinder(name, { nearby: !c, onPick, busy: (on) => { save.disabled = on; } });
   return [header(c ? 'Edit course' : 'New course', c ? c.name : 'Add a course', true), h('main', null,
     h('div', { class: 'card' },
-      h('label', null, 'Name', name), finder, h('label', null, 'Address', address), h('label', null, 'Phone', phone), h('label', null, 'Website', website), h('label', null, 'Notes', notes),
+      mine ? [h('label', null, 'Name', name), finder, h('label', null, 'Address', address), h('label', null, 'Phone', phone), h('label', null, 'Website', website)]
+        : h('div', { class: 'muted small' }, "Another group added this course, so only its admins can change its details. Your group's notes are your own."),
+      h('label', null, 'Notes', notes),
       ogNote,
       err,
       save,
       c ? h('button', { class: 'btn danger', onClick: () => { if (confirm('Delete ' + c.name + '?')) safely(() => removeCourse(c)); } }, 'Delete course') : null),
-    c ? holeMapsCard(c) : null)];
+    c && mine ? holeMapsCard(c) : null)];
 }
-// A course that has rounds is only taken off the list, because those rounds need its name, pars and tees.
+// This only changes the group's own list; the shared facts stay for other groups. A course that has rounds is only taken off the list, because those rounds need its name, pars and tees.
 async function removeCourse(c) {
-  const used = !(await getDocs(query(collection(db, 'rounds'), where('courseId', '==', c.id), limit(1)))).empty;
-  if (used) await updateDoc(doc(db, 'courses', c.id), { hidden: true }); else await deleteDoc(doc(db, 'courses', c.id));
+  const used = !(await getDocs(query(gcol('rounds'), where('courseId', '==', c.id), limit(1)))).empty;
+  if (used) await updateDoc(gdoc('courses', c.id), { hidden: true }); else await deleteDoc(gdoc('courses', c.id));
   tab('courses');
   toast(used ? 'Taken off your list. Rounds played there keep their details.' : 'Course deleted.');
 }
@@ -422,7 +431,7 @@ export function mapboxKeyCard() {
         const v = key.value.trim();
         if (v && !/^pk\.[A-Za-z0-9._-]{20,300}$/.test(v)) { err.textContent = 'That doesn\'t look like a public token. It should start with pk.'; return; }
         err.textContent = '';
-        safely(() => updateDoc(doc(db, 'settings', 'app'), { mapboxKey: v }), v ? 'Saved. Open any hole map to see it.' : 'Satellite maps turned off.');
+        safely(() => updateDoc(gdoc(), { mapboxKey: v }), v ? 'Saved. Open any hole map to see it.' : 'Satellite maps turned off.');
       } }, 'Save token'))];
 }
 export function placesKeyCard() {
@@ -431,5 +440,5 @@ export function placesKeyCard() {
     h('div', { class: 'card' },
       h('div', { class: 'muted small' }, 'Searching for a course works without a key. With a Google Places API key it also finds places the open course database misses, fills in the street address, phone and website, and puts a photo on each course page.'),
       h('label', null, 'Google API key', key),
-      h('button', { class: 'btn ghost', onClick: () => safely(() => updateDoc(doc(db, 'settings', 'app'), { placesKey: key.value.trim() }), key.value.trim() ? 'Saved. Try it under Courses › Add a course.' : 'Google results turned off.') }, 'Save key'))];
+      h('button', { class: 'btn ghost', onClick: () => safely(() => updateDoc(gdoc(), { placesKey: key.value.trim() }), key.value.trim() ? 'Saved. Try it under Courses › Add a course.' : 'Google results turned off.') }, 'Save key'))];
 }

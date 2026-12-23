@@ -26,9 +26,21 @@ A golf group app: who's playing, where, and with whom. Plain JavaScript with no 
 - `logic.js`: sign-up/waitlist order and handicap-balanced foursomes, kept separate so the app and the alerts job can share it
 - `config.js`: Firebase web settings (not secret; they ship to every phone)
 - `firestore.rules`: database rules
+- `tests/`: checks the rules, including that one group can't get at another's data
 - `calendar.html`: the Apple Calendar page for iPhone (hidden for now; rounds show an "Add to Google Calendar" button instead)
 - `sw.js`, `manifest.webmanifest`, `icons/`: let phones add the app to the Home Screen
 - `scripts/alerts.mjs`: the phone alerts and feedback job
+
+## How the data is laid out
+
+The app can hold more than one group, though it only has one so far and there are no screens yet to create, join or switch groups.
+
+- `groups/{id}`: one group's name, roles and settings. Inside it: `members`, `access`, `invites`, `linkInvites`, `requests`, `feedback`, `courses` (which courses are on the group's list, and its notes), `alertState`, and `rounds`, each with its `signups`, `maybes`, `outs`, `cards` and `scores`.
+- `courseLibrary` and `courseMaps`: facts about each course and its hole maps, shared by every group. Only admins of the group that added a course can change it.
+- `people/{uid}`: which groups a login is in, and which one it has open.
+- `myHoles` and `pushDevices`: a golfer's own hole notes, and their phones.
+
+In the code, `gdoc()` and `gcol()` (in `js/core.js`) point inside the group that's open.
 
 ## Outside services
 
@@ -43,13 +55,13 @@ None of these need a paid account.
 
 ## Deploying
 
-Pushes to `main` go live on GitHub Pages through the "Deploy to GitHub Pages" action (`.github/workflows/pages.yml`).
+Pushes to `main` go live through the "Publish app to GitHub Pages" action (`.github/workflows/pages.yml`). It tests and publishes the database rules first, then the app, so if the rules fail their tests nothing goes out.
 
 When a change edits cached files, bump `CACHE` in `sw.js` so phones pick it up.
 
 ## Database rules
 
-`firestore.rules` publishes itself: when a change to it lands on `main`, the "Publish Firestore rules" action publishes it through the Firebase Rules API. It uses the repo secret `FIREBASE_SERVICE_ACCOUNT`, a Google service account key with the Firebase Rules Admin role. You can also run it by hand from the Actions tab.
+`firestore.rules` is published with the app, through the Firebase Rules API. It uses the repo secret `FIREBASE_SERVICE_ACCOUNT`, a Google service account key with the Firebase Rules Admin role. Pull requests run the tests in `tests/` too. To run them yourself (needs Java 21): `npm install --prefix scripts && npm install --prefix tests && npm test --prefix tests`.
 
 ## Alerts job
 

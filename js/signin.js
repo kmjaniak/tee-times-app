@@ -1,11 +1,9 @@
-// Signing in, first-time group setup, and adding the app to the Home Screen.
+// Signing in, and adding the app to the Home Screen.
 import {
   createUserWithEmailAndPassword, isSignInWithEmailLink, sendPasswordResetEmail, sendSignInLinkToEmail,
   signInWithEmailAndPassword, signInWithEmailLink
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
-import { doc, setDoc } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
-import { auth, db, friendlyError, h, inviteCode, isIOS, isStandalone, S, safely, svgIcon, toast } from './core.js';
-import { checkGate } from './data.js';
+import { auth, friendlyError, h, inviteCode, isIOS, isStandalone, S, svgIcon, toast } from './core.js';
 import { back, go, header, render, sendWithReturn } from './render.js';
 import { appUrl } from './invites.js';
 
@@ -108,19 +106,6 @@ export function screenAuth() {
       h('div', { class: 'muted' }, "See who's playing, sign up in one tap, and get your foursome.")),
     form,
     !isStandalone() ? h('button', { class: 'btn ghost', onClick: () => go('install') }, 'How to add this app to your Home Screen') : null)];
-}
-
-// ---------- First-time group setup ----------
-export function screenSetup() {
-  const name = h('input', { placeholder: 'The Saturday Group', value: '' });
-  return [header('Welcome', 'Set up your group'), h('main', null,
-    h('div', { class: 'card' },
-      h('div', null, "You're the first one here, so you'll be the group's admin. You can add more admins, and organizers for rounds, later."),
-      h('label', null, 'Group name', name),
-      h('button', { class: 'btn', onClick: () => safely(async () => {
-        await setDoc(doc(db, 'settings', 'app'), { groupName: name.value.trim() || 'Our golf group', organizers: [S.user.email.toLowerCase()] });
-        S.screen = 'profile'; checkGate(); render(true);
-      }) }, 'Create group')))];
 }
 
 // ---------- Add to Home Screen ----------

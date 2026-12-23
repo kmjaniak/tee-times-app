@@ -1,10 +1,11 @@
 // Hole-by-hole scorecards that everyone in the group can see, and the live leaderboard.
 import {
-  collection, deleteField, doc, onSnapshot, serverTimestamp, writeBatch
+  deleteField, onSnapshot, serverTimestamp, writeBatch
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import { bestBall, bestBallFinal, bestBallPct, goodHole, leaderboard, pickUpMax, strokesByHole } from '../logic.js';
 import {
-  avatar, courseName, db, firstOf, fmtDay, fmtTime, friendlyError, h, hcpRaw, isGuest, nameOf, runsRound, S, toast, todayStr
+  avatar, courseName, db, firstOf, fmtDay, fmtTime, friendlyError, gcol, gdoc, h, hcpRaw, isGuest, nameOf, runsRound,
+  S, toast, todayStr
 } from './core.js';
 import { followHole, go, header, render, switchTo } from './render.js';
 import { canScore, roundForScores } from './scores.js';
@@ -22,7 +23,7 @@ let cardUnsubs = {}, scoreUnsubs = {};
 export function watchCards(rid) {
   if (cardUnsubs[rid]) return;
   loadEdits();
-  cardUnsubs[rid] = onSnapshot(collection(db, 'rounds', rid, 'cards'), (snap) => {
+  cardUnsubs[rid] = onSnapshot(gcol('rounds', rid, 'cards'), (snap) => {
     const first = !S.cards[rid]; // the totals screen waits for the cards, and only redraws when told to
     S.cards[rid] = {}; snap.forEach((d) => { S.cards[rid][d.id] = d.data(); });
     const info = roundForScores(rid), mine = S.cards[rid][S.user?.uid];
@@ -30,7 +31,7 @@ export function watchCards(rid) {
     render(first && S.screen === 'scores');
   }, (e) => { console.error(e); S.cards[rid] ||= {}; render(); });
   // Totals typed in without a card count on the leaderboard too, so they're kept live alongside the cards.
-  scoreUnsubs[rid] = onSnapshot(collection(db, 'rounds', rid, 'scores'), (snap) => {
+  scoreUnsubs[rid] = onSnapshot(gcol('rounds', rid, 'scores'), (snap) => {
     const out = {}; snap.forEach((d) => { out[d.id] = d.data(); }); S.scores[rid] = out; render();
   }, (e) => { console.error(e); S.scores[rid] ||= {}; render(); });
   flushSoon();
@@ -92,10 +93,10 @@ async function saveCard(r, uid, sent) {
   const card = { ...stamp, holes: Object.fromEntries(Object.entries(sent).map(([n, v]) => [n, Math.abs(v) || deleteField()])) };
   const up = Object.entries(sent).filter(([n, v]) => v < 0 || old?.up?.[n]).map(([n, v]) => [n, v < 0 ? true : deleteField()]);
   if (up.length) card.up = Object.fromEntries(up);
-  b.set(doc(db, 'rounds', r.id, 'cards', uid), card, { merge: true });
+  b.set(gdoc('rounds', r.id, 'cards', uid), card, { merge: true });
   const full = list.length === 18 && list.every((x) => all[x.n]);
   const gross = full ? list.reduce((t, x) => t + all[x.n], 0) : null;
-  if (full) b.set(doc(db, 'rounds', r.id, 'scores', uid), { gross, ...stamp });
+  if (full) b.set(gdoc('rounds', r.id, 'scores', uid), { gross, ...stamp });
   const me = S.user.uid;
   const settle = () => { // drop what was sent, unless it was changed again meanwhile
     const left = edits?.[r.id]?.[uid];

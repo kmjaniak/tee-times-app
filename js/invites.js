@@ -1,9 +1,9 @@
 // Waiting to join, join requests and invites.
 import { sendEmailVerification, signOut } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
 import {
-  deleteDoc, doc, serverTimestamp, setDoc, writeBatch
+  deleteDoc, serverTimestamp, setDoc, writeBatch
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
-import { auth, db, h, isIOS, isAdmin, S, safely, toast } from './core.js';
+import { auth, db, gdoc, h, isIOS, isAdmin, S, safely, toast } from './core.js';
 import { confirmAdminCard, recheckVerified } from './data.js';
 import { header, render, sendWithReturn } from './render.js';
 
@@ -35,7 +35,7 @@ export function screenPending() {
         const n = name.value.trim();
         if (!n) { toast('Type your name so the admin knows who you are.'); return; }
         safely(async () => {
-          await setDoc(doc(db, 'requests', S.user.uid), { name: n, email: (S.user.email || '').toLowerCase(), createdAt: serverTimestamp() });
+          await setDoc(gdoc('requests', S.user.uid), { name: n, email: (S.user.email || '').toLowerCase(), createdAt: serverTimestamp() });
           render(true);
         }, 'Sent. An admin will approve you soon.');
       } }, 'Ask to join'),
@@ -47,15 +47,15 @@ export function screenPending() {
 async function approveRequest(rq) {
   await safely(async () => {
     const b = writeBatch(db);
-    b.set(doc(db, 'access', rq.uid), { approvedBy: S.user.uid, approvedAt: serverTimestamp() });
-    b.delete(doc(db, 'requests', rq.uid));
+    b.set(gdoc('access', rq.uid), { approvedBy: S.user.uid, approvedAt: serverTimestamp() });
+    b.delete(gdoc('requests', rq.uid));
     await b.commit();
     render(true);
   }, (rq.name || 'They') + ' can now sign in and see the group.');
 }
 async function declineRequest(rq) {
   if (!confirm('Decline ' + (rq.name || 'this request') + '? They won\'t see anything in the app.')) return;
-  await safely(async () => { await deleteDoc(doc(db, 'requests', rq.uid)); render(true); }, 'Request declined.');
+  await safely(async () => { await deleteDoc(gdoc('requests', rq.uid)); render(true); }, 'Request declined.');
 }
 export function requestsSection() {
   if (!isAdmin()) return null;
@@ -123,7 +123,7 @@ function bulkInviteCard() {
       if (!found.size) { toast('No email addresses found. Put one per line.'); return; }
       safely(async () => {
         const b = writeBatch(db);
-        for (const [e, n] of found) b.set(doc(db, 'invites', e), { ...(n ? { name: n } : {}), invitedBy: S.user.uid, at: serverTimestamp() }, { merge: true });
+        for (const [e, n] of found) b.set(gdoc('invites', e), { ...(n ? { name: n } : {}), invitedBy: S.user.uid, at: serverTimestamp() }, { merge: true });
         await b.commit();
         render(true);
       }, 'Invited ' + found.size + (found.size === 1 ? ' person' : ' people') + '. Now tap "Email everyone not signed up yet" to let them know.');
@@ -136,8 +136,8 @@ export function invitesSection() {
   const joined = (e) => Object.values(S.members).some((m) => (m.email || '') === e);
   const memberName = (uid) => S.members[uid]?.name;
   const rows = [
-    ...S.invites.map((iv) => ({ key: iv.email, name: iv.name, sub: iv.email, done: joined(iv.email), send: () => shareInvite(iv.email), sendLabel: 'Send', del: () => deleteDoc(doc(db, 'invites', iv.email)) })),
-    ...S.linkInvites.map((iv) => ({ key: iv.code, name: iv.name, sub: iv.phone + (iv.usedBy && memberName(iv.usedBy) && memberName(iv.usedBy) !== iv.name ? ' · signed up as ' + memberName(iv.usedBy) : ''), done: !!iv.usedBy, send: () => textInvite(iv), sendLabel: 'Text', del: () => deleteDoc(doc(db, 'linkInvites', iv.code)) })),
+    ...S.invites.map((iv) => ({ key: iv.email, name: iv.name, sub: iv.email, done: joined(iv.email), send: () => shareInvite(iv.email), sendLabel: 'Send', del: () => deleteDoc(gdoc('invites', iv.email)) })),
+    ...S.linkInvites.map((iv) => ({ key: iv.code, name: iv.name, sub: iv.phone + (iv.usedBy && memberName(iv.usedBy) && memberName(iv.usedBy) !== iv.name ? ' · signed up as ' + memberName(iv.usedBy) : ''), done: !!iv.usedBy, send: () => textInvite(iv), sendLabel: 'Text', del: () => deleteDoc(gdoc('linkInvites', iv.code)) })),
   ].sort((a, b) => (a.name || a.sub).localeCompare(b.name || b.sub));
   const pendingEmails = S.invites.map((iv) => iv.email).filter((e) => !joined(e));
   return [
@@ -151,7 +151,7 @@ export function invitesSection() {
           const e = v.toLowerCase();
           if (!/^[^\s@\/]+@[^\s@\/]+\.[^\s@\/]+$/.test(e)) { toast("That email doesn't look right."); return; }
           safely(async () => {
-            await setDoc(doc(db, 'invites', e), { name: n, invitedBy: S.user.uid, at: serverTimestamp() });
+            await setDoc(gdoc('invites', e), { name: n, invitedBy: S.user.uid, at: serverTimestamp() });
             render(true);
           }, "Invite saved. The app doesn't email them: tap Send next to their name to text or email them the link.");
           return;
@@ -160,7 +160,7 @@ export function invitesSection() {
         if (!n) { toast('Add their name so you can tell invites apart.'); return; }
         const iv = { code: newCode(), name: n, phone: v };
         safely(async () => {
-          await setDoc(doc(db, 'linkInvites', iv.code), { name: n, phone: v, invitedBy: S.user.uid, at: serverTimestamp() });
+          await setDoc(gdoc('linkInvites', iv.code), { name: n, phone: v, invitedBy: S.user.uid, at: serverTimestamp() });
           render(true);
         }, 'Invite saved. Tap Text next to their name to send them their one-time link.');
       } }, 'Add invite')),
