@@ -104,6 +104,25 @@ function restoreFocus(k) {
   const el = [...app.querySelectorAll(k.sig.split('|')[0])].filter((x) => focusSig(x) === k.sig)[k.n];
   el?.focus({ preventScroll: true });
 }
+// The slim bar that replaces the header once it has scrolled away (its look is in index.html). Its buttons press the
+// header's own, so screen readers and keyboards skip the bar and use those.
+const bar = document.getElementById('bar');
+function drawBar() {
+  const head = app.querySelector('header'), h1 = head?.querySelector('h1');
+  if (!head) { bar.replaceChildren(); showBar(); return; }
+  const copy = (btn, cls) => btn && h('button', { class: cls, tabindex: '-1', onClick: () => btn.click() }, [...btn.childNodes].map((n) => n.cloneNode(true)));
+  const btns = [...head.querySelectorAll('button')], back = btns.find((b) => b.getAttribute('aria-label') === 'Back'), right = btns.find((b) => b !== back);
+  // Home's title is a greeting, so there the bar shows the group's name.
+  const title = (head.classList.contains('overlap') ? head.querySelector('.kicker') : h1).textContent;
+  bar.replaceChildren(h('div', { class: 'inner' }, copy(back, 'l'), h('div', { class: 't' }, title), copy(right, 'r')));
+  showBar();
+}
+function showBar() {
+  const t = app.querySelector('header h1');
+  bar.classList.toggle('on', !!t && t.getBoundingClientRect().bottom < 40);
+}
+window.addEventListener('scroll', showBar, { passive: true });
+window.addEventListener('resize', showBar);
 export function render(force) {
   if (!force && isFormScreen()) return; // don't wipe what someone is typing
   let view = route().flat(Infinity).filter(Boolean);
@@ -133,6 +152,7 @@ export function render(force) {
     }
   }
   tickCountdowns();
+  drawBar();
   setTimeout(autoMergeRoster, 0);
 }
 

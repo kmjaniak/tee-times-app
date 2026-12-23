@@ -39,7 +39,17 @@
   header.overlap { padding-bottom: 86px; margin-bottom: 0; }
   header .kicker { color: #8FB7A0; text-transform: none; letter-spacing: 0; }
   header .iconbtn { background: rgba(255,255,255,.14); border-color: rgba(255,255,255,.28); color: #fff !important; }
-  header .starred { fill: var(--gold); color: var(--gold); }
+  header .starred, #bar .starred { fill: var(--gold); color: var(--gold); }
+  /* Once the header has scrolled away, a slim bar with the page's title and buttons takes its place, like in iPhone apps. */
+  #bar { position: fixed; left: 0; right: 0; top: 0; z-index: 10; padding-top: env(safe-area-inset-top); background: var(--hero); color: #fff;
+    opacity: 0; visibility: hidden; transition: opacity .18s ease, visibility .18s; }
+  #bar.on { opacity: 1; visibility: visible; }
+  #bar .inner { max-width: 560px; height: 48px; margin: 0 auto; padding: 0 8px; display: grid; grid-template-columns: 44px minmax(0, 1fr) 44px; align-items: center; gap: 4px; }
+  #bar .t { grid-column: 2; text-align: center; font-size: min(1rem, 22px); font-weight: 600; letter-spacing: -.01em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #bar button { width: 44px; height: 44px; padding: 0; border: 0; background: none; color: #fff; display: flex; align-items: center; justify-content: center; }
+  #bar .r { grid-column: 3; }
+  #bar button svg { width: 22px; height: 22px; }
+  html { scroll-padding-top: calc(env(safe-area-inset-top) + 56px); }
   header .titles { flex: 1; min-width: 0; }
   .kicker { font-size: 0.824rem; font-weight: 600; color: var(--green); letter-spacing: .04em; text-transform: uppercase; }
   /* Titles and big numbers grow with the phone's text size, up to a cap, so the page's buttons stay on screen. */
@@ -237,7 +247,7 @@
   main.enter > *:nth-child(4) { animation-delay: .12s; } main.enter > *:nth-child(5) { animation-delay: .16s; }
   main.enter > *:nth-child(n+6) { animation-delay: .2s; }
   header { transition: none; }
-  @media (prefers-reduced-motion: reduce) { main.enter > *, .nextcard .countdown::before { animation: none; } .round, .nextcard { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { #bar { transition: none; } main.enter > *, .nextcard .countdown::before { animation: none; } .round, .nextcard { transition: none; } }
   /* Hole maps: one hole drawn like a yardage book page, tee at the bottom, green at the top. */
   .holestrip { display: flex; gap: 6px; overflow-x: auto; padding: 2px 2px 6px; margin: 0 -16px; padding-left: 16px; padding-right: 16px; scrollbar-width: none; }
   .holestrip::-webkit-scrollbar { display: none; }
@@ -408,6 +418,7 @@
 </head>
 <body>
 <div id="app"><div class="center">Loading…</div></div>
+<div id="bar" aria-hidden="true"></div>
 <div id="toast" role="status" aria-live="polite"></div>
 <script type="module" src="app.js"></script>
 </body>
