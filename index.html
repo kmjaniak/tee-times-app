@@ -280,6 +280,20 @@
   .histline { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); text-align: center; gap: 8px; }
   .histline b { display: block; font-size: 1.5rem; letter-spacing: -.02em; }
   .histline span { font-size: 0.8rem; color: var(--muted); }
+  /* My stats */
+  .histline b .info { vertical-align: 4px; letter-spacing: 0; }
+  .statlede { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 10px; } .statlede b { font-size: min(3.2rem, 72px); font-weight: 700; letter-spacing: -.05em; line-height: 1; }
+  .statlede span { font-size: 1.05rem; font-weight: 600; color: var(--muted); }
+  .trend { display: block; width: 100%; height: auto; touch-action: pan-y; cursor: crosshair; }
+  .trend text { font-size: 12px; fill: var(--muted); font-variant-numeric: tabular-nums; }
+  .trend .grid { stroke: var(--line); } .trend .cross { stroke: #B8C9BE; }
+  .trend polyline { fill: none; stroke: var(--green); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .trend circle { fill: var(--green); stroke: var(--card); stroke-width: 2; paint-order: stroke; }
+  .trendpick { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 10px; } .trendpick b { font-size: 1.5rem; letter-spacing: -.02em; }
+  .trendends { display: flex; justify-content: space-between; gap: 10px; }
+  .kind { display: grid; grid-template-columns: minmax(0, 8.2em) minmax(24px, 1fr) auto; align-items: center; gap: 10px; min-height: 32px; font-size: 0.941rem; }
+  .kind b { min-width: 2.2em; text-align: right; font-variant-numeric: tabular-nums; }
+  .kbar > div { height: 14px; background: var(--green); border-radius: 0 4px 4px 0; }
   /* Satellite hole view: photo tiles and outlines in a turned, zoomable layer; pins stay upright on top. */
   .satmap { position: relative; height: min(64vh, 560px); border-radius: 20px; overflow: hidden; background: #2B3A2C; box-shadow: var(--float); touch-action: none; user-select: none; -webkit-user-select: none; }
   .satworld { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }

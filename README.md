@@ -9,6 +9,7 @@ A golf group app: who's playing, where, and with whom. Plain JavaScript with no 
 - **Hole maps**: satellite photos of each hole from Mapbox, rotated so the tee is at the bottom, with yards to the front, middle and back of the green from where you stand, and how much the hole plays uphill or downhill. Without a Mapbox token the app draws the hole instead.
 - **Scores**: enter a gross score, or score hole by hole for your whole foursome. Members enter scores for their own foursome, organizers for anyone in their round, and admins for anyone. "Picked up" puts down net double bogey so the round still counts. Golfers pick which of a course's tees they play, for handicap estimates. Scores are saved on the phone until there's signal.
 - **Live leaderboard**: on round day everyone sees best ball (foursome against foursome) and individual standings, with or without handicaps (course handicaps from each golfer's tees, given on the hardest holes; best ball uses 75% of them or all, as an admin sets), update as holes are entered. Each golfer can keep private notes on any hole and see their past scores on it.
+- **My stats**: on Profile, a golfer's own past year: average, best, handicap estimate, a chart of every score, and, from hole-by-hole cards, birdies, pars and bogeys and scoring on par 3s, 4s and 5s.
 - **Roles**: admins set each person to member, organizer or admin (Group > ••• > Roles, or when adding someone, where it starts once they join). Organizers can post rounds and run their own, with co-organizers if they like. Admins run every round and the group itself.
 - **Group**: a tab where everyone sees the roster. Admins can see who has opened the app, add golfers without inviting them, sign people up for rounds, and send invites by link, so phone numbers and emails never need to be shared. The ••• button there has the group name and photo, roles, feedback and settings. Standings are on this tab too.
 - **Alerts**: optional phone alerts when you come off the waitlist, foursomes are set, a new round is posted, or the evening before you play.
@@ -19,7 +20,7 @@ A golf group app: who's playing, where, and with whom. Plain JavaScript with no 
 
 - `index.html`: the page and all of the app's styles
 - `app.js`: the starting point; it loads the files in `js/`
-- `js/`: the app's code, one file per area: `core.js` (Firebase, the DOM helper, shared state and helpers), `data.js` (live data), `render.js` (routing, header, tab bar), and `signin`, `invites`, `rounds`, `pairings`, `courses`, `weather`, `scores`, `profile`, `organizer`, `group`, `holes`, `satellite`, `live` (scorecards and the leaderboard), `help`, `jokes` and `joke-list`
+- `js/`: the app's code, one file per area: `core.js` (Firebase, the DOM helper, shared state and helpers), `data.js` (live data), `render.js` (routing, header, tab bar), and `signin`, `invites`, `rounds`, `pairings`, `courses`, `weather`, `scores`, `profile`, `organizer`, `group`, `holes`, `satellite`, `live` (scorecards and the leaderboard), `stats` (My stats), `help`, `jokes` and `joke-list`
 - `logic.js`: sign-up/waitlist order and handicap-balanced foursomes, kept separate so the app and the alerts job can share it
 - `config.js`: Firebase web settings (not secret; they ship to every phone)
 - `firestore.rules`: database rules
