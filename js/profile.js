@@ -5,7 +5,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import {
   auth, canPost, db, h, initialsOf, isIOS, isAdmin, isRoster, isStandalone, listedAdmin, me, S, safely,
-  partnersOf, shrinkPhoto, TEE_COLOR, TEES, toast
+  partnersOf, shrinkPhoto, svgIcon, TEE_COLOR, TEES, toast
 } from './core.js';
 import { confirmAdminCard } from './data.js';
 import { back, go, header, navBar, tab } from './render.js';
@@ -63,6 +63,8 @@ export function screenProfile(firstTime) {
     }, firstTime ? 'Welcome! Here are the upcoming rounds.' : 'Profile saved.');
   };
   return [header(firstTime ? 'One last step' : 'Profile', firstTime ? 'About you' : (m.name || 'You')), h('main', null,
+    firstTime ? null : h('div', { class: 'list' }, h('button', { class: 'row hubrow', onClick: () => { S.standings = null; go('stats'); } },
+      h('div', { class: 'grow' }, h('div', { style: 'font-weight:600' }, 'My stats'), h('div', { class: 'muted small' }, 'Your average, best round and scoring')), svgIcon('M9 6l6 6-6 6'))),
     h('div', { class: 'card' },
       photoBox, picker,
       h('label', null, 'Name', name),
