@@ -1,8 +1,8 @@
 // The admins' group pages (from ••• on the Group tab), and merging roster entries with app accounts.
 import {
-  arrayRemove, arrayUnion, doc, serverTimestamp, updateDoc, writeBatch
+  arrayRemove, arrayUnion, serverTimestamp, updateDoc, writeBatch
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
-import { avatar, db, friendlyError, h, isAdmin, isRoster, nameOf, roleOf, S, safely, sheet, toast, todayStr } from './core.js';
+import { avatar, db, friendlyError, gdoc, h, isAdmin, isRoster, nameOf, roleOf, S, safely, sheet, toast, todayStr } from './core.js';
 import { bestBallPct, setBestBallPct } from '../logic.js';
 import { infoBtn } from './help.js';
 import { go, header, render, tab } from './render.js';
@@ -16,7 +16,7 @@ function ballCard() {
   const now = bestBallPct(S.settings.bestBall, todayStr());
   const pick = (pct, label) => h('button', { class: 'pill' + (now === pct ? ' on' : ''), 'aria-pressed': now === pct ? 'true' : 'false', onClick: () => { if (now !== pct) safely(async () => {
     const bestBall = setBestBallPct(S.settings.bestBall, todayStr(), pct);
-    await updateDoc(doc(db, 'settings', 'app'), { bestBall }); S.settings = { ...S.settings, bestBall }; render(true);
+    await updateDoc(gdoc(), { bestBall }); S.settings = { ...S.settings, bestBall }; render(true);
   }, 'Saved. Best ball uses ' + (pct === 100 ? 'full strokes' : pct + '% of strokes') + ' from today on.'); } }, label);
   return h('div', { class: 'card' }, h('div', { class: 'title', style: 'display:flex;align-items:center' }, 'Handicap strokes in best ball', infoBtn('bestball')),
     h('div', { class: 'pills' }, pick(75, '75% (official)'), pick(100, 'Full strokes')),
@@ -52,7 +52,7 @@ async function setRole(uid, role) {
   if (was === 'admin' && !later && admins.length < 2) { toast('The group needs at least one admin. Make someone else an admin first.'); return; }
   if (mine && was === 'admin' && !confirm("Stop being an admin? You won't be able to change this back yourself.")) return;
   if (role === 'admin' && !confirmAdmin(name)) return;
-  await safely(() => updateDoc(doc(db, 'settings', 'app'), roleChange(uid, m, role, was)),
+  await safely(() => updateDoc(gdoc(), roleChange(uid, m, role, was)),
     later && role !== 'member' ? name + ' will be an ' + role + ' once they join.' : name + (role === 'admin' ? ' is now an admin.' : role === 'organizer' ? ' can now post rounds and run them.' : ' is now a member.'));
   if (mine && was === 'admin') tab('group'); else render(true);
 }
@@ -73,7 +73,7 @@ function rolesSection() {
       return h('div', { class: 'row' }, avatar(u, 'sm'), h('div', { class: 'grow', style: 'font-weight:600' }, nameOf(u), u === S.user.uid ? h('span', { class: 'muted small' }, ' (you)') : null,
         isRoster(u) ? h('div', { class: 'muted small', style: 'font-weight:400' }, 'Not on the app yet') : null), sel);
     }), early.map((e) => h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { style: 'font-weight:600;overflow-wrap:anywhere' }, e), h('div', { class: 'muted small' }, 'Admin, not on the app yet')),
-      h('button', { class: 'smallbtn red', onClick: () => { if (confirm('Remove ' + e + ' as an admin?')) safely(async () => { await updateDoc(doc(db, 'settings', 'app'), { organizers: arrayRemove(e) }); render(true); }, 'Removed.'); } }, 'Remove')))),
+      h('button', { class: 'smallbtn red', onClick: () => { if (confirm('Remove ' + e + ' as an admin?')) safely(async () => { await updateDoc(gdoc(), { organizers: arrayRemove(e) }); render(true); }, 'Removed.'); } }, 'Remove')))),
     people.some(isRoster) ? h('div', { class: 'muted small' }, 'For golfers who aren\'t on the app yet, a role starts once they join.') : null];
 }
 
@@ -89,7 +89,7 @@ export function screenOrganizers() {
     const groupName = h('input', { value: S.settings.groupName || '' });
     body = [h('div', { class: 'card' },
       h('label', null, 'Group name', groupName),
-      h('button', { class: 'btn ghost', onClick: () => safely(() => updateDoc(doc(db, 'settings', 'app'), { groupName: groupName.value.trim() || 'Our golf group' }), 'Saved.') }, 'Save name')),
+      h('button', { class: 'btn ghost', onClick: () => safely(() => updateDoc(gdoc(), { groupName: groupName.value.trim() || 'Our golf group' }), 'Saved.') }, 'Save name')),
       logoCard()];
   } else body = rolesSection();
   return [header('Group', title, true), h('main', null, body)];
@@ -110,32 +110,32 @@ export async function mergeRoster(rid, uid, quiet) {
   for (const r of S.rounds) {
     const ids = (S.signups[r.id] || []).map((x) => x.uid);
     if (!ids.includes(rid)) continue;
-    if (!ids.includes(uid)) b.set(doc(db, 'rounds', r.id, 'signups', uid), { createdAt: serverTimestamp() });
-    b.delete(doc(db, 'rounds', r.id, 'signups', rid));
+    if (!ids.includes(uid)) b.set(gdoc('rounds', r.id, 'signups', uid), { createdAt: serverTimestamp() });
+    b.delete(gdoc('rounds', r.id, 'signups', rid));
     // Joined mid-round: their scorecard comes along.
     const card = S.cards[r.id]?.[rid];
     if (card && !S.cards[r.id][uid]) {
-      b.set(doc(db, 'rounds', r.id, 'cards', uid), { holes: card.holes, hcp: card.hcp ?? null, ...(card.tee ? { tee: card.tee } : {}), by: S.user.uid, at: serverTimestamp() });
-      b.delete(doc(db, 'rounds', r.id, 'cards', rid));
+      b.set(gdoc('rounds', r.id, 'cards', uid), { holes: card.holes, hcp: card.hcp ?? null, ...(card.tee ? { tee: card.tee } : {}), by: S.user.uid, at: serverTimestamp() });
+      b.delete(gdoc('rounds', r.id, 'cards', rid));
     }
     if (r.pairings?.groups?.some((g) => g.players.includes(rid))) {
-      b.update(doc(db, 'rounds', r.id), { pairings: { ...r.pairings, groups: r.pairings.groups.map((g) => ({ ...g, players: g.players.map((p) => (p === rid ? uid : p)) })) } });
+      b.update(gdoc('rounds', r.id), { pairings: { ...r.pairings, groups: r.pairings.groups.map((g) => ({ ...g, players: g.players.map((p) => (p === rid ? uid : p)) })) } });
     }
   }
   for (const [u, m] of Object.entries(S.members)) {
     if (u === rid) continue;
-    if (m.partner === rid) b.update(doc(db, 'members', u), { partner: uid });
-    if (Array.isArray(m.partners) && m.partners.includes(rid)) b.update(doc(db, 'members', u), { partners: m.partners.map((p) => (p === rid ? uid : p)) });
+    if (m.partner === rid) b.update(gdoc('members', u), { partner: uid });
+    if (Array.isArray(m.partners) && m.partners.includes(rid)) b.update(gdoc('members', u), { partners: m.partners.map((p) => (p === rid ? uid : p)) });
   }
   const fill = {};
   for (const k of ['phone', 'handicap', 'tee', 'partner', 'partners']) if ((real[k] == null || real[k] === '') && rm[k] != null && rm[k] !== '') fill[k] = rm[k];
-  if (Object.keys(fill).length) b.update(doc(db, 'members', uid), fill);
-  b.delete(doc(db, 'members', rid));
+  if (Object.keys(fill).length) b.update(gdoc('members', uid), fill);
+  b.delete(gdoc('members', rid));
   // A role they were given before joining moves to their login.
   const role = roleOf(rid), gone = [rid, rm.email], roles = {};
   if (role === 'organizer') roles.roundOrganizers = [...(S.settings.roundOrganizers || []).filter((x) => !gone.includes(x) && x !== uid), uid];
   if (role === 'admin' && real.email) roles.organizers = [...S.settings.organizers.filter((x) => x !== rm.email && x !== real.email), real.email];
-  b.update(doc(db, 'settings', 'app'), { ...roles, ['former.' + rid]: { name: real.name || rm.name || '', now: uid } }); // their past rounds and scores count as theirs
+  b.update(gdoc(), { ...roles, ['former.' + rid]: { name: real.name || rm.name || '', now: uid } }); // their past rounds and scores count as theirs
   try { await b.commit(); toast((real.name || rm.name || 'A golfer') + ' joined the app, so their hand-added entry was linked to their login.'); }
   catch (e) { console.error(e); if (!quiet) toast(friendlyError(e)); }
 }

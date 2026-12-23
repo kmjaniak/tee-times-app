@@ -1,6 +1,6 @@
 // The picture at the top of a course's page: a Google photo, or a satellite view when Google has none.
 import { doc, updateDoc } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
-import { db, h, isAdmin, S } from './core.js';
+import { db, h, ownsCourse, S } from './core.js';
 import { placesFetch, related } from './find.js';
 import { hasMap } from './holes.js';
 import { render } from './render.js';
@@ -18,7 +18,7 @@ async function findPlace(c) {
   // The search can answer with the course next door, so check the name.
   const d = await placesFetch('places/' + encodeURIComponent(hit.id), { headers: { 'X-Goog-FieldMask': 'displayName,photos' } });
   if (!related(c.name, d.displayName?.text || '')) return null;
-  if (isAdmin()) updateDoc(doc(db, 'courses', c.id), { placeId: hit.id }).catch((e) => console.error(e));
+  if (ownsCourse(c)) updateDoc(doc(db, 'courseLibrary', c.id), { placeId: hit.id }).catch((e) => console.error(e));
   return d;
 }
 async function googlePhoto(c) {

@@ -1,6 +1,6 @@
 // Hole maps from OpenStreetMap, private hole notes and hole-by-hole scores.
 import { doc, getDoc, serverTimestamp, setDoc } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
-import { db, fmtDay, friendlyError, h, isFormScreen, isAdmin, S, safely, toast } from './core.js';
+import { db, fmtDay, friendlyError, h, isFormScreen, ownsCourse, S, safely, toast } from './core.js';
 import { go, header, render } from './render.js';
 import { coursePosition } from './weather.js';
 import { canScore, roundForScores } from './scores.js';
@@ -78,7 +78,7 @@ async function fetchHoleMap(c) {
 }
 // Admins: look the course up and save its hole maps. quiet = after saving a course, say nothing if none are found.
 export async function findHoleMaps(c, quiet) {
-  if (!isAdmin() || S.mapBusy[c.id]) return;
+  if (!ownsCourse(c) || S.mapBusy[c.id]) return;
   S.mapBusy[c.id] = true;
   try {
     const got = await fetchHoleMap(c);

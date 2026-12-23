@@ -1,6 +1,6 @@
 // Weather forecasts for rounds (Open-Meteo).
 import { doc, updateDoc } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
-import { db, fmtTime, h, isAdmin, parseDay, S, STATES, todayStr } from './core.js';
+import { db, fmtTime, h, ownsCourse, parseDay, S, STATES, todayStr } from './core.js';
 import { render } from './render.js';
 
 // ---------- Weather ----------
@@ -19,7 +19,7 @@ export async function coursePosition(c) {
   const res = await (await fetch('https://geocoding-api.open-meteo.com/v1/search?count=10&language=en&format=json&countryCode=US&name=' + encodeURIComponent(town))).json();
   const hit = (res.results || []).find((x) => !st || x.admin1 === STATES[st]) || (res.results || [])[0];
   if (!hit) return null;
-  if (isAdmin()) updateDoc(doc(db, 'courses', c.id), { lat: hit.latitude, lng: hit.longitude }).catch(() => {});
+  if (ownsCourse(c)) updateDoc(doc(db, 'courseLibrary', c.id), { lat: hit.latitude, lng: hit.longitude }).catch(() => {});
   return { lat: hit.latitude, lng: hit.longitude };
 }
 // Fetch the hourly forecast for a round's day once, then call done. Does nothing if it's cached or on its way.

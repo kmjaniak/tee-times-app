@@ -1,10 +1,10 @@
 // Profile, feedback and phone alerts.
 import { signOut } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
 import {
-  addDoc, collection, deleteDoc, doc, serverTimestamp, setDoc, updateDoc
+  addDoc, deleteDoc, doc, serverTimestamp, setDoc, updateDoc
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import {
-  auth, canPost, db, h, initialsOf, isIOS, isAdmin, isRoster, isStandalone, listedAdmin, me, S, safely,
+  auth, canPost, db, gcol, gdoc, h, initialsOf, isIOS, isAdmin, isRoster, isStandalone, listedAdmin, me, S, safely,
   partnersOf, shrinkPhoto, svgIcon, TEE_COLOR, TEES, toast
 } from './core.js';
 import { confirmAdminCard } from './data.js';
@@ -58,7 +58,7 @@ export function screenProfile(firstTime) {
     if (!name.value.trim()) { err.textContent = 'Please add your name so the group knows who you are.'; return; }
     const v = hcp.value === '' ? null : Math.round(parseFloat(hcp.value) * 10) / 10;
     safely(async () => {
-      await setDoc(doc(db, 'members', S.user.uid), { name: name.value.trim(), phone: phone.value.trim(), handicap: v, tee, partners, partner: partners[0] || null, photo, ...(S.user.emailVerified ? { email: (S.user.email || '').toLowerCase() } : {}) }, { merge: true });
+      await setDoc(gdoc('members', S.user.uid), { name: name.value.trim(), phone: phone.value.trim(), handicap: v, tee, partners, partner: partners[0] || null, photo, ...(S.user.emailVerified ? { email: (S.user.email || '').toLowerCase() } : {}) }, { merge: true });
       if (firstTime) tab('rounds');
     }, firstTime ? 'Welcome! Here are the upcoming rounds.' : 'Profile saved.');
   };
@@ -108,7 +108,7 @@ export function screenFeedback() {
         const t = text.value.trim();
         if (!t) { toast('Type a message first.'); return; }
         safely(async () => {
-          await addDoc(collection(db, 'feedback'), { uid: S.user.uid, name: me()?.name || '', kind, text: t, at: serverTimestamp(),
+          await addDoc(gcol('feedback'), { uid: S.user.uid, name: me()?.name || '', kind, text: t, at: serverTimestamp(),
             device: (isIOS() ? 'iPhone' : /android/i.test(navigator.userAgent) ? 'Android' : 'Computer') + (isStandalone() ? ', Home Screen app' : ', browser') });
           back();
         }, 'Thanks! The admins will see it.');
@@ -126,8 +126,8 @@ export function feedbackSection() {
     f.device ? h('div', { class: 'muted small' }, f.device) : null,
     f.issue ? h('a', { class: 'small', href: 'https://github.com/kmjaniak/tee-times-app/issues/' + f.issue, target: '_blank', rel: 'noopener' }, 'GitHub issue #' + f.issue) : null,
     h('div', { style: 'display:flex;gap:16px' },
-      h('button', { class: 'smallbtn', onClick: () => safely(() => updateDoc(doc(db, 'feedback', f.id), { done: !f.done })) }, f.done ? 'Mark not done' : 'Mark done'),
-      h('button', { class: 'smallbtn red', onClick: () => { if (confirm('Delete this feedback?')) safely(() => deleteDoc(doc(db, 'feedback', f.id)), 'Deleted.'); } }, 'Delete'))));
+      h('button', { class: 'smallbtn', onClick: () => safely(() => updateDoc(gdoc('feedback', f.id), { done: !f.done })) }, f.done ? 'Mark not done' : 'Mark done'),
+      h('button', { class: 'smallbtn red', onClick: () => { if (confirm('Delete this feedback?')) safely(() => deleteDoc(gdoc('feedback', f.id)), 'Deleted.'); } }, 'Delete'))));
 }
 
 // ---------- Phone alerts ----------
@@ -186,7 +186,7 @@ function alertChoices() {
   const prefs = me()?.alerts || {};
   return h('div', { class: 'list' }, ALERT_TYPES.filter(([key]) => key !== 'nudge' || canPost()).map(([key, label]) => {
     const box = h('input', { type: 'checkbox', style: 'width:24px;min-height:24px;height:24px;flex-shrink:0;accent-color:var(--green)', checked: prefs[key] !== false });
-    box.addEventListener('change', () => safely(() => updateDoc(doc(db, 'members', S.user.uid), { ['alerts.' + key]: box.checked })));
+    box.addEventListener('change', () => safely(() => updateDoc(gdoc('members', S.user.uid), { ['alerts.' + key]: box.checked })));
     return h('label', { class: 'row', style: 'flex-direction:row;font-weight:500;cursor:pointer' }, box, h('span', { class: 'grow' }, label));
   }));
 }

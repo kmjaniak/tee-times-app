@@ -2,7 +2,7 @@
 import { firebaseConfig } from '../config.js';
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js';
 import { getAuth } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
-import { getFirestore } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
+import { collection, doc, getFirestore } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 
 // ---------- Setup check ----------
 export const app = document.getElementById('app');
@@ -16,6 +16,10 @@ if (!firebaseConfig.apiKey || firebaseConfig.apiKey.includes('PASTE')) {
 const fb = initializeApp(firebaseConfig);
 export const auth = getAuth(fb);
 export const db = getFirestore(fb);
+// Everything that belongs to one group is under groups/{id}: gdoc() is the group itself (its name, roles and
+// settings), gdoc('rounds', id) one of its rounds, and gcol('members') its golfers.
+export const gdoc = (...path) => doc(db, 'groups', S.groupId, ...path);
+export const gcol = (...path) => collection(db, 'groups', S.groupId, ...path);
 
 // Invite links look like ...?invite=CODE. Keep the code until this person signs up, then tidy the address bar.
 {
@@ -60,12 +64,12 @@ export const TEES = ['Black', 'Blue', 'White', 'Gold', 'Red'];
 export const TEE_COLOR = { Black: '#1B1B1B', Blue: '#2B5FAA', White: '#FFFFFF', Gold: '#C9A227', Red: '#B3261E', Silver: '#B4BAC0', Ivory: '#EFE6CC', Green: '#2E7D4F', Yellow: '#E3C53A', Orange: '#D9772B' };
 export const STATES = { AL: 'Alabama', AK: 'Alaska', AZ: 'Arizona', AR: 'Arkansas', CA: 'California', CO: 'Colorado', CT: 'Connecticut', DE: 'Delaware', FL: 'Florida', GA: 'Georgia', HI: 'Hawaii', ID: 'Idaho', IL: 'Illinois', IN: 'Indiana', IA: 'Iowa', KS: 'Kansas', KY: 'Kentucky', LA: 'Louisiana', ME: 'Maine', MD: 'Maryland', MA: 'Massachusetts', MI: 'Michigan', MN: 'Minnesota', MS: 'Mississippi', MO: 'Missouri', MT: 'Montana', NE: 'Nebraska', NV: 'Nevada', NH: 'New Hampshire', NJ: 'New Jersey', NM: 'New Mexico', NY: 'New York', NC: 'North Carolina', ND: 'North Dakota', OH: 'Ohio', OK: 'Oklahoma', OR: 'Oregon', PA: 'Pennsylvania', RI: 'Rhode Island', SC: 'South Carolina', SD: 'South Dakota', TN: 'Tennessee', TX: 'Texas', UT: 'Utah', VT: 'Vermont', VA: 'Virginia', WA: 'Washington', WV: 'West Virginia', WI: 'Wisconsin', WY: 'Wyoming', DC: 'District of Columbia' };
 export const S = {
-  user: null, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], signups: {}, maybes: {}, outs: {}, scores: {}, cards: {}, standings: null, allRounds: null, guests: {}, past: null, gate: {}, requests: [], myRequest: undefined, invites: [], linkInvites: [], feedback: [], myInvite: undefined, claiming: false,
+  user: null, groupId: null, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], signups: {}, maybes: {}, outs: {}, scores: {}, cards: {}, standings: null, allRounds: null, guests: {}, past: null, gate: {}, requests: [], myRequest: undefined, invites: [], linkInvites: [], feedback: [], myInvite: undefined, claiming: false,
   screen: 'rounds', params: {}, history: [], pick: null, rosterOpen: {}, installPrompt: null,
   maps: {}, mapLoading: {}, mapBusy: {}, mine: {}, mineLoading: {}, satState: {},
   gps: { watch: null, on: false, pos: null, listeners: new Set() }
 };
-const FORM_SCREENS = new Set(['scores', 'feedback', 'editGolfer', 'profile', 'editRound', 'editCourse', 'setup', 'guest', 'pending', 'hole']);
+const FORM_SCREENS = new Set(['scores', 'feedback', 'editGolfer', 'profile', 'editRound', 'editCourse', 'guest', 'pending', 'hole']);
 // The admins' group pages with text boxes are protected too; join requests and feedback update live.
 export const isFormScreen = () => FORM_SCREENS.has(S.screen) || (S.screen === 'organizers' && ['invites', 'roles', 'settings', 'group'].includes(S.params.section));
 
@@ -77,12 +81,14 @@ export const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (nav
 export const me = () => S.members[S.user?.uid];
 // Three roles, which admins set on the Group tab:
 //  - Admins run the group (golfers, invites, courses, settings) and every round. They're listed by email in
-//    settings.organizers (its name from before there were roles), and need that email confirmed.
+//    organizers on the group (S.settings; the name is from before there were roles), and need that email confirmed.
 //  - Organizers (settings.roundOrganizers) can post rounds, and run the rounds they post or are added to. They're
 //    listed by uid, or by email when they were given the role before they joined (it needs that email confirmed).
 //  - Members are everyone else. The database rules check all of this too.
 export const listedAdmin = () => !!(S.user && S.settings && (S.settings.organizers || []).includes((S.user.email || '').toLowerCase()));
 export const isAdmin = () => listedAdmin() && !!S.user.emailVerified;
+// Course facts are shared by every group in courseLibrary, but only admins of the group that added one can change it.
+export const ownsCourse = (c) => isAdmin() && c.group === S.groupId;
 export const roleOf = (uid) => {
   const m = S.members[uid];
   if (!m) return 'member';

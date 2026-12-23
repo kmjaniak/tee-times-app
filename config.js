@@ -10,3 +10,6 @@ export const firebaseConfig = {
   messagingSenderId: "305357750671",
   appId: "1:305357750671:web:61730030db60085a084bfa"
 };
+
+// The group someone lands in when they aren't in one yet. Each group's data is under groups/{id} in the database.
+export const firstGroup = 'main';

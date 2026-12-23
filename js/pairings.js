@@ -1,11 +1,11 @@
 // Foursomes and editing a round.
 import {
-  addDoc, collection, deleteField, doc, getDocs, limit, orderBy, query, serverTimestamp, Timestamp, updateDoc, where
+  addDoc, deleteField, getDocs, limit, orderBy, query, serverTimestamp, Timestamp, updateDoc, where
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import { computeGroups, draftGroups, pairHistory, partnerPairsFor, repeatsIn } from '../logic.js';
 import {
-  avatar, courseName, db, digits, fmtDay, fmtHcp, fmtTime, friendlyError, h, hcpOf, isGuest, isIOS,
-  canPost, isAdmin, isClosed, nameOf, parseDay, partnersOf, runsRound, S, safely, svgIcon, toast, todayStr
+  avatar, courseName, digits, fmtDay, fmtHcp, fmtTime, friendlyError, gcol, gdoc, h, hcpOf, isGuest, isIOS, canPost,
+  isAdmin, isClosed, nameOf, parseDay, partnersOf, runsRound, S, safely, svgIcon, toast, todayStr
 } from './core.js';
 import { back, go, header, render } from './render.js';
 import { roundState } from './data.js';
@@ -33,7 +33,7 @@ export function recentPairs(r) {
 }
 async function loadPastPairings() {
   try {
-    const snap = await getDocs(query(collection(db, 'rounds'), where('date', '<', todayStr()), orderBy('date', 'desc'), limit(6)));
+    const snap = await getDocs(query(gcol('rounds'), where('date', '<', todayStr()), orderBy('date', 'desc'), limit(6)));
     S.pastPairings = snap.docs.map((d) => d.data()).filter((x) => x.pairings?.groups?.length).map((x) => ({ date: x.date, groups: x.pairings.groups }));
   } catch (e) { console.error(e); S.pastPairings = []; }
   render();
@@ -149,7 +149,7 @@ export function swapBar(r, st) {
 // Saving foursomes always offers Undo, which puts back exactly what was there before.
 async function savePairings(r, groups, msg) {
   const before = r.pairings?.groups ? r.pairings : null;
-  const ref = doc(db, 'rounds', r.id);
+  const ref = gdoc('rounds', r.id);
   try {
     // Changes keep the foursomes approved (or a draft) as they were. Approved changes alert golfers again.
     await updateDoc(ref, { pairings: { ...(r.pairings || {}), groups, published: foursomesSet(r), updatedAt: serverTimestamp() } });
@@ -173,7 +173,7 @@ function togglePin(r, st, u) {
   S.pick = null;
   // Pinning doesn't change the foursomes, so keep updatedAt (which sends alerts) unless this is the first save.
   const p = r.pairings || {};
-  safely(() => updateDoc(doc(db, 'rounds', r.id), { pairings: { ...p, groups: currentGroups(r, st), published: foursomesSet(r), pinned: [...pinned], updatedAt: p.updatedAt || serverTimestamp() } }),
+  safely(() => updateDoc(gdoc('rounds', r.id), { pairings: { ...p, groups: currentGroups(r, st), published: foursomesSet(r), pinned: [...pinned], updatedAt: p.updatedAt || serverTimestamp() } }),
     pinned.has(u) ? nameOf(u) + ' is pinned. Shuffle leaves them in this group.' : nameOf(u) + ' is unpinned.');
 }
 const partnerPairs = (playing) => partnerPairsFor(playing, (u) => isGuest(u) ? S.guests[u]?.host : null, (u) => partnersOf(S.members[u]));
@@ -206,16 +206,16 @@ export async function copyPairings(r, st) {
 // Approving shows the foursomes to golfers in the app, and the alerts job tells each of them their tee time.
 export function approveFoursomes(r, st) {
   const groups = currentGroups(r, st);
-  safely(() => updateDoc(doc(db, 'rounds', r.id), { pairings: { groups, published: true, updatedAt: serverTimestamp() } }),
+  safely(() => updateDoc(gdoc('rounds', r.id), { pairings: { groups, published: true, updatedAt: serverTimestamp() } }),
     'Foursomes approved. Golfers can see them now.');
 }
 export function unapproveFoursomes(r) {
   if (!confirm('Hide the foursomes from golfers and go back to a draft?')) return;
-  safely(() => updateDoc(doc(db, 'rounds', r.id), { 'pairings.published': false, 'pairings.sharedAt': deleteField() }), 'Back to a draft.');
+  safely(() => updateDoc(gdoc('rounds', r.id), { 'pairings.published': false, 'pairings.sharedAt': deleteField() }), 'Back to a draft.');
 }
 // Remember that the organizer sent the foursomes to the group, so the steps can show it's done.
 function markShared(r) {
-  if (runsRound(r) && foursomesSet(r)) updateDoc(doc(db, 'rounds', r.id), { 'pairings.sharedAt': serverTimestamp() }).catch((e) => console.error(e));
+  if (runsRound(r) && foursomesSet(r)) updateDoc(gdoc('rounds', r.id), { 'pairings.sharedAt': serverTimestamp() }).catch((e) => console.error(e));
 }
 // A group text to everyone playing. With no text given it fills in the foursomes; '' opens a blank message.
 export function textPlayers(r, st, text) {
@@ -261,8 +261,8 @@ export function screenEditRound() {
     if (!date.value || !course.value || !teeTimes.length || !deadline.value) { err.textContent = 'Fill in the date, course, at least one tee time, and the deadline.'; return; }
     const data = { date: date.value, courseId: course.value, teeTimes, deadline: Timestamp.fromDate(new Date(deadline.value)), notes: notes.value.trim() };
     await safely(async () => {
-      if (r) await updateDoc(doc(db, 'rounds', r.id), data);
-      else { const ref = await addDoc(collection(db, 'rounds'), { ...data, createdBy: S.user.uid, organizers: [S.user.uid], createdAt: serverTimestamp() }); S.history = [{ screen: 'rounds', params: {} }]; S.screen = 'round'; S.params = { id: ref.id }; render(true); return; }
+      if (r) await updateDoc(gdoc('rounds', r.id), data);
+      else { const ref = await addDoc(gcol('rounds'), { ...data, createdBy: S.user.uid, organizers: [S.user.uid], createdAt: serverTimestamp() }); S.history = [{ screen: 'rounds', params: {} }]; S.screen = 'round'; S.params = { id: ref.id }; render(true); return; }
       back();
     }, r ? 'Round updated.' : 'Round posted. Everyone can sign up now.');
   };

@@ -1,7 +1,9 @@
 rules_version = '2';
 
-// STEP 2 of the setup guide: copy ALL of this into Firestore > Rules, then press Publish.
-// Who can do what:
+// Published by the workflow that puts the app online (.github/workflows/pages.yml).
+// Each golf group's data is inside groups/{groupId}, and nobody can reach into a group they haven't been let into.
+// Only the facts about courses are shared (courseLibrary, courseMaps). scripts/test-rules.mjs checks all of this.
+// Who can do what, in each group:
 //  - New accounts see nothing until an admin approves them (no names, phone numbers or rounds).
 //    They can only send a join request with their name and email, which only admins can read.
 //  - Approved golfers can see rounds, courses, members and sign-ups. Golfers who already had a
@@ -11,8 +13,8 @@ rules_version = '2';
 //    one-time invite link; whoever opens it first approves themselves (the number stays admin-only).
 //  - Each golfer edits only their own profile and their own sign-up (until the deadline),
 //    and can add or remove guests they bring (until the deadline).
-//  - Admins (settings.organizers, by email) manage golfers, courses, settings, roles and every round.
-//  - Organizers (settings.roundOrganizers, by uid or email) can post rounds, and manage only the rounds that list them:
+//  - Admins (organizers on the group, by email) manage golfers, courses, settings, roles and every round.
+//  - Organizers (roundOrganizers on the group, by uid or email) can post rounds, and manage only the rounds that list them:
 //    details, foursomes, anyone's sign-up and scores.
 //  - The alerts job's own records (alertState, serverOnly) have no rules here, so no app user can read them.
 //  - Admin powers need a confirmed email. Otherwise someone could create a password account
@@ -27,54 +29,136 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function settingsPath() {
-      return /databases/$(database)/documents/settings/app;
+    // Is this person in the group they have open? For what isn't kept inside a group: the shared courses, their own
+    // hole notes and their phones.
+    function inAGroup() {
+      return signedIn() && inGroupNamed(get(/databases/$(database)/documents/people/$(request.auth.uid)).data.group);
     }
-
-    function isAdmin() {
+    function inGroupNamed(id) {
+      return exists(/databases/$(database)/documents/groups/$(id)/access/$(request.auth.uid))
+        || exists(/databases/$(database)/documents/groups/$(id)/members/$(request.auth.uid))
+        || isAdminOf(id);
+    }
+    function isAdminOf(id) {
       return signedIn()
         && request.auth.token.email != null
         && request.auth.token.email_verified == true
-        && exists(settingsPath())
-        && request.auth.token.email.lower() in get(settingsPath()).data.organizers;
+        && request.auth.token.email.lower() in get(/databases/$(database)/documents/groups/$(id)).data.organizers;
+    }
+    // Ids are put into paths above, so they can't hold a slash.
+    function isGroupId(id) {
+      return id is string && id.matches('[A-Za-z0-9_-]{1,40}');
     }
 
-    // Picked by an admin, and listed by uid, or by email if it was before they joined (then that email has to be
-    // confirmed, like an admin's). Losing the role, or leaving the group, ends it on every round.
-    function hasOrganizerRole() {
-      return signedIn()
-        && (request.auth.uid in get(settingsPath()).data.get('roundOrganizers', [])
-            || (request.auth.token.email != null && request.auth.token.email_verified == true
-                && request.auth.token.email.lower() in get(settingsPath()).data.get('roundOrganizers', [])))
-        && isApproved();
+    // Which groups a login is in, and which one it has open. It only tells the app where to look: being listed here
+    // gives no access, because every group checks its own members and approvals.
+    match /people/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow create, update: if signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['group', 'groups'])
+        && isGroupId(request.resource.data.group)
+        && request.resource.data.groups is list && request.resource.data.groups.size() <= 50;
     }
 
-    // An optional text field is missing, empty (null), or a string of at most max characters.
-    function shortText(d, key, max) {
-      return !(key in d) || d[key] == null || (d[key] is string && d[key].size() <= max);
+    // Facts about each course (address, scorecard, tees), shared by every group. Only admins of the group that added a
+    // course can change it, and nobody can delete one, since other groups may play there. Notes stay in each group.
+    match /courseLibrary/{courseId} {
+      allow read: if inAGroup();
+      allow create: if courseOk() && isAdminOf(request.resource.data.group);
+      allow update: if courseOk() && request.resource.data.group == resource.data.group && isAdminOf(resource.data.group);
+      function courseOk() {
+        return isGroupId(request.resource.data.group)
+          && request.resource.data.keys().hasOnly(['name', 'address', 'phone', 'website', 'lat', 'lng', 'og', 'placeId', 'group']);
+      }
+    }
+    function ownsCourse(courseId) {
+      return isAdminOf(get(/databases/$(database)/documents/courseLibrary/$(courseId)).data.group);
     }
 
-    // Only these keys may change, comparing the new doc with the old one (or with nothing, when creating).
-    function onlyChanges(keys) {
-      return request.resource.data.diff(resource == null ? {} : resource.data).affectedKeys().hasOnly(keys);
+    // Hole maps for a course, looked up in OpenStreetMap by the phone of an admin whose group added the course, and
+    // saved as one JSON text.
+    match /courseMaps/{courseId} {
+      allow read: if inAGroup();
+      allow create, update: if ownsCourse(courseId)
+        && request.resource.data.keys().hasOnly(['data', 'osm', 'at'])
+        && request.resource.data.data is string && request.resource.data.data.size() < 900000
+        && request.resource.data.osm is string && request.resource.data.osm.size() <= 40
+        && request.resource.data.at == request.time;
+      allow delete: if ownsCourse(courseId);
     }
 
-    function isApproved() {
-      return signedIn() && (
-        exists(/databases/$(database)/documents/access/$(request.auth.uid))
-        || exists(/databases/$(database)/documents/members/$(request.auth.uid))
-        || isAdmin());
+    // Each golfer's own hole notes and hole-by-hole scores at one course. Nobody else can read them.
+    match /myHoles/{id} {
+      allow read: if inAGroup() && (resource == null || resource.data.uid == request.auth.uid);
+      allow create, update: if inAGroup()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.courseId is string
+        && id == request.auth.uid + '_' + request.resource.data.courseId
+        && request.resource.data.keys().hasOnly(['uid', 'courseId', 'notes', 'scores', 'dates'])
+        && request.resource.data.notes is map && request.resource.data.scores is map && request.resource.data.dates is map
+        && (resource == null || resource.data.uid == request.auth.uid);
+      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
     }
 
-    // Group settings: name, and who has which role. Admins' emails are in 'organizers' (its name from before
-    // there were roles) and organizers' uids (or emails, before they join) in 'roundOrganizers'.
-    // The very first person to set up the group becomes its first admin.
-    match /settings/app {
-      // Readable before it exists, so the very first person can set the group up.
-      allow read: if isApproved() || (signedIn() && !exists(settingsPath()));
-      allow create: if signedIn()
-        && !exists(settingsPath())
-        && request.resource.data.organizers == [request.auth.token.email.lower()];
+    // Phone alerts: each phone that turns alerts on saves its push address here, under its owner's uid.
+    // Only the owner can see or change their own; the alerts job (server side) reads them to send alerts.
+    match /pushDevices/{id} {
+      allow read, delete: if signedIn() && resource.data.uid == request.auth.uid;
+      allow create, update: if inAGroup()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.keys().hasOnly(['uid', 'sub', 'at'])
+        && request.resource.data.sub is map
+        && request.resource.data.sub.endpoint is string && request.resource.data.sub.endpoint.matches('https://.{10,1000}')
+        && (resource == null || resource.data.uid == request.auth.uid);
+    }
+
+    // ---------- One group ----------
+    // Everything a group owns is inside groups/{groupId}, and every check below looks only inside that same group.
+    match /groups/{groupId} {
+      // The group itself: its name, settings, and who has which role.
+      function groupPath() {
+        return /databases/$(database)/documents/groups/$(groupId);
+      }
+
+      function isAdmin() {
+        return signedIn()
+          && request.auth.token.email != null
+          && request.auth.token.email_verified == true
+          && exists(groupPath())
+          && request.auth.token.email.lower() in get(groupPath()).data.organizers;
+      }
+
+      // Picked by an admin, and listed by uid, or by email if it was before they joined (then that email has to be
+      // confirmed, like an admin's). Losing the role, or leaving the group, ends it on every round.
+      function hasOrganizerRole() {
+        return signedIn()
+          && (request.auth.uid in get(groupPath()).data.get('roundOrganizers', [])
+              || (request.auth.token.email != null && request.auth.token.email_verified == true
+                  && request.auth.token.email.lower() in get(groupPath()).data.get('roundOrganizers', [])))
+          && isApproved();
+      }
+
+      // An optional text field is missing, empty (null), or a string of at most max characters.
+      function shortText(d, key, max) {
+        return !(key in d) || d[key] == null || (d[key] is string && d[key].size() <= max);
+      }
+
+      // Only these keys may change, comparing the new doc with the old one (or with nothing, when creating).
+      function onlyChanges(keys) {
+        return request.resource.data.diff(resource == null ? {} : resource.data).affectedKeys().hasOnly(keys);
+      }
+
+      function isApproved() {
+        return signedIn() && (
+          exists(/databases/$(database)/documents/groups/$(groupId)/access/$(request.auth.uid))
+          || exists(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid))
+          || isAdmin());
+      }
+
+      // Admins' emails are in 'organizers' (its name from before there were roles) and organizers' uids (or emails,
+      // before they join) in 'roundOrganizers'.
+      // Nobody can create, list or delete groups from the app yet.
+      allow get: if isApproved();
       allow update: if isAdmin()
         && request.resource.data.organizers.size() > 0
         && (!('roundOrganizers' in request.resource.data)
@@ -86,299 +170,264 @@ service cloud.firestore {
         // Mapbox public token for satellite hole maps.
         && (!('mapboxKey' in request.resource.data) || request.resource.data.mapboxKey == ''
             || (request.resource.data.mapboxKey is string && request.resource.data.mapboxKey.matches('pk[.][A-Za-z0-9._-]{20,300}')));
-    }
 
-    match /members/{uid} {
-      allow read: if isApproved() || (signedIn() && request.auth.uid == uid);
-      // A new golfer can make their profile only after an admin approves them.
-      allow create: if ((isAdmin() && request.auth.uid != uid)
-        || (signedIn() && request.auth.uid == uid && ownProfileOk()
-            && (isAdmin() || exists(/databases/$(database)/documents/access/$(uid))))) && photoOk();
-      allow update: if signedIn()
-        && ((request.auth.uid == uid && ownProfileOk()) || (isAdmin() && request.auth.uid != uid))
-        && photoOk();
-      allow delete: if isAdmin();
+      match /members/{uid} {
+        allow read: if isApproved() || (signedIn() && request.auth.uid == uid);
+        // A new golfer can make their profile only after an admin approves them.
+        allow create: if ((isAdmin() && request.auth.uid != uid)
+          || (signedIn() && request.auth.uid == uid && ownProfileOk()
+              && (isAdmin() || exists(/databases/$(database)/documents/groups/$(groupId)/access/$(uid))))) && photoOk();
+        allow update: if signedIn()
+          && ((request.auth.uid == uid && ownProfileOk()) || (isAdmin() && request.auth.uid != uid))
+          && photoOk();
+        allow delete: if isAdmin();
 
-      // Your own profile: only the fields the profile screen saves, sensible lengths, and the email
-      // can only be your own confirmed email (the app matches people and admins by it).
-      function ownProfileOk() {
-        let d = request.resource.data;
-        return onlyChanges(['name', 'phone', 'handicap', 'tee', 'tees', 'partner', 'partners', 'photo', 'email', 'alerts', 'seen', 'favorites'])
-          && (!('seen' in d) || d.seen == request.time || (resource != null && 'seen' in resource.data && d.seen == resource.data.seen))
-          && shortText(d, 'name', 80) && shortText(d, 'phone', 30) && shortText(d, 'tee', 20) && shortText(d, 'partner', 128)
-          && (!('partners' in d) || (d.partners is list && d.partners.size() <= 3))
-          && (!('handicap' in d) || d.handicap == null || d.handicap is number)
-          && (!('alerts' in d) || d.alerts is map)
-          // Which tees they play at each course: { courseId: 'silver|male' }.
-          && (!('tees' in d) || (d.tees is map && d.tees.size() <= 100))
-          // Ids of the courses they starred.
-          && (!('favorites' in d) || (d.favorites is list && d.favorites.size() <= 100))
-          && (onlyChanges(['name', 'phone', 'handicap', 'tee', 'tees', 'partner', 'partners', 'photo', 'alerts', 'seen', 'favorites'])
-              || d.email == ''
-              || (request.auth.token.email_verified == true && d.email == request.auth.token.email.lower()));
-      }
-
-      // Profile photos are small JPEG thumbnails made in the app; anything else is refused.
-      function photoOk() {
-        return !('photo' in request.resource.data)
-          || request.resource.data.photo == null
-          || (request.resource.data.photo is string
-              && request.resource.data.photo.size() < 60000
-              && request.resource.data.photo.matches('data:image/jpeg;base64,[A-Za-z0-9+/=]+'));
-      }
-    }
-
-    // Approvals: written by admins, or by an invited golfer once they've confirmed their email.
-    match /access/{uid} {
-      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
-      allow create: if isAdmin()
-        || (signedIn() && request.auth.uid == uid
-            && request.auth.token.email_verified == true
-            && exists(/databases/$(database)/documents/invites/$(request.auth.token.email.lower()))
-            && request.resource.data.keys().hasOnly(['via', 'at']))
-        // ...or by someone who opened a one-time invite link, in the same write that marks it used.
-        || (signedIn() && request.auth.uid == uid
-            && request.resource.data.keys().hasOnly(['via', 'code', 'at'])
-            && request.resource.data.code is string
-            && !('usedBy' in get(/databases/$(database)/documents/linkInvites/$(request.resource.data.code)).data)
-            && getAfter(/databases/$(database)/documents/linkInvites/$(request.resource.data.code)).data.usedBy == uid);
-      allow update, delete: if isAdmin();
-    }
-
-    // Invites: emails an admin added ahead of time, keyed by lower-case email.
-    match /invites/{email} {
-      allow read: if isAdmin()
-        || (signedIn() && request.auth.token.email != null && request.auth.token.email.lower() == email);
-      allow write: if isAdmin();
-    }
-
-    // Invite links: an admin adds a name and cell number and texts the person a link with this
-    // secret id. Only admins can read them (so phone numbers stay private). Whoever opens the
-    // link can mark it used once, only for themselves, and only while approving their own account.
-    match /linkInvites/{code} {
-      allow read, create, delete: if isAdmin();
-      allow update: if isAdmin()
-        || (signedIn()
-            && !('usedBy' in resource.data)
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usedBy', 'usedAt'])
-            && request.resource.data.usedBy == request.auth.uid
-            && request.resource.data.usedAt == request.time
-            && existsAfter(/databases/$(database)/documents/access/$(request.auth.uid)));
-    }
-
-    // Join requests: a new account asks once with its name and email; only admins can read them.
-    match /requests/{uid} {
-      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
-      allow create: if signedIn() && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['name', 'email', 'createdAt'])
-        && request.resource.data.name is string && request.resource.data.name.size() > 0
-        && request.resource.data.name.size() <= 80
-        // The email admins see is the account's real email, so nobody can pose as someone else.
-        && request.resource.data.email == request.auth.token.email.lower();
-      allow delete: if isAdmin() || (signedIn() && request.auth.uid == uid);
-    }
-
-    // Phone alerts: each phone that turns alerts on saves its push address here, under its owner's uid.
-    // Only the owner can see or change their own; the alerts job (server side) reads them to send alerts.
-    match /pushDevices/{id} {
-      allow read, delete: if signedIn() && resource.data.uid == request.auth.uid;
-      allow create, update: if isApproved()
-        && request.resource.data.uid == request.auth.uid
-        && request.resource.data.keys().hasOnly(['uid', 'sub', 'at'])
-        && request.resource.data.sub is map
-        && request.resource.data.sub.endpoint is string && request.resource.data.sub.endpoint.matches('https://.{10,1000}')
-        && (resource == null || resource.data.uid == request.auth.uid);
-    }
-
-    // Feedback: any approved golfer can send one; only admins can read, mark done or delete.
-    match /feedback/{id} {
-      allow create: if isApproved()
-        && request.resource.data.uid == request.auth.uid
-        && request.resource.data.keys().hasOnly(['uid', 'name', 'kind', 'text', 'at', 'device'])
-        && request.resource.data.kind in ['bug', 'idea', 'other']
-        && request.resource.data.text is string
-        && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 2000
-        && shortText(request.resource.data, 'name', 80) && shortText(request.resource.data, 'device', 100)
-        && request.resource.data.at == request.time;
-      allow read, delete: if isAdmin();
-      allow update: if isAdmin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['done']);
-    }
-
-    match /courses/{courseId} {
-      allow read: if isApproved();
-      allow write: if isAdmin();
-    }
-
-    // Hole maps for a course, looked up in OpenStreetMap by an admin's phone and saved as one JSON text.
-    match /courseMaps/{courseId} {
-      allow read: if isApproved();
-      allow create, update: if isAdmin()
-        && request.resource.data.keys().hasOnly(['data', 'osm', 'at'])
-        && request.resource.data.data is string && request.resource.data.data.size() < 900000
-        && request.resource.data.osm is string && request.resource.data.osm.size() <= 40
-        && request.resource.data.at == request.time;
-      allow delete: if isAdmin();
-    }
-
-    // Each golfer's own hole notes and hole-by-hole scores at one course. Nobody else can read them.
-    match /myHoles/{id} {
-      allow read: if isApproved() && (resource == null || resource.data.uid == request.auth.uid);
-      allow create, update: if isApproved()
-        && request.resource.data.uid == request.auth.uid
-        && request.resource.data.courseId is string
-        && id == request.auth.uid + '_' + request.resource.data.courseId
-        && request.resource.data.keys().hasOnly(['uid', 'courseId', 'notes', 'scores', 'dates'])
-        && request.resource.data.notes is map && request.resource.data.scores is map && request.resource.data.dates is map
-        && (resource == null || resource.data.uid == request.auth.uid);
-      allow delete: if signedIn() && resource.data.uid == request.auth.uid;
-    }
-
-    match /rounds/{roundId} {
-      allow read: if isApproved();
-      // Organizers post rounds as their own, and run the rounds they're listed on. Admins run them all.
-      allow create: if isAdmin()
-        || (hasOrganizerRole()
-            && request.resource.data.createdBy == request.auth.uid
-            && request.resource.data.organizers == [request.auth.uid]
-            && request.resource.data.keys().hasOnly(['date', 'courseId', 'teeTimes', 'deadline', 'notes', 'createdBy', 'organizers', 'createdAt'])
-            && shortText(request.resource.data, 'notes', 2000));
-      allow update: if isAdmin()
-        || (runs(resource.data)
-            && onlyChanges(['date', 'courseId', 'teeTimes', 'deadline', 'notes', 'pairings', 'organizers'])
-            && shortText(request.resource.data, 'notes', 2000)
-            && (!('organizers' in request.resource.data)
-                || (request.resource.data.organizers is list
-                    && request.resource.data.organizers.size() > 0 && request.resource.data.organizers.size() <= 10)));
-      allow delete: if isAdmin() || runs(resource.data);
-
-      // Rounds from before there were roles have no organizers list, so whoever posted them counts.
-      function runs(round) {
-        return hasOrganizerRole() && request.auth.uid in round.get('organizers', [round.get('createdBy', '')]);
-      }
-      function runsRound() {
-        return isAdmin() || runs(get(/databases/$(database)/documents/rounds/$(roundId)).data);
-      }
-
-      function inRound(uid) {
-        return exists(/databases/$(database)/documents/rounds/$(roundId)/signups/$(uid));
-      }
-
-      // The tees a golfer played that day, like 'white|male', saved with their card and score.
-      function teeOk() {
-        let d = request.resource.data;
-        return !('tee' in d) || (d.tee is string && d.tee.size() <= 60);
-      }
-
-      // Members keep score for their own foursome. Until foursomes are approved, that's anyone in the round. So is
-      // someone who joined after the foursomes were last saved, since only the app knows where it put them.
-      function keepsScoreFor(uid) {
-        return isApproved() && inRound(request.auth.uid)
-          && (request.auth.uid == uid || (inRound(uid) && sameFoursome(uid)));
-      }
-      function sameFoursome(uid) {
-        let p = get(/databases/$(database)/documents/rounds/$(roundId)).data.get('pairings', {});
-        let g = p.get('groups', []);
-        let two = [request.auth.uid, uid];
-        return p.get('published', false) != true
-          || inGroup(g, 0, two) || inGroup(g, 1, two) || inGroup(g, 2, two) || inGroup(g, 3, two) || inGroup(g, 4, two)
-          || inGroup(g, 5, two) || inGroup(g, 6, two) || inGroup(g, 7, two) || inGroup(g, 8, two) || inGroup(g, 9, two)
-          || !playersIn(g, 0).concat(playersIn(g, 1)).concat(playersIn(g, 2)).concat(playersIn(g, 3)).concat(playersIn(g, 4))
-            .concat(playersIn(g, 5)).concat(playersIn(g, 6)).concat(playersIn(g, 7)).concat(playersIn(g, 8)).concat(playersIn(g, 9)).hasAll(two);
-      }
-      function playersIn(g, i) {
-        return g.size() > i ? g[i].players : [];
-      }
-      function inGroup(g, i, two) {
-        return g.size() > i && g[i].players.hasAll(two);
-      }
-
-      // Hole-by-hole cards for the live leaderboard: { holes: { '1': 5, ... } }. Usually one golfer in a
-      // foursome keeps score, so golfers can fill in the cards of everyone in theirs.
-      match /cards/{uid} {
-        allow read: if isApproved();
-        allow create, update: if request.resource.data.keys().hasOnly(['holes', 'up', 'hcp', 'tee', 'by', 'at'])
-          && teeOk()
-          // Holes where the golfer picked up: { '8': true }.
-          && (!('up' in request.resource.data) || (request.resource.data.up is map && request.resource.data.up.keys().hasOnly(['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18'])))
-          && request.resource.data.holes is map
-          && request.resource.data.holes.keys().hasOnly(['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18'])
-          // One check for all 18: Firebase stops a rule after 1,000 steps, and checking each hole used most of them.
-          && request.resource.data.holes.values().hasOnly([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
-          && (request.resource.data.hcp == null || request.resource.data.hcp is number)
-          && request.resource.data.by == request.auth.uid
-          && request.resource.data.at == request.time
-          && (runsRound() || keepsScoreFor(uid));
-        allow delete: if runsRound();
-      }
-
-      // A sign-up's id is the golfer's uid, or "guest_..." for a guest that a golfer brings.
-      match /signups/{uid} {
-        function beforeDeadline() {
-          return request.time < get(/databases/$(database)/documents/rounds/$(roundId)).data.deadline;
-        }
-        function isGuestId() {
-          return uid.matches('guest_.*');
-        }
-        allow read: if isApproved();
-        function guestOk() {
+        // Your own profile: only the fields the profile screen saves, sensible lengths, and the email
+        // can only be your own confirmed email (the app matches people and admins by it).
+        function ownProfileOk() {
           let d = request.resource.data;
-          return d.name is string && d.name.size() > 0 && d.name.size() <= 80
-            && shortText(d, 'phone', 30) && shortText(d, 'tee', 20)
-            && (!('handicap' in d) || d.handicap == null || d.handicap is number || (d.handicap is string && d.handicap.size() <= 10));
+          return onlyChanges(['name', 'phone', 'handicap', 'tee', 'tees', 'partner', 'partners', 'photo', 'email', 'alerts', 'seen', 'favorites'])
+            && (!('seen' in d) || d.seen == request.time || (resource != null && 'seen' in resource.data && d.seen == resource.data.seen))
+            && shortText(d, 'name', 80) && shortText(d, 'phone', 30) && shortText(d, 'tee', 20) && shortText(d, 'partner', 128)
+            && (!('partners' in d) || (d.partners is list && d.partners.size() <= 3))
+            && (!('handicap' in d) || d.handicap == null || d.handicap is number)
+            && (!('alerts' in d) || d.alerts is map)
+            // Which tees they play at each course: { courseId: 'silver|male' }.
+            && (!('tees' in d) || (d.tees is map && d.tees.size() <= 100))
+            // Ids of the courses they starred.
+            && (!('favorites' in d) || (d.favorites is list && d.favorites.size() <= 100))
+            && (onlyChanges(['name', 'phone', 'handicap', 'tee', 'tees', 'partner', 'partners', 'photo', 'alerts', 'seen', 'favorites'])
+                || d.email == ''
+                || (request.auth.token.email_verified == true && d.email == request.auth.token.email.lower()));
         }
-        // Sign-ups line up by createdAt (the waitlist order), and it must be the server's clock.
-        allow create: if request.resource.data.createdAt == request.time
-          && (runsRound()
-              || (isApproved() && request.auth.uid == uid && beforeDeadline()
-                  && request.resource.data.keys().hasOnly(['createdAt']))
-              || (isApproved() && isGuestId() && request.resource.data.host == request.auth.uid
-                  && request.resource.data.keys().hasOnly(['createdAt', 'guest', 'name', 'handicap', 'tee', 'phone', 'host'])
-                  && guestOk() && beforeDeadline()));
-        // Whoever brought a guest (or an organizer) can fix the guest's name, handicap, tees or phone.
-        allow update: if isGuestId()
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'handicap', 'tee', 'phone'])
-          && guestOk()
-          && (runsRound() || (isApproved() && resource.data.host == request.auth.uid));
-        allow delete: if runsRound()
-          || (signedIn() && request.auth.uid == uid && beforeDeadline())
-          || (signedIn() && isGuestId() && resource.data.host == request.auth.uid && beforeDeadline());
+
+        // Profile photos are small JPEG thumbnails made in the app; anything else is refused.
+        function photoOk() {
+          return !('photo' in request.resource.data)
+            || request.resource.data.photo == null
+            || (request.resource.data.photo is string
+                && request.resource.data.photo.size() < 60000
+                && request.resource.data.photo.matches('data:image/jpeg;base64,[A-Za-z0-9+/=]+'));
+        }
       }
 
-      // Scores: golfers enter them for their foursome (guests too); organizers for anyone in their round, and admins for anyone.
-      // "by" records who typed it in, and "hcp" is the golfer's handicap at the time (for net scores).
-      match /scores/{uid} {
-        allow read: if isApproved();
-        allow create, update: if request.resource.data.keys().hasOnly(['gross', 'hcp', 'tee', 'by', 'at'])
-          && teeOk()
-          && request.resource.data.gross is int
-          && request.resource.data.gross >= 18 && request.resource.data.gross <= 200
-          && (request.resource.data.hcp == null || request.resource.data.hcp is number)
-          && request.resource.data.by == request.auth.uid
-          && request.resource.data.at == request.time
-          && (runsRound() || (isApproved() && request.auth.uid == uid) || keepsScoreFor(uid));
-        // Organizers can fill in the tees or handicap on an older score without changing who entered it.
-        allow update: if onlyChanges(['tee', 'hcp']) && teeOk()
-          && (request.resource.data.hcp == null || request.resource.data.hcp is number)
-          && runsRound();
-        allow delete: if (signedIn() && request.auth.uid == uid) || runsRound() || keepsScoreFor(uid);
+      // Approvals: written by admins, or by an invited golfer once they've confirmed their email.
+      match /access/{uid} {
+        allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+        allow create: if isAdmin()
+          || (signedIn() && request.auth.uid == uid
+              && request.auth.token.email_verified == true
+              && exists(/databases/$(database)/documents/groups/$(groupId)/invites/$(request.auth.token.email.lower()))
+              && request.resource.data.keys().hasOnly(['via', 'at']))
+          // ...or by someone who opened a one-time invite link, in the same write that marks it used.
+          || (signedIn() && request.auth.uid == uid
+              && request.resource.data.keys().hasOnly(['via', 'code', 'at'])
+              && request.resource.data.code is string
+              && !('usedBy' in get(/databases/$(database)/documents/groups/$(groupId)/linkInvites/$(request.resource.data.code)).data)
+              && getAfter(/databases/$(database)/documents/groups/$(groupId)/linkInvites/$(request.resource.data.code)).data.usedBy == uid);
+        allow update, delete: if isAdmin();
       }
 
-      // "Maybe" marks: a golfer says they might come. They hold no spot. Each golfer adds or removes
-      // only their own; organizers can clear anyone's (for example when adding them to the round).
-      match /maybes/{uid} {
-        allow read: if isApproved();
-        allow create: if isApproved() && request.auth.uid == uid
-          && request.resource.data.keys().hasOnly(['createdAt'])
-          && request.resource.data.createdAt == request.time;
-        allow delete: if runsRound() || (signedIn() && request.auth.uid == uid);
+      // Invites: emails an admin added ahead of time, keyed by lower-case email.
+      match /invites/{email} {
+        allow read: if isAdmin()
+          || (signedIn() && request.auth.token.email != null && request.auth.token.email.lower() == email);
+        allow write: if isAdmin();
       }
-      // "Can't make it" marks: a golfer says no, so organizers know not to wait on them. Same rules as maybes.
-      match /outs/{uid} {
+
+      // Invite links: an admin adds a name and cell number and texts the person a link with this
+      // secret id. Only admins can read them (so phone numbers stay private). Whoever opens the
+      // link can mark it used once, only for themselves, and only while approving their own account.
+      match /linkInvites/{code} {
+        allow read, create, delete: if isAdmin();
+        allow update: if isAdmin()
+          || (signedIn()
+              && !('usedBy' in resource.data)
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usedBy', 'usedAt'])
+              && request.resource.data.usedBy == request.auth.uid
+              && request.resource.data.usedAt == request.time
+              && existsAfter(/databases/$(database)/documents/groups/$(groupId)/access/$(request.auth.uid)));
+      }
+
+      // Join requests: a new account asks once with its name and email; only admins can read them.
+      match /requests/{uid} {
+        allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+        allow create: if signedIn() && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['name', 'email', 'createdAt'])
+          && request.resource.data.name is string && request.resource.data.name.size() > 0
+          && request.resource.data.name.size() <= 80
+          // The email admins see is the account's real email, so nobody can pose as someone else.
+          && request.resource.data.email == request.auth.token.email.lower();
+        allow delete: if isAdmin() || (signedIn() && request.auth.uid == uid);
+      }
+
+      // Feedback: any approved golfer can send one; only admins can read, mark done or delete.
+      match /feedback/{id} {
+        allow create: if isApproved()
+          && request.resource.data.uid == request.auth.uid
+          && request.resource.data.keys().hasOnly(['uid', 'name', 'kind', 'text', 'at', 'device'])
+          && request.resource.data.kind in ['bug', 'idea', 'other']
+          && request.resource.data.text is string
+          && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 2000
+          && shortText(request.resource.data, 'name', 80) && shortText(request.resource.data, 'device', 100)
+          && request.resource.data.at == request.time;
+        allow read, delete: if isAdmin();
+        allow update: if isAdmin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['done']);
+      }
+
+      // The group's list of courses, with its own notes. The facts about each course are shared, in courseLibrary below.
+      match /courses/{courseId} {
         allow read: if isApproved();
-        allow create: if isApproved() && request.auth.uid == uid
-          && request.resource.data.keys().hasOnly(['createdAt'])
-          && request.resource.data.createdAt == request.time;
-        allow delete: if runsRound() || (signedIn() && request.auth.uid == uid);
+        allow write: if isAdmin();
+      }
+
+      match /rounds/{roundId} {
+        allow read: if isApproved();
+        // Organizers post rounds as their own, and run the rounds they're listed on. Admins run them all.
+        allow create: if isAdmin()
+          || (hasOrganizerRole()
+              && request.resource.data.createdBy == request.auth.uid
+              && request.resource.data.organizers == [request.auth.uid]
+              && request.resource.data.keys().hasOnly(['date', 'courseId', 'teeTimes', 'deadline', 'notes', 'createdBy', 'organizers', 'createdAt'])
+              && shortText(request.resource.data, 'notes', 2000));
+        allow update: if isAdmin()
+          || (runs(resource.data)
+              && onlyChanges(['date', 'courseId', 'teeTimes', 'deadline', 'notes', 'pairings', 'organizers'])
+              && shortText(request.resource.data, 'notes', 2000)
+              && (!('organizers' in request.resource.data)
+                  || (request.resource.data.organizers is list
+                      && request.resource.data.organizers.size() > 0 && request.resource.data.organizers.size() <= 10)));
+        allow delete: if isAdmin() || runs(resource.data);
+
+        // Rounds from before there were roles have no organizers list, so whoever posted them counts.
+        function runs(round) {
+          return hasOrganizerRole() && request.auth.uid in round.get('organizers', [round.get('createdBy', '')]);
+        }
+        function runsRound() {
+          return isAdmin() || runs(get(/databases/$(database)/documents/groups/$(groupId)/rounds/$(roundId)).data);
+        }
+
+        function inRound(uid) {
+          return exists(/databases/$(database)/documents/groups/$(groupId)/rounds/$(roundId)/signups/$(uid));
+        }
+
+        // The tees a golfer played that day, like 'white|male', saved with their card and score.
+        function teeOk() {
+          let d = request.resource.data;
+          return !('tee' in d) || (d.tee is string && d.tee.size() <= 60);
+        }
+
+        // Members keep score for their own foursome. Until foursomes are approved, that's anyone in the round. So is
+        // someone who joined after the foursomes were last saved, since only the app knows where it put them.
+        function keepsScoreFor(uid) {
+          return isApproved() && inRound(request.auth.uid)
+            && (request.auth.uid == uid || (inRound(uid) && sameFoursome(uid)));
+        }
+        function sameFoursome(uid) {
+          let p = get(/databases/$(database)/documents/groups/$(groupId)/rounds/$(roundId)).data.get('pairings', {});
+          let g = p.get('groups', []);
+          let two = [request.auth.uid, uid];
+          return p.get('published', false) != true
+            || inGroup(g, 0, two) || inGroup(g, 1, two) || inGroup(g, 2, two) || inGroup(g, 3, two) || inGroup(g, 4, two)
+            || inGroup(g, 5, two) || inGroup(g, 6, two) || inGroup(g, 7, two) || inGroup(g, 8, two) || inGroup(g, 9, two)
+            || !playersIn(g, 0).concat(playersIn(g, 1)).concat(playersIn(g, 2)).concat(playersIn(g, 3)).concat(playersIn(g, 4))
+              .concat(playersIn(g, 5)).concat(playersIn(g, 6)).concat(playersIn(g, 7)).concat(playersIn(g, 8)).concat(playersIn(g, 9)).hasAll(two);
+        }
+        function playersIn(g, i) {
+          return g.size() > i ? g[i].players : [];
+        }
+        function inGroup(g, i, two) {
+          return g.size() > i && g[i].players.hasAll(two);
+        }
+
+        // Hole-by-hole cards for the live leaderboard: { holes: { '1': 5, ... } }. Usually one golfer in a
+        // foursome keeps score, so golfers can fill in the cards of everyone in theirs.
+        match /cards/{uid} {
+          allow read: if isApproved();
+          allow create, update: if request.resource.data.keys().hasOnly(['holes', 'up', 'hcp', 'tee', 'by', 'at'])
+            && teeOk()
+            // Holes where the golfer picked up: { '8': true }.
+            && (!('up' in request.resource.data) || (request.resource.data.up is map && request.resource.data.up.keys().hasOnly(['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18'])))
+            && request.resource.data.holes is map
+            && request.resource.data.holes.keys().hasOnly(['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15', '16', '17', '18'])
+            // One check for all 18: Firebase stops a rule after 1,000 steps, and checking each hole used most of them.
+            && request.resource.data.holes.values().hasOnly([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
+            && (request.resource.data.hcp == null || request.resource.data.hcp is number)
+            && request.resource.data.by == request.auth.uid
+            && request.resource.data.at == request.time
+            && (runsRound() || keepsScoreFor(uid));
+          allow delete: if runsRound();
+        }
+
+        // A sign-up's id is the golfer's uid, or "guest_..." for a guest that a golfer brings.
+        match /signups/{uid} {
+          function beforeDeadline() {
+            return request.time < get(/databases/$(database)/documents/groups/$(groupId)/rounds/$(roundId)).data.deadline;
+          }
+          function isGuestId() {
+            return uid.matches('guest_.*');
+          }
+          allow read: if isApproved();
+          function guestOk() {
+            let d = request.resource.data;
+            return d.name is string && d.name.size() > 0 && d.name.size() <= 80
+              && shortText(d, 'phone', 30) && shortText(d, 'tee', 20)
+              && (!('handicap' in d) || d.handicap == null || d.handicap is number || (d.handicap is string && d.handicap.size() <= 10));
+          }
+          // Sign-ups line up by createdAt (the waitlist order), and it must be the server's clock.
+          allow create: if request.resource.data.createdAt == request.time
+            && (runsRound()
+                || (isApproved() && request.auth.uid == uid && beforeDeadline()
+                    && request.resource.data.keys().hasOnly(['createdAt']))
+                || (isApproved() && isGuestId() && request.resource.data.host == request.auth.uid
+                    && request.resource.data.keys().hasOnly(['createdAt', 'guest', 'name', 'handicap', 'tee', 'phone', 'host'])
+                    && guestOk() && beforeDeadline()));
+          // Whoever brought a guest (or an organizer) can fix the guest's name, handicap, tees or phone.
+          allow update: if isGuestId()
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'handicap', 'tee', 'phone'])
+            && guestOk()
+            && (runsRound() || (isApproved() && resource.data.host == request.auth.uid));
+          allow delete: if runsRound()
+            || (signedIn() && request.auth.uid == uid && beforeDeadline())
+            || (signedIn() && isGuestId() && resource.data.host == request.auth.uid && beforeDeadline());
+        }
+
+        // Scores: golfers enter them for their foursome (guests too); organizers for anyone in their round, and admins for anyone.
+        // "by" records who typed it in, and "hcp" is the golfer's handicap at the time (for net scores).
+        match /scores/{uid} {
+          allow read: if isApproved();
+          allow create, update: if request.resource.data.keys().hasOnly(['gross', 'hcp', 'tee', 'by', 'at'])
+            && teeOk()
+            && request.resource.data.gross is int
+            && request.resource.data.gross >= 18 && request.resource.data.gross <= 200
+            && (request.resource.data.hcp == null || request.resource.data.hcp is number)
+            && request.resource.data.by == request.auth.uid
+            && request.resource.data.at == request.time
+            && (runsRound() || (isApproved() && request.auth.uid == uid) || keepsScoreFor(uid));
+          // Organizers can fill in the tees or handicap on an older score without changing who entered it.
+          allow update: if onlyChanges(['tee', 'hcp']) && teeOk()
+            && (request.resource.data.hcp == null || request.resource.data.hcp is number)
+            && runsRound();
+          allow delete: if (signedIn() && request.auth.uid == uid) || runsRound() || keepsScoreFor(uid);
+        }
+
+        // "Maybe" marks: a golfer says they might come. They hold no spot. Each golfer adds or removes
+        // only their own; organizers can clear anyone's (for example when adding them to the round).
+        match /maybes/{uid} {
+          allow read: if isApproved();
+          allow create: if isApproved() && request.auth.uid == uid
+            && request.resource.data.keys().hasOnly(['createdAt'])
+            && request.resource.data.createdAt == request.time;
+          allow delete: if runsRound() || (signedIn() && request.auth.uid == uid);
+        }
+        // "Can't make it" marks: a golfer says no, so organizers know not to wait on them. Same rules as maybes.
+        match /outs/{uid} {
+          allow read: if isApproved();
+          allow create: if isApproved() && request.auth.uid == uid
+            && request.resource.data.keys().hasOnly(['createdAt'])
+            && request.resource.data.createdAt == request.time;
+          allow delete: if runsRound() || (signedIn() && request.auth.uid == uid);
+        }
       }
     }
   }

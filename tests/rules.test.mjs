@@ -1,0 +1,158 @@
+// Signs in as people from two groups and tries to get at everything, against firestore.rules.
+import { after, before, beforeEach, test } from 'node:test';
+import { readFileSync } from 'node:fs';
+import { assertFails as no, assertSucceeds as yes, initializeTestEnvironment } from '@firebase/rules-unit-testing';
+import { arrayUnion, collection, collectionGroup, deleteDoc, doc, getDoc, getDocs, orderBy, query, serverTimestamp, setDoc, Timestamp, updateDoc, where, writeBatch } from 'firebase/firestore';
+
+let env;
+const later = Timestamp.fromMillis(Date.now() + 864e5);
+// Each group has an admin, an organizer, two members, a round run by the organizer, and one of everything else.
+const PEOPLE = ['admin', 'org', 'ann', 'bob'];
+const uid = (g, who) => g + '-' + who, mail = (g, who) => who + '@' + g + '.com';
+const parts = (g) => ({
+  '': { groupName: g, organizers: [mail(g, 'admin')], roundOrganizers: [uid(g, 'org')] },
+  ...Object.fromEntries(PEOPLE.flatMap((w) => [['members/' + uid(g, w), { name: w, phone: '555', email: mail(g, w) }], ['access/' + uid(g, w), { via: 'invite' }]])),
+  ['invites/new@' + g + '.com']: { name: 'New' }, ['linkInvites/code-' + g + '-0123456789']: { name: 'Tex', phone: '555' },
+  ['requests/' + g + '-stranger']: { name: 'Who', email: 'who@x.com' }, ['feedback/f1']: { uid: uid(g, 'ann'), text: 'hi' },
+  ['courses/' + g + '-course']: { notes: 'secret gate code' }, ['alertState/r1']: { playing: [] },
+  ['rounds/r1']: { date: '2030-01-01', courseId: g + '-course', teeTimes: ['08:00'], deadline: later, createdBy: uid(g, 'org'), organizers: [uid(g, 'org')] },
+  ...Object.fromEntries(['ann', 'bob'].flatMap((w) => [['rounds/r1/signups/' + uid(g, w), { createdAt: Timestamp.now() }], ['rounds/r1/cards/' + uid(g, w), { holes: { 1: 4 }, hcp: 9, by: uid(g, w), at: Timestamp.now() }], ['rounds/r1/scores/' + uid(g, w), { gross: 90, hcp: 9, by: uid(g, w), at: Timestamp.now() }]])),
+  ['rounds/r1/maybes/' + uid(g, 'org')]: { createdAt: Timestamp.now() }, ['rounds/r1/outs/' + uid(g, 'admin')]: { createdAt: Timestamp.now() },
+});
+const at = (g, p) => 'groups/' + g + (p ? '/' + p : '');
+before(async () => {
+  env = await initializeTestEnvironment({ projectId: 'demo-rules', firestore: { host: '127.0.0.1', port: 8080, rules: readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8') } });
+});
+after(() => env.cleanup());
+beforeEach(async () => {
+  await env.clearFirestore();
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore(), b = writeBatch(db);
+    for (const g of ['red', 'blue']) {
+      for (const [p, data] of Object.entries(parts(g))) b.set(doc(db, at(g, p)), data);
+      for (const w of PEOPLE) b.set(doc(db, 'people/' + uid(g, w)), { group: g, groups: [g] });
+      b.set(doc(db, 'courseLibrary/' + g + '-course'), { name: g + ' links', group: g });
+      b.set(doc(db, 'courseMaps/' + g + '-course'), { data: '{}', osm: 'way/1', at: Timestamp.now() });
+      b.set(doc(db, 'myHoles/' + uid(g, 'ann') + '_c'), { uid: uid(g, 'ann'), courseId: 'c', notes: {}, scores: {}, dates: {} });
+      b.set(doc(db, 'pushDevices/' + g + '-phone'), { uid: uid(g, 'ann'), sub: { endpoint: 'https://push.example.com/123456' }, at: Timestamp.now() });
+    }
+    b.set(doc(db, 'serverOnly/vapid'), { privateKey: 'x' });
+    b.set(doc(db, 'settings/app'), { organizers: [mail('red', 'admin')] }); b.set(doc(db, 'members/old'), { phone: '555' }); b.set(doc(db, 'rounds/old'), { date: '2020-01-01' });
+    await b.commit();
+  });
+});
+const as = (g, who, more = {}) => env.authenticatedContext(uid(g, who), { email: mail(g, who), email_verified: true, ...more }).firestore();
+
+for (const who of [...PEOPLE, 'nobody']) test('red ' + who + ' cannot read, list, change or delete anything in blue', async () => {
+  const db = as('red', who);
+  // Saying you're in the other group, or having it open, gives nothing.
+  await yes(setDoc(doc(db, 'people/' + uid('red', who)), { group: 'blue', groups: ['red', 'blue'] }));
+  const cols = new Set();
+  await Promise.all(Object.keys(parts('blue')).map(async (p) => {
+    const ref = doc(db, at('blue', p));
+    if (p) cols.add(at('blue', p.split('/').slice(0, -1).join('/')));
+    await no(getDoc(ref)); await no(updateDoc(ref, { name: 'x' })); await no(setDoc(ref, { name: 'x' })); await no(deleteDoc(ref));
+  }));
+  await Promise.all([...cols].map((c) => no(getDocs(collection(db, c)))));
+  const me = uid('red', who);
+  for (const [p, d] of [['members/' + me, { name: 'x' }], ['access/' + me, { via: 'invite', at: serverTimestamp() }], ['access/' + me, { via: 'link', code: 'made-up-code-1234', at: serverTimestamp() }],
+    ['rounds/new', { date: '2030-01-01', createdBy: me, organizers: [me] }], ['rounds/r1/signups/' + me, { createdAt: serverTimestamp() }], ['rounds/r1/scores/' + me, { gross: 80, hcp: 1, by: me, at: serverTimestamp() }],
+    ['rounds/r1/cards/' + me, { holes: { 1: 3 }, hcp: 1, by: me, at: serverTimestamp() }], ['rounds/r1/maybes/' + me, { createdAt: serverTimestamp() }], ['rounds/r1/outs/' + me, { createdAt: serverTimestamp() }],
+    ['feedback/new', { uid: me, name: '', kind: 'bug', text: 'x', at: serverTimestamp(), device: '' }], ['courses/new', { notes: '' }], ['invites/a@b.com', { name: 'x' }]]) await no(setDoc(doc(db, at('blue', p)), d));
+  // Shared courses and phones only work with a group you're really in.
+  await no(getDoc(doc(db, 'courseLibrary/blue-course')));
+  await no(setDoc(doc(db, 'pushDevices/new'), { uid: me, sub: { endpoint: 'https://push.example.com/123456' }, at: serverTimestamp() }));
+});
+
+test('nobody can search across groups, list or make groups, or read the old or server-only data', async () => {
+  const db = as('red', 'admin');
+  for (const c of ['members', 'rounds', 'signups', 'scores', 'cards', 'invites', 'linkInvites', 'courses']) await no(getDocs(collectionGroup(db, c)));
+  await no(getDocs(collection(db, 'groups'))); await no(getDocs(collection(db, 'people')));
+  await no(setDoc(doc(db, 'groups/mine'), { organizers: [mail('red', 'admin')] })); await no(deleteDoc(doc(db, 'groups/red')));
+  for (const p of ['settings/app', 'members/old', 'rounds/old', 'serverOnly/vapid', 'groups/red/alertState/r1', 'people/red-ann']) { await no(getDoc(doc(db, p))); await no(setDoc(doc(db, p), { group: 'red', groups: [] })); }
+  const out = env.unauthenticatedContext().firestore();
+  for (const p of ['groups/red', 'groups/red/members/red-ann', 'groups/red/rounds/r1', 'courseLibrary/red-course', 'people/red-ann']) await no(getDoc(doc(out, p)));
+});
+
+test('someone in both groups has their own role in each', async () => {
+  await env.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), 'groups/blue/members/red-admin'), { name: 'Both' }));
+  const db = as('red', 'admin');
+  await yes(getDocs(collection(db, 'groups/blue/members'))); await yes(getDoc(doc(db, 'groups/blue')));
+  await yes(updateDoc(doc(db, 'groups/red'), { groupName: 'New' })); await no(updateDoc(doc(db, 'groups/blue'), { groupName: 'New' }));
+  await no(getDocs(collection(db, 'groups/blue/invites'))); await no(updateDoc(doc(db, 'groups/blue/rounds/r1'), { notes: 'x' }));
+  await no(updateDoc(doc(db, 'groups/blue/members/blue-ann'), { name: 'x' }));
+});
+
+test('shared courses: any group reads them, only the group that added one changes it, nobody deletes one', async () => {
+  const red = as('red', 'admin'), shared = doc(red, 'courseLibrary/red-course');
+  await yes(getDoc(doc(red, 'courseLibrary/blue-course'))); await yes(getDoc(doc(as('red', 'ann'), 'courseMaps/blue-course')));
+  await yes(updateDoc(shared, { phone: '1' })); await no(updateDoc(shared, { group: 'blue' })); await no(updateDoc(shared, { notes: 'private' })); await no(deleteDoc(shared));
+  await no(updateDoc(doc(red, 'courseLibrary/blue-course'), { phone: '1' })); await no(setDoc(doc(red, 'courseLibrary/n'), { name: 'x', group: 'blue' }));
+  await no(setDoc(doc(red, 'courseLibrary/n'), { name: 'x', group: 'red/rounds/r1' })); await no(updateDoc(doc(as('red', 'org'), 'courseLibrary/red-course'), { phone: '1' }));
+  const map = { data: '{}', osm: 'way/2', at: serverTimestamp() };
+  await yes(setDoc(doc(red, 'courseMaps/red-course'), map)); await no(setDoc(doc(red, 'courseMaps/blue-course'), map)); await no(deleteDoc(doc(red, 'courseMaps/blue-course')));
+  // Adding one, with the group's own notes, the way the app does.
+  const b = writeBatch(red), ref = doc(collection(red, 'courseLibrary'));
+  b.set(ref, { name: 'New', group: 'red' }); b.set(doc(red, 'groups/red/courses/' + ref.id), { notes: 'n' }); await yes(b.commit());
+});
+
+test('a member can do what the app does in their own group, and no more', async () => {
+  const db = as('red', 'ann'), g = (...p) => ['groups', 'red', ...p].join('/'), now = serverTimestamp;
+  for (const c of ['members', 'courses', 'rounds/r1/signups', 'rounds/r1/cards', 'rounds/r1/scores', 'rounds/r1/maybes', 'rounds/r1/outs']) await yes(getDocs(collection(db, g(c))));
+  await yes(getDocs(query(collection(db, g('rounds')), where('date', '>=', '2029-01-01'), orderBy('date'))));
+  for (const c of ['invites', 'linkInvites', 'requests', 'feedback', 'access']) await no(getDocs(collection(db, g(c))));
+  await yes(updateDoc(doc(db, g('members/red-ann')), { handicap: 12, seen: now() })); await no(updateDoc(doc(db, g('members/red-bob')), { handicap: 1 })); await no(updateDoc(doc(db, g('members/red-ann')), { email: 'admin@red.com' }));
+  await yes(deleteDoc(doc(db, g('rounds/r1/signups/red-ann')))); await yes(setDoc(doc(db, g('rounds/r1/signups/red-ann')), { createdAt: now() })); await no(deleteDoc(doc(db, g('rounds/r1/signups/red-bob'))));
+  await yes(setDoc(doc(db, g('rounds/r1/signups/guest_1')), { createdAt: now(), guest: true, name: 'Pal', handicap: null, tee: 'White', phone: '', host: 'red-ann' }));
+  const full = Object.fromEntries(Array.from({ length: 18 }, (_, i) => [i + 1, 5]));
+  const b = writeBatch(db), stamp = { hcp: 9, tee: 'white|male', by: 'red-ann', at: now() };
+  b.set(doc(db, g('rounds/r1/cards/red-bob')), { ...stamp, holes: full, up: { 3: true } }, { merge: true }); b.set(doc(db, g('rounds/r1/scores/red-bob')), { ...stamp, gross: 90 }); await yes(b.commit());
+  await no(setDoc(doc(db, g('rounds/r1/scores/red-org')), { ...stamp, gross: 90 }));
+  await yes(setDoc(doc(db, g('feedback/n')), { uid: 'red-ann', name: 'ann', kind: 'idea', text: 'x', at: now(), device: 'iPhone' }));
+  await no(updateDoc(doc(db, g()), { groupName: 'x' })); await no(updateDoc(doc(db, g('rounds/r1')), { notes: 'x' })); await no(setDoc(doc(db, g('courses/n')), { notes: 'x' }));
+  // Their own things that aren't kept in a group.
+  await yes(getDoc(doc(db, 'myHoles/red-ann_c'))); await yes(getDoc(doc(db, 'myHoles/red-ann_new'))); await no(getDoc(doc(db, 'myHoles/blue-ann_c')));
+  await yes(setDoc(doc(db, 'myHoles/red-ann_d'), { uid: 'red-ann', courseId: 'd', notes: {}, scores: {}, dates: {} }));
+  await yes(setDoc(doc(db, 'pushDevices/red-phone'), { uid: 'red-ann', sub: { endpoint: 'https://push.example.com/123456' }, at: now() })); await no(getDoc(doc(db, 'pushDevices/blue-phone')));
+  await no(setDoc(doc(db, 'people/red-ann'), { group: 'a/b', groups: [] })); await no(setDoc(doc(db, 'people/red-ann'), { group: 'red', groups: [], admin: true }));
+});
+
+test('with approved foursomes in 10 groups, a member still keeps score for their own foursome only', async () => {
+  const groups = Array.from({ length: 10 }, (_, i) => ({ time: '08:00', players: ['x' + i, 'y' + i, 'z' + i, 'w' + i] }));
+  groups[9].players = ['red-ann', 'red-bob']; groups[0].players = ['red-org'];
+  await env.withSecurityRulesDisabled(async (ctx) => { await updateDoc(doc(ctx.firestore(), 'groups/red/rounds/r1'), { pairings: { published: true, groups } }); await setDoc(doc(ctx.firestore(), 'groups/red/rounds/r1/signups/red-org'), { createdAt: Timestamp.now() }); });
+  const db = as('red', 'ann'), full = Object.fromEntries(Array.from({ length: 18 }, (_, i) => [i + 1, 5]));
+  const save = (u) => { const b = writeBatch(db), s = { hcp: 9, tee: 'white|male', by: 'red-ann', at: serverTimestamp() }; b.set(doc(db, 'groups/red/rounds/r1/cards/' + u), { ...s, holes: full }, { merge: true }); b.set(doc(db, 'groups/red/rounds/r1/scores/' + u), { ...s, gross: 90 }); return b.commit(); };
+  await yes(save('red-bob')); await no(save('red-org'));
+});
+
+test('organizers run their own rounds, admins run the group', async () => {
+  const org = as('red', 'org'), admin = as('red', 'admin');
+  const round = { date: '2030-02-01', courseId: 'red-course', teeTimes: ['08:00'], deadline: later, notes: '', createdBy: 'red-org', organizers: ['red-org'], createdAt: serverTimestamp() };
+  await yes(setDoc(doc(org, 'groups/red/rounds/r2'), round)); await yes(updateDoc(doc(org, 'groups/red/rounds/r1'), { notes: 'x' }));
+  await yes(setDoc(doc(admin, 'groups/red/rounds/r3'), { ...round, createdBy: 'red-admin', organizers: ['red-admin'] })); await no(updateDoc(doc(org, 'groups/red/rounds/r3'), { notes: 'x' }));
+  await no(updateDoc(doc(org, 'groups/red'), { roundOrganizers: [] }));
+  for (const c of ['invites', 'linkInvites', 'requests', 'feedback', 'access']) await yes(getDocs(collection(admin, 'groups/red/' + c)));
+  await yes(updateDoc(doc(admin, 'groups/red'), { 'former.x': { name: 'X' }, roundOrganizers: arrayUnion('red-bob') }));
+  const b = writeBatch(admin); for (const p of ['members/red-bob', 'access/red-bob', 'invites/bob@red.com', 'rounds/r1/signups/red-bob']) b.delete(doc(admin, 'groups/red/' + p)); await yes(b.commit());
+  await no(getDocs(collection(as('red', 'bob'), 'groups/red/members'))); await no(getDoc(doc(as('red', 'bob'), 'courseLibrary/red-course')));
+  // An admin's powers need a confirmed email.
+  await no(updateDoc(doc(env.authenticatedContext('imp', { email: mail('red', 'admin'), email_verified: false }).firestore(), 'groups/red'), { groupName: 'x' }));
+});
+
+test('joining: by invited email, by one-time link, or by asking, and only that group', async () => {
+  const person = (id, email, ok = true) => env.authenticatedContext(id, { email, email_verified: ok }).firestore();
+  const invited = person('n1', 'new@red.com');
+  await yes(getDoc(doc(invited, 'groups/red/invites/new@red.com'))); await no(setDoc(doc(invited, 'groups/blue/access/n1'), { via: 'invite', at: serverTimestamp() }));
+  await no(setDoc(doc(person('n1', 'new@red.com', false), 'groups/red/access/n1'), { via: 'invite', at: serverTimestamp() }));
+  await yes(setDoc(doc(invited, 'groups/red/access/n1'), { via: 'invite', at: serverTimestamp() }));
+  await yes(setDoc(doc(invited, 'people/n1'), { group: 'red', groups: arrayUnion('red') }, { merge: true }));
+  await yes(setDoc(doc(invited, 'groups/red/members/n1'), { name: 'New', email: 'new@red.com' })); await yes(getDoc(doc(invited, 'courseLibrary/red-course')));
+  const claim = (db, id, g, code) => { const b = writeBatch(db); b.update(doc(db, 'groups/' + g + '/linkInvites/' + code), { usedBy: id, usedAt: serverTimestamp() }); b.set(doc(db, 'groups/' + g + '/access/' + id), { via: 'link', code, at: serverTimestamp() }); return b.commit(); };
+  const n2 = person('n2', 'tex@x.com', false);
+  await no(claim(n2, 'n2', 'blue', 'code-red-0123456789')); await yes(claim(n2, 'n2', 'red', 'code-red-0123456789')); await no(claim(person('n3', 'c@x.com'), 'n3', 'red', 'code-red-0123456789'));
+  const n4 = person('n4', 'd@x.com');
+  await yes(setDoc(doc(n4, 'groups/red/requests/n4'), { name: 'D', email: 'd@x.com', createdAt: serverTimestamp() })); await no(getDoc(doc(n4, 'groups/red'))); await no(getDocs(collection(n4, 'groups/red/members')));
+  const admin = as('red', 'admin'), b = writeBatch(admin); b.set(doc(admin, 'groups/red/access/n4'), { approvedBy: 'red-admin', approvedAt: serverTimestamp() }); b.delete(doc(admin, 'groups/red/requests/n4')); await yes(b.commit());
+  await yes(getDocs(collection(n4, 'groups/red/members'))); await no(getDocs(collection(n4, 'groups/blue/members')));
+});
