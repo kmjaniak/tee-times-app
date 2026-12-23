@@ -1,7 +1,8 @@
 // Drawing the current screen: routing, the header and the tab bar.
-import { app, h, hideToast, isFormScreen, isAdmin, me, S, svgIcon } from './core.js';
+import { app, arrival, h, hideToast, isFormScreen, isAdmin, me, S, svgIcon, inviteQuery } from './core.js';
 import { screenAuth, screenInstall, screenLinkEmail } from './signin.js';
 import { screenPending } from './invites.js';
+import { openGroup, screenCreateGroup, screenJoinGroup } from './groups.js';
 import { screenGuest, screenRound, screenRounds } from './rounds.js';
 import { screenCourse, screenCourses, screenEditCourse } from './courses.js';
 import { screenHelp } from './help.js';
@@ -17,14 +18,15 @@ import { screenTrophies } from './trophies.js';
 import { cheerWinner } from './celebrate.js';
 import { stopGps } from './satellite.js';
 
-// Tapping a phone alert opens ...?round=ID, which goes straight to that round once everything has loaded.
-let openRound = new URLSearchParams(location.search).get('round');
-if (openRound) history.replaceState(null, '', location.pathname);
+// Tapping a phone alert opens ...?round=ID&group=ID, which goes straight to that round once everything has loaded.
+let openRound = arrival.round;
 // The same, when the app was already open or iPhone opened it at its start page: the service worker
 // saves the tapped alert's address and also sends it to an open window.
 function openFromAlert(url) {
-  const id = new URL(url, location.href).searchParams.get('round');
+  const q = new URL(url, location.href).searchParams, id = q.get('round'), group = q.get('group');
   if (!id) return;
+  if (group && S.gate.started && group !== S.groupId) { openGroup(group, null, id); return; }
+  if (group && !S.gate.started) arrival.group = group; // still opening: data.js goes to this group
   openRound = id;
   if (S.user && S.roundsLoaded) { render(true); window.scrollTo(0, 0); }
 }
@@ -121,7 +123,7 @@ function drawBar() {
   const head = app.querySelector('header'), h1 = head?.querySelector('h1');
   if (!head) { bar.replaceChildren(); showBar(); return; }
   const copy = (btn, cls) => btn && h('button', { class: cls, tabindex: '-1', onClick: () => btn.click() }, [...btn.childNodes].map((n) => n.cloneNode(true)));
-  const btns = [...head.querySelectorAll('button')], back = btns.find((b) => b.getAttribute('aria-label') === 'Back'), right = btns.find((b) => b !== back);
+  const btns = [...head.querySelectorAll('button:not(.switch)')], back = btns.find((b) => b.getAttribute('aria-label') === 'Back'), right = btns.find((b) => b !== back);
   // Home's title is a greeting, so there the bar shows the group's name.
   const title = (head.classList.contains('overlap') ? head.querySelector('.kicker') : h1).textContent;
   bar.replaceChildren(h('div', { class: 'inner' }, copy(back, 'l'), h('div', { class: 't' }, title), copy(right, 'r')));
@@ -173,9 +175,11 @@ function route() {
   if (!S.user && S.linkSignIn === 'working') return [h('div', { class: 'center' }, 'Signing you in…')];
   if (!S.user && S.linkSignIn === 'needEmail') return screenLinkEmail();
   if (!S.user) return S.screen === 'install' ? screenInstall(true) : screenAuth();
+  if (S.claiming) return [h('div', { class: 'center' }, 'Setting things up…')];
   if (!S.gate.started) {
     const g = S.gate;
-    if (g.access === undefined || g.self === undefined || (S.settings === undefined && !g.settingsDenied) || S.myRequest === undefined || S.myInvite === undefined) return [h('div', { class: 'center' }, 'Loading…')];
+    if (g.access === undefined || g.self === undefined || (S.settings === undefined && !g.settingsDenied) || S.myInvite === undefined) return [h('div', { class: 'center' }, 'Loading…')];
+    if (S.screen === 'createGroup') return screenCreateGroup();
     S.screen = 'pending'; return screenPending();
   }
   if (!S.settings || !S.membersLoaded) return [h('div', { class: 'center' }, 'Loading…')];
@@ -197,6 +201,8 @@ function route() {
     case 'guest': return screenGuest();
     case 'editGolfer': return screenEditGolfer();
     case 'pending': return screenRounds();
+    case 'joinGroup': return screenJoinGroup();
+    case 'createGroup': return screenCreateGroup();
     case 'install': return screenInstall();
     case 'history': return screenHistory();
     case 'feedback': return screenFeedback();
@@ -217,9 +223,9 @@ export function header(kicker, title, withBack, right, cls) {
     withBack ? h('button', { class: 'iconbtn', 'aria-label': 'Back', onClick: back }, svgIcon('M15 6l-6 6 6 6')) : null,
     h('div', { class: 'titles' }, h('div', { class: 'kicker' }, kicker), h('h1', null, title)), right || null);
 }
-// Admins see a red count on the Group tab while someone is waiting to be approved or there's new feedback.
+// Admins see a red count on the Group tab while there's new feedback.
 export function navBar(active) {
-  const pending = isAdmin() ? S.requests.length + S.feedback.filter((f) => !f.done).length : 0;
+  const pending = isAdmin() ? S.feedback.filter((f) => !f.done).length : 0;
   const icons = { rounds: 'M6 21V4M6 4h11l-2.5 4L17 12H6', courses: 'M12 21s-7-6.2-7-11a7 7 0 0114 0c0 4.8-7 11-7 11zM12 12.5a2.5 2.5 0 100-5 2.5 2.5 0 000 5z', profile: 'M12 12a4 4 0 100-8 4 4 0 000 8zM4.5 21a7.5 7.5 0 0115 0', group: 'M16 20v-1.5a3.5 3.5 0 00-3.5-3.5h-5A3.5 3.5 0 004 18.5V20M10 11.5a3.25 3.25 0 100-6.5 3.25 3.25 0 000 6.5zM20 20v-1.5a3.5 3.5 0 00-2.6-3.38M15.5 5.13a3.25 3.25 0 010 6.24' };
   const item = (key, label) => h('button', { class: active === key ? 'on' : '', onClick: () => tab(key), 'aria-current': active === key ? 'page' : null },
     h('span', { class: 'ind' }, svgIcon(icons[key])), h('span', { class: 'lbl' }, label),
@@ -230,6 +236,6 @@ export function navBar(active) {
 // Emails from Firebase (password reset, confirm email) get a "Continue" button back to this app.
 // If Firebase refuses the return address (site not on its allowed list), send the email without it.
 export async function sendWithReturn(send) {
-  try { await send({ url: location.origin + location.pathname }); }
+  try { await send({ url: location.origin + location.pathname + inviteQuery() }); }
   catch (e) { if (/continue-uri|unauthorized-domain|invalid-continue/i.test(e?.code || '')) await send(undefined); else throw e; }
 }

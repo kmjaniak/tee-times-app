@@ -14,15 +14,16 @@ A golf group app: who's playing, where, and with whom. Plain JavaScript with no 
 - **Trophy case**: 22 trophies worked out from the scores in the app, such as a first birdie, breaking 90 or 10 rounds. Golfers see their own from Profile and anyone's from the Group tab. The rules are `earnTrophies` in `logic.js`, and nothing extra is stored.
 - **Roles**: admins set each person to member, organizer or admin (Group > ••• > Roles, or when adding someone, where it starts once they join). Organizers can post rounds and run their own, with co-organizers if they like. Admins run every round and the group itself.
 - **Group**: a tab where everyone sees the roster. Admins can see who has opened the app, add golfers without inviting them, sign people up for rounds, and send invites by link, so phone numbers and emails never need to be shared. The ••• button there has the group name and photo, roles, feedback and settings. Standings are on this tab too.
-- **Alerts**: optional phone alerts when you come off the waitlist, foursomes are set, a new round is posted, or the evening before you play.
+- **More than one group**: tap the group's name on Home or Group to switch, join another or create one (up to 3 each; the creator is its admin). Groups can't see each other. People get in with an invite: the group's QR code or invite code, which admins make, replace or turn off under Group > Invites, an invited email, or a one-time link by text. A golfer's name, photo, phone, handicap and usual tees are the same in every group they're in.
+- **Alerts**: each says which group it's from. Optional phone alerts when you come off the waitlist, foursomes are set, a new round is posted, or the evening before you play.
 - **Dad joke of the day**: on the home screen, the same joke for everyone each day. Tap for the punchline, or for another one. There are 365, so none repeats within a year. Add your own in `js/joke-list.js`.
-- **Help and feedback**: a help page in the app, and a feedback form that files a GitHub issue without the sender's name.
+- **Help and feedback**: a help page in the app, and a feedback form for the group's admins. The first group's feedback is also filed as a GitHub issue, without the sender's name.
 
 ## Files
 
 - `index.html`: the page and all of the app's styles
 - `app.js`: the starting point; it loads the files in `js/`
-- `js/`: the app's code, one file per area: `core.js` (Firebase, the DOM helper, shared state and helpers), `data.js` (live data), `render.js` (routing, header, tab bar), and `signin`, `invites`, `rounds`, `pairings`, `courses`, `find` (course search, distance and states), `photo` (the picture on a course's page), `weather`, `scores`, `profile`, `organizer`, `group`, `holes`, `satellite`, `live` (scorecards and the leaderboard), `celebrate` (birdies, the winner and the results picture), `trophies`, `stats` (My stats), `help`, `jokes` and `joke-list`
+- `js/`: the app's code, one file per area: `core.js` (Firebase, the DOM helper, shared state and helpers), `data.js` (live data), `render.js` (routing, header, tab bar), and `signin`, `groups` (switching, creating and joining groups, and the invite code), `qr` (draws the QR code), `invites`, `rounds`, `pairings`, `courses`, `find` (course search, distance and states), `photo` (the picture on a course's page), `weather`, `scores`, `profile`, `organizer`, `group`, `holes`, `satellite`, `live` (scorecards and the leaderboard), `celebrate` (birdies, the winner and the results picture), `trophies`, `stats` (My stats), `help`, `jokes` and `joke-list`
 - `logic.js`: sign-up/waitlist order and handicap-balanced foursomes, kept separate so the app and the alerts job can share it
 - `config.js`: Firebase web settings (not secret; they ship to every phone)
 - `firestore.rules`: database rules
@@ -33,11 +34,10 @@ A golf group app: who's playing, where, and with whom. Plain JavaScript with no 
 
 ## How the data is laid out
 
-The app can hold more than one group, though it only has one so far and there are no screens yet to create, join or switch groups.
-
-- `groups/{id}`: one group's name, roles and settings. Inside it: `members`, `access`, `invites`, `linkInvites`, `requests`, `feedback`, `courses` (which courses are on the group's list, and its notes), `alertState`, and `rounds`, each with its `signups`, `maybes`, `outs`, `cards` and `scores`.
+- `groups/{id}`: one group's name, roles and settings. Inside it: `members`, `access`, `invites`, `linkInvites`, `joinCode` (the invite code), `feedback`, `courses` (which courses are on the group's list, and its notes), `alertState`, and `rounds`, each with its `signups`, `maybes`, `outs`, `cards` and `scores`.
 - `courseLibrary` and `courseMaps`: facts about each course and its hole maps, shared by every group. Only admins of the group that added a course can change it.
-- `people/{uid}`: which groups a login is in, and which one it has open.
+- `people/{uid}`: which groups a login is in, which one it has open, and which ones it created (that's what caps it at 3).
+- `joinCodes/{code}`: which group an invite code is for. Nobody can list these, and the group checks the code itself.
 - `myHoles` and `pushDevices`: a golfer's own hole notes, and their phones.
 
 In the code, `gdoc()` and `gcol()` (in `js/core.js`) point inside the group that's open.

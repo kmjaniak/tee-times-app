@@ -1,16 +1,15 @@
-// Waiting to join, join requests and invites.
+// Getting into a group, and the admins' invites.
 import { sendEmailVerification, signOut } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
 import {
   deleteDoc, serverTimestamp, setDoc, writeBatch
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import { auth, db, gdoc, h, isIOS, isAdmin, S, safely, toast } from './core.js';
-import { confirmAdminCard, recheckVerified } from './data.js';
+import { recheckVerified, tryNextGroup } from './data.js';
+import { inviteCodeCard, screenWelcome } from './groups.js';
 import { header, render, sendWithReturn } from './render.js';
 
-// ---------- Waiting to join ----------
+// ---------- Signed in, not in the group yet ----------
 export function screenPending() {
-  if (S.claiming) return [header("You're invited", 'Setting things up…'), h('main', null,
-    h('div', { class: 'card' }, h('div', null, 'One moment while we open the group for you.')))];
   if (S.myInvite) {
     const verified = auth.currentUser?.emailVerified;
     return [header("You're invited", verified ? 'Setting things up…' : 'Check your email'), h('main', null,
@@ -19,52 +18,10 @@ export function screenPending() {
           : h('div', null, 'An admin invited ' + (S.user.email || 'you') + '. We sent a link to that address. Tap it to confirm it\'s yours, then come back here.'),
         verified ? null : h('button', { class: 'btn', onClick: () => recheckVerified() }, "I've tapped the link"),
         verified ? null : h('button', { class: 'linkbtn', onClick: () => safely(() => sendWithReturn((o) => sendEmailVerification(auth.currentUser, o)), 'Sent another link.') }, 'Send the link again')),
+      S.person?.groups?.length ? h('button', { class: 'btn ghost', onClick: tryNextGroup }, 'Not now') : null,
       h('button', { class: 'btn quiet', onClick: () => signOut(auth) }, 'Sign out'))];
   }
-  if (S.myRequest) return [header('Almost there', 'Waiting for approval'), h('main', null,
-    h('div', { class: 'card' },
-      h('div', null, 'Thanks, ' + (S.myRequest.name || 'golfer') + '! An admin needs to approve you before you can see the group. This page opens up by itself once they do.'),
-      h('div', { class: 'muted small' }, 'Signed in as ' + (S.user.email || ''))),
-    h('button', { class: 'btn quiet', onClick: () => signOut(auth) }, 'Sign out'))];
-  const name = h('input', { autocomplete: 'name', placeholder: 'First and last name' });
-  return [header('Welcome', 'Ask to join the group'), h('main', null,
-    h('div', { class: 'card' },
-      h('div', null, "To keep everyone's phone numbers private, an admin approves each new golfer. Tell them who you are."),
-      h('label', null, 'Your name', name),
-      h('button', { class: 'btn', onClick: () => {
-        const n = name.value.trim();
-        if (!n) { toast('Type your name so the admin knows who you are.'); return; }
-        safely(async () => {
-          await setDoc(gdoc('requests', S.user.uid), { name: n, email: (S.user.email || '').toLowerCase(), createdAt: serverTimestamp() });
-          render(true);
-        }, 'Sent. An admin will approve you soon.');
-      } }, 'Ask to join'),
-      h('div', { class: 'muted small' }, 'Signed in as ' + (S.user.email || ''))),
-    // An admin on a password account that isn't confirmed yet lands here until they confirm their email.
-    S.user.emailVerified ? null : confirmAdminCard(true),
-    h('button', { class: 'btn quiet', onClick: () => signOut(auth) }, 'Sign out'))];
-}
-async function approveRequest(rq) {
-  await safely(async () => {
-    const b = writeBatch(db);
-    b.set(gdoc('access', rq.uid), { approvedBy: S.user.uid, approvedAt: serverTimestamp() });
-    b.delete(gdoc('requests', rq.uid));
-    await b.commit();
-    render(true);
-  }, (rq.name || 'They') + ' can now sign in and see the group.');
-}
-async function declineRequest(rq) {
-  if (!confirm('Decline ' + (rq.name || 'this request') + '? They won\'t see anything in the app.')) return;
-  await safely(async () => { await deleteDoc(gdoc('requests', rq.uid)); render(true); }, 'Request declined.');
-}
-export function requestsSection() {
-  if (!isAdmin()) return null;
-  if (!S.requests.length) return h('div', { class: 'card' }, h('div', { class: 'muted' }, "Nobody is waiting. When someone without an invite asks to join, they'll show up here."));
-  return h('div', { class: 'list' }, S.requests.map((rq) => h('div', { class: 'row', style: 'flex-wrap:wrap' },
-    h('div', { class: 'grow', style: 'min-width:60%' }, h('div', { style: 'font-weight:600' }, rq.name || 'Someone'), h('div', { class: 'muted small' }, rq.email || '')),
-    h('div', { style: 'display:flex;gap:16px' },
-      h('button', { class: 'smallbtn solid', onClick: () => approveRequest(rq) }, 'Approve'),
-      h('button', { class: 'smallbtn red', onClick: () => declineRequest(rq) }, 'Decline')))));
+  return screenWelcome();
 }
 
 // Admins invite people ahead of time, by email or by cell number.
@@ -72,14 +29,15 @@ export function requestsSection() {
 //  - Cell: the app makes a one-time invite link to text them; they sign up with any email.
 // Phone numbers here are only readable by admins.
 export const appUrl = () => location.origin + location.pathname;
+const groupUrl = () => appUrl() + '?group=' + S.groupId; // so the app knows which group an invite is for
 export const groupName = () => S.settings.groupName || 'our golf group';
 function inviteText(email) {
-  return "You're invited to " + groupName() + ' on Tee Times. Create an account with ' + email + ' here: ' + appUrl();
+  return "You're invited to " + groupName() + ' on Tee Times. Create an account with ' + email + ' here: ' + groupUrl();
 }
 function linkText(code) {
-  return "You're invited to " + groupName() + ' on Tee Times. Tap this link and create an account (it only works once): ' + appUrl() + '?invite=' + code;
+  return "You're invited to " + groupName() + ' on Tee Times. Tap this link and create an account (it only works once): ' + groupUrl() + '&invite=' + code;
 }
-async function shareText(text) {
+export async function shareText(text) {
   try {
     if (navigator.share) { await navigator.share({ text }); return; }
     await navigator.clipboard.writeText(text); toast('Invite copied. Paste it into a text or email.');
@@ -100,7 +58,7 @@ export function newCode() {
 function emailInvites(emails) {
   const subject = encodeURIComponent("You're invited to " + groupName() + ' on Tee Times');
   const body = encodeURIComponent("You're invited to " + groupName() + ' on Tee Times, where we sign up for rounds and get our foursomes.\n\n'
-    + 'Open this link and tap "Create account", using the email address this message was sent to:\n' + appUrl()
+    + 'Open this link and tap "Create account", using the email address this message was sent to:\n' + groupUrl()
     + '\n\nYou\'ll get an email to confirm your address. Tap the link in it, go back to the app, and you\'re in.');
   location.href = 'mailto:?bcc=' + emails.map(encodeURIComponent).join(',') + '&subject=' + subject + '&body=' + body;
 }
@@ -141,7 +99,9 @@ export function invitesSection() {
   ].sort((a, b) => (a.name || a.sub).localeCompare(b.name || b.sub));
   const pendingEmails = S.invites.map((iv) => iv.email).filter((e) => !joined(e));
   return [
+    inviteCodeCard(),
     h('div', { class: 'card' },
+      h('div', { class: 'title' }, 'Invite one person'),
       h('div', { class: 'muted small' }, "Add someone's email or cell number. With an email, they get straight in when they sign up with that email (the app doesn't email them, so you send them the link). With a cell number, you text them a one-time link. No approval needed either way."),
       h('label', null, 'Name', name),
       h('label', null, 'Email or cell number', contact),

@@ -6,7 +6,7 @@ import { avatar, db, friendlyError, gdoc, h, isAdmin, isRoster, nameOf, roleOf, 
 import { bestBallPct, setBestBallPct } from '../logic.js';
 import { infoBtn } from './help.js';
 import { go, header, render, tab } from './render.js';
-import { invitesSection, requestsSection } from './invites.js';
+import { invitesSection } from './invites.js';
 import { logoCard } from './rounds.js';
 import { mapboxKeyCard, placesKeyCard } from './courses.js';
 import { feedbackSection } from './profile.js';
@@ -24,7 +24,7 @@ function ballCard() {
 }
 
 // The ••• menu on the Group tab. Each part opens on its own page.
-const SECTIONS = { requests: 'Join requests', feedback: 'Feedback', invites: 'Invites', roles: 'Roles', group: 'Name and photo', settings: 'Settings' };
+const SECTIONS = { feedback: 'Feedback', invites: 'Invites', roles: 'Roles', group: 'Name and photo', settings: 'Settings' };
 export function groupMenu() {
   const open = (section) => () => go('organizers', { section });
   const fresh = S.feedback.filter((f) => !f.done).length;
@@ -81,8 +81,7 @@ export function screenOrganizers() {
   const section = S.params.section;
   const title = SECTIONS[section];
   let body;
-  if (section === 'requests') body = [h('div', { class: 'muted small' }, 'People who asked to join without an invite. Approve only people you know: they will see everyone\'s phone numbers.'), requestsSection()];
-  else if (section === 'invites') body = invitesSection();
+  if (section === 'invites') body = invitesSection();
   else if (section === 'feedback') body = feedbackSection();
   else if (section === 'settings') body = [ballCard(), mapboxKeyCard(), placesKeyCard()];
   else if (section === 'group') {

@@ -3,7 +3,7 @@ import {
   createUserWithEmailAndPassword, isSignInWithEmailLink, sendPasswordResetEmail, sendSignInLinkToEmail,
   signInWithEmailAndPassword, signInWithEmailLink
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
-import { auth, friendlyError, h, inviteCode, isIOS, isStandalone, S, svgIcon, toast } from './core.js';
+import { auth, friendlyError, h, inviteQuery, isIOS, isStandalone, S, svgIcon, toast } from './core.js';
 import { back, go, header, render, sendWithReturn } from './render.js';
 import { appUrl } from './invites.js';
 
@@ -13,7 +13,7 @@ import { appUrl } from './invites.js';
 // app, so there the password form comes first.
 const iosHomeScreen = () => isIOS() && isStandalone();
 async function sendLink(email) {
-  await sendSignInLinkToEmail(auth, email, { url: appUrl(), handleCodeInApp: true });
+  await sendSignInLinkToEmail(auth, email, { url: appUrl() + inviteQuery(), handleCodeInApp: true });
   localStorage.setItem('signinEmail', email);
 }
 // Someone tapped the link in their email and landed back here.
@@ -41,7 +41,7 @@ export function screenLinkEmail() {
       h('button', { class: 'linkbtn', type: 'button', onClick: () => { S.linkSignIn = null; history.replaceState(null, '', location.pathname); render(true); } }, 'Cancel')))];
 }
 export function screenAuth() {
-  const invited = !!inviteCode();
+  const invited = !!inviteQuery();
   let mode = iosHomeScreen() ? (invited ? 'signup' : 'signin') : 'link';
   const email = h('input', { type: 'email', autocomplete: 'email', inputmode: 'email', placeholder: 'you@example.com' });
   const pass = h('input', { type: 'password', autocomplete: 'current-password', placeholder: 'At least 6 characters' });

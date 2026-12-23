@@ -8,6 +8,7 @@ import {
   partnersOf, shrinkPhoto, svgIcon, TEE_COLOR, TEES, toast
 } from './core.js';
 import { confirmAdminCard } from './data.js';
+import { saveToOtherGroups } from './groups.js';
 import { back, go, header, navBar, tab } from './render.js';
 import { estimateLine } from './scores.js';
 
@@ -58,7 +59,9 @@ export function screenProfile(firstTime) {
     if (!name.value.trim()) { err.textContent = 'Please add your name so the group knows who you are.'; return; }
     const v = hcp.value === '' ? null : Math.round(parseFloat(hcp.value) * 10) / 10;
     safely(async () => {
-      await setDoc(gdoc('members', S.user.uid), { name: name.value.trim(), phone: phone.value.trim(), handicap: v, tee, partners, partner: partners[0] || null, photo, ...(S.user.emailVerified ? { email: (S.user.email || '').toLowerCase() } : {}) }, { merge: true });
+      const mine = { name: name.value.trim(), phone: phone.value.trim(), handicap: v, tee, photo, ...(S.user.emailVerified ? { email: (S.user.email || '').toLowerCase() } : {}) };
+      await setDoc(gdoc('members', S.user.uid), { ...mine, partners, partner: partners[0] || null }, { merge: true });
+      await saveToOtherGroups(mine);
       if (firstTime) tab('rounds');
     }, firstTime ? 'Welcome! Here are the upcoming rounds.' : 'Profile saved.');
   };
@@ -69,6 +72,7 @@ export function screenProfile(firstTime) {
         h('div', { class: 'grow' }, h('div', { style: 'font-weight:600' }, 'My trophies'), h('div', { class: 'muted small' }, "What you've won, and what's left to win")), svgIcon('M9 6l6 6-6 6'))),
     h('div', { class: 'card' },
       photoBox, picker,
+      S.person?.groups?.length > 1 ? h('div', { class: 'muted small' }, 'Your profile is the same in all your groups. Only who you like to play with is separate.') : null,
       h('label', null, 'Name', name),
       h('label', null, 'Mobile number', phone),
       h('div', { class: 'muted small', style: 'margin-top:-2px' }, 'Organizers use this to text the foursomes.'),

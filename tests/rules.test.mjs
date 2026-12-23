@@ -9,11 +9,12 @@ const later = Timestamp.fromMillis(Date.now() + 864e5);
 // Each group has an admin, an organizer, two members, a round run by the organizer, and one of everything else.
 const PEOPLE = ['admin', 'org', 'ann', 'bob'];
 const uid = (g, who) => g + '-' + who, mail = (g, who) => who + '@' + g + '.com';
+const CODE = { red: 'REDREDAA', blue: 'BHUEBHUE' };
 const parts = (g) => ({
   '': { groupName: g, organizers: [mail(g, 'admin')], roundOrganizers: [uid(g, 'org')] },
   ...Object.fromEntries(PEOPLE.flatMap((w) => [['members/' + uid(g, w), { name: w, phone: '555', email: mail(g, w) }], ['access/' + uid(g, w), { via: 'invite' }]])),
   ['invites/new@' + g + '.com']: { name: 'New' }, ['linkInvites/code-' + g + '-0123456789']: { name: 'Tex', phone: '555' },
-  ['requests/' + g + '-stranger']: { name: 'Who', email: 'who@x.com' }, ['feedback/f1']: { uid: uid(g, 'ann'), text: 'hi' },
+  'joinCode/current': { code: CODE[g] }, ['feedback/f1']: { uid: uid(g, 'ann'), text: 'hi' },
   ['courses/' + g + '-course']: { notes: 'secret gate code' }, ['alertState/r1']: { playing: [] },
   ['rounds/r1']: { date: '2030-01-01', courseId: g + '-course', teeTimes: ['08:00'], deadline: later, createdBy: uid(g, 'org'), organizers: [uid(g, 'org')] },
   ...Object.fromEntries(['ann', 'bob'].flatMap((w) => [['rounds/r1/signups/' + uid(g, w), { createdAt: Timestamp.now() }], ['rounds/r1/cards/' + uid(g, w), { holes: { 1: 4 }, hcp: 9, by: uid(g, w), at: Timestamp.now() }], ['rounds/r1/scores/' + uid(g, w), { gross: 90, hcp: 9, by: uid(g, w), at: Timestamp.now() }]])),
@@ -31,6 +32,7 @@ beforeEach(async () => {
     for (const g of ['red', 'blue']) {
       for (const [p, data] of Object.entries(parts(g))) b.set(doc(db, at(g, p)), data);
       for (const w of PEOPLE) b.set(doc(db, 'people/' + uid(g, w)), { group: g, groups: [g] });
+      b.set(doc(db, 'joinCodes/' + CODE[g]), { group: g });
       b.set(doc(db, 'courseLibrary/' + g + '-course'), { name: g + ' links', group: g });
       b.set(doc(db, 'courseMaps/' + g + '-course'), { data: '{}', osm: 'way/1', at: Timestamp.now() });
       b.set(doc(db, 'myHoles/' + uid(g, 'ann') + '_c'), { uid: uid(g, 'ann'), courseId: 'c', notes: {}, scores: {}, dates: {} });
@@ -64,10 +66,10 @@ for (const who of [...PEOPLE, 'nobody']) test('red ' + who + ' cannot read, list
   await no(setDoc(doc(db, 'pushDevices/new'), { uid: me, sub: { endpoint: 'https://push.example.com/123456' }, at: serverTimestamp() }));
 });
 
-test('nobody can search across groups, list or make groups, or read the old or server-only data', async () => {
+test('nobody can search across groups, list or delete groups, or read the old or server-only data', async () => {
   const db = as('red', 'admin');
-  for (const c of ['members', 'rounds', 'signups', 'scores', 'cards', 'invites', 'linkInvites', 'courses']) await no(getDocs(collectionGroup(db, c)));
-  await no(getDocs(collection(db, 'groups'))); await no(getDocs(collection(db, 'people')));
+  for (const c of ['members', 'rounds', 'signups', 'scores', 'cards', 'invites', 'linkInvites', 'joinCode', 'courses']) await no(getDocs(collectionGroup(db, c)));
+  await no(getDocs(collection(db, 'groups'))); await no(getDocs(collection(db, 'people'))); await no(getDocs(collection(db, 'joinCodes')));
   await no(setDoc(doc(db, 'groups/mine'), { organizers: [mail('red', 'admin')] })); await no(deleteDoc(doc(db, 'groups/red')));
   for (const p of ['settings/app', 'members/old', 'rounds/old', 'serverOnly/vapid', 'groups/red/alertState/r1', 'people/red-ann']) { await no(getDoc(doc(db, p))); await no(setDoc(doc(db, p), { group: 'red', groups: [] })); }
   const out = env.unauthenticatedContext().firestore();
@@ -100,7 +102,7 @@ test('a member can do what the app does in their own group, and no more', async 
   const db = as('red', 'ann'), g = (...p) => ['groups', 'red', ...p].join('/'), now = serverTimestamp;
   for (const c of ['members', 'courses', 'rounds/r1/signups', 'rounds/r1/cards', 'rounds/r1/scores', 'rounds/r1/maybes', 'rounds/r1/outs']) await yes(getDocs(collection(db, g(c))));
   await yes(getDocs(query(collection(db, g('rounds')), where('date', '>=', '2029-01-01'), orderBy('date'))));
-  for (const c of ['invites', 'linkInvites', 'requests', 'feedback', 'access']) await no(getDocs(collection(db, g(c))));
+  for (const c of ['invites', 'linkInvites', 'joinCode', 'feedback', 'access']) await no(getDocs(collection(db, g(c))));
   await yes(updateDoc(doc(db, g('members/red-ann')), { handicap: 12, seen: now() })); await no(updateDoc(doc(db, g('members/red-bob')), { handicap: 1 })); await no(updateDoc(doc(db, g('members/red-ann')), { email: 'admin@red.com' }));
   await yes(deleteDoc(doc(db, g('rounds/r1/signups/red-ann')))); await yes(setDoc(doc(db, g('rounds/r1/signups/red-ann')), { createdAt: now() })); await no(deleteDoc(doc(db, g('rounds/r1/signups/red-bob'))));
   await yes(setDoc(doc(db, g('rounds/r1/signups/guest_1')), { createdAt: now(), guest: true, name: 'Pal', handicap: null, tee: 'White', phone: '', host: 'red-ann' }));
@@ -136,7 +138,7 @@ test('organizers run their own rounds, admins run the group', async () => {
     const mark = (db, r) => setDoc(doc(db, 'groups/red/rounds/' + r + '/' + c + '/red-ann'), { createdAt: serverTimestamp() });
     await yes(mark(org, 'r1')); await no(mark(org, 'r3')); await yes(mark(admin, 'r3')); await no(mark(as('red', 'bob'), 'r1')); await no(mark(as('blue', 'admin'), 'r1'));
   }
-  for (const c of ['invites', 'linkInvites', 'requests', 'feedback', 'access']) await yes(getDocs(collection(admin, 'groups/red/' + c)));
+  for (const c of ['invites', 'linkInvites', 'joinCode', 'feedback', 'access']) await yes(getDocs(collection(admin, 'groups/red/' + c)));
   await yes(updateDoc(doc(admin, 'groups/red'), { 'former.x': { name: 'X' }, roundOrganizers: arrayUnion('red-bob') }));
   const b = writeBatch(admin); for (const p of ['members/red-bob', 'access/red-bob', 'invites/bob@red.com', 'rounds/r1/signups/red-bob']) b.delete(doc(admin, 'groups/red/' + p)); await yes(b.commit());
   await no(getDocs(collection(as('red', 'bob'), 'groups/red/members'))); await no(getDoc(doc(as('red', 'bob'), 'courseLibrary/red-course')));
@@ -144,7 +146,7 @@ test('organizers run their own rounds, admins run the group', async () => {
   await no(updateDoc(doc(env.authenticatedContext('imp', { email: mail('red', 'admin'), email_verified: false }).firestore(), 'groups/red'), { groupName: 'x' }));
 });
 
-test('joining: by invited email, by one-time link, or by asking, and only that group', async () => {
+test('joining: by invited email or by one-time link, and only that group', async () => {
   const person = (id, email, ok = true) => env.authenticatedContext(id, { email, email_verified: ok }).firestore();
   const invited = person('n1', 'new@red.com');
   await yes(getDoc(doc(invited, 'groups/red/invites/new@red.com'))); await no(setDoc(doc(invited, 'groups/blue/access/n1'), { via: 'invite', at: serverTimestamp() }));
@@ -155,8 +157,55 @@ test('joining: by invited email, by one-time link, or by asking, and only that g
   const claim = (db, id, g, code) => { const b = writeBatch(db); b.update(doc(db, 'groups/' + g + '/linkInvites/' + code), { usedBy: id, usedAt: serverTimestamp() }); b.set(doc(db, 'groups/' + g + '/access/' + id), { via: 'link', code, at: serverTimestamp() }); return b.commit(); };
   const n2 = person('n2', 'tex@x.com', false);
   await no(claim(n2, 'n2', 'blue', 'code-red-0123456789')); await yes(claim(n2, 'n2', 'red', 'code-red-0123456789')); await no(claim(person('n3', 'c@x.com'), 'n3', 'red', 'code-red-0123456789'));
-  const n4 = person('n4', 'd@x.com');
-  await yes(setDoc(doc(n4, 'groups/red/requests/n4'), { name: 'D', email: 'd@x.com', createdAt: serverTimestamp() })); await no(getDoc(doc(n4, 'groups/red'))); await no(getDocs(collection(n4, 'groups/red/members')));
-  const admin = as('red', 'admin'), b = writeBatch(admin); b.set(doc(admin, 'groups/red/access/n4'), { approvedBy: 'red-admin', approvedAt: serverTimestamp() }); b.delete(doc(admin, 'groups/red/requests/n4')); await yes(b.commit());
-  await yes(getDocs(collection(n4, 'groups/red/members'))); await no(getDocs(collection(n4, 'groups/blue/members')));
+});
+
+const now = serverTimestamp;
+const join = (db, id, g, code) => setDoc(doc(db, 'groups/' + g + '/access/' + id), { via: 'code', code, at: now() });
+test('the invite code lets anyone with it in, until an admin changes it, turns it off or removes them', async () => {
+  const cy = env.authenticatedContext('cy', { email: 'cy@x.com', email_verified: false }).firestore(), admin = as('red', 'admin');
+  await yes(getDoc(doc(cy, 'joinCodes/' + CODE.red))); await no(getDoc(doc(cy, 'groups/red/joinCode/current')));
+  await no(getDoc(doc(as('red', 'ann'), 'groups/red/joinCode/current'))); await no(getDoc(doc(as('red', 'org'), 'groups/red/joinCode/current')));
+  await no(join(cy, 'cy', 'blue', CODE.red)); await no(join(cy, 'cy', 'red', 'WRQNGCDE')); await no(join(cy, 'else', 'red', CODE.red));
+  await no(setDoc(doc(cy, 'groups/red/access/cy'), { via: 'code', at: now() })); await no(getDocs(collection(cy, 'groups/red/members')));
+  await yes(join(cy, 'cy', 'red', CODE.red)); await yes(getDocs(collection(cy, 'groups/red/members'))); await no(getDocs(collection(cy, 'groups/blue/members')));
+  await yes(setDoc(doc(cy, 'groups/red/members/cy'), { name: 'Cy' })); await no(updateDoc(doc(cy, 'groups/red'), { groupName: 'x' }));
+  // A new code: the old one stops working at once.
+  const swap = (db, g, old, code) => { const b = writeBatch(db); b.delete(doc(db, 'joinCodes/' + old)); b.set(doc(db, 'joinCodes/' + code), { group: g, at: now() }); b.set(doc(db, 'groups/' + g + '/joinCode/current'), { code, at: now() }); return b.commit(); };
+  const di = env.authenticatedContext('di', { email: 'di@x.com', email_verified: true }).firestore();
+  for (const who of ['ann', 'org']) await no(swap(as('red', who), 'red', CODE.red, 'NEWCQDE2'));
+  await no(swap(admin, 'blue', CODE.blue, 'NEWCQDE2')); await no(deleteDoc(doc(admin, 'joinCodes/' + CODE.blue)));
+  await no(setDoc(doc(admin, 'joinCodes/SPARECDE'), { group: 'red', at: now() })); await no(setDoc(doc(admin, 'joinCodes/' + CODE.blue), { group: 'red', at: now() }));
+  await yes(swap(admin, 'red', CODE.red, 'NEWCQDE2')); await no(join(di, 'di', 'red', CODE.red)); await yes(join(di, 'di', 'red', 'NEWCQDE2'));
+  // Removed by an admin: the code doesn't bring them back, but a new invite does.
+  const b = writeBatch(admin); b.delete(doc(admin, 'groups/red/members/cy')); b.delete(doc(admin, 'groups/red/access/cy')); b.update(doc(admin, 'groups/red'), { 'former.cy': { name: 'Cy' } }); await yes(b.commit());
+  await no(join(cy, 'cy', 'red', 'NEWCQDE2')); await no(getDocs(collection(cy, 'groups/red/members')));
+  // Turned off.
+  const off = writeBatch(admin); off.delete(doc(admin, 'joinCodes/NEWCQDE2')); off.delete(doc(admin, 'groups/red/joinCode/current')); await yes(off.commit());
+  await no(join(env.authenticatedContext('ed', { email: 'ed@x.com' }).firestore(), 'ed', 'red', 'NEWCQDE2'));
+});
+
+test('anyone with a confirmed email can start up to 3 groups, and is the only admin of each', async () => {
+  const who = (id, ok = true) => env.authenticatedContext(id, { email: 'Cy@x.com', email_verified: ok }).firestore();
+  const cy = who('cy'), id = (n) => 'new-group-number-' + n;
+  const start = (db, n, { group = {}, person = {}, uid = 'cy' } = {}) => {
+    const b = writeBatch(db);
+    b.set(doc(db, 'groups/' + id(n)), { groupName: 'Mine', organizers: ['cy@x.com'], createdBy: uid, createdAt: now(), timeZone: 'America/Chicago', ...group });
+    b.set(doc(db, 'people/' + uid), { group: id(n), groups: arrayUnion(id(n)), created: arrayUnion(id(n)), ...person }, { merge: true });
+    return b.commit();
+  };
+  await no(start(who('cy', false), 1)); await no(start(cy, 1, { group: { organizers: ['cy@x.com', 'ann@red.com'] } })); await no(start(cy, 1, { group: { organizers: ['ann@red.com'] } }));
+  await no(start(cy, 1, { group: { createdBy: 'red-ann' } })); await no(start(cy, 1, { group: { groupName: '' } })); await no(start(cy, 1, { group: { groupName: 'x'.repeat(61) } })); await no(start(cy, 1, { group: { junk: 1 } }));
+  await no(start(cy, 1, { person: { created: [] } })); await no(start(cy, 1, { person: { created: [id(2)] } }));
+  await no(setDoc(doc(cy, 'groups/' + id(1)), { groupName: 'Mine', organizers: ['cy@x.com'], createdBy: 'cy', createdAt: now() }));
+  await no(setDoc(doc(cy, 'people/cy'), { group: 'red', groups: ['red'], created: ['red'] }));
+  await yes(start(cy, 1));
+  // It works like any other group, for its admin and nobody else.
+  await yes(setDoc(doc(cy, 'groups/' + id(1) + '/members/cy'), { name: 'Cy' })); await yes(updateDoc(doc(cy, 'groups/' + id(1)), { groupName: 'Renamed' }));
+  const b = writeBatch(cy); b.set(doc(cy, 'joinCodes/CYCYCYCY'), { group: id(1), at: now() }); b.set(doc(cy, 'groups/' + id(1) + '/joinCode/current'), { code: 'CYCYCYCY', at: now() }); await yes(b.commit());
+  await no(getDoc(doc(as('red', 'admin'), 'groups/' + id(1)))); await no(getDocs(collection(cy, 'groups/red/members')));
+  // Switching keeps the list of groups they started, and nobody can shorten it to start more.
+  await yes(setDoc(doc(cy, 'people/cy'), { group: id(1), groups: arrayUnion(id(1)) }, { merge: true })); await no(updateDoc(doc(cy, 'people/cy'), { created: [] })); await no(setDoc(doc(cy, 'people/cy'), { group: 'red', groups: ['red'] })); await no(deleteDoc(doc(cy, 'people/cy')));
+  await yes(start(cy, 2)); await yes(start(cy, 3)); await no(start(cy, 4));
+  // Someone else can't put a group on another person's list.
+  await no(start(as('red', 'ann'), 5));
 });

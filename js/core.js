@@ -21,13 +21,31 @@ export const db = getFirestore(fb);
 export const gdoc = (...path) => doc(db, 'groups', S.groupId, ...path);
 export const gcol = (...path) => collection(db, 'groups', S.groupId, ...path);
 
-// Invite links look like ...?invite=CODE. Keep the code until this person signs up, then tidy the address bar.
+// What the link that opened the app was for. An invite waits on this phone until its owner has signed in:
+//   ?join=CODE               a group's invite code (from its QR code)
+//   ?invite=CODE&group=ID    a one-time invite (without a group, it's from before there could be more than one)
+//   ?group=ID                an email address was invited to this group
+// An alert opens ?round=ID&group=ID. Then the address bar is tidied up.
+export const CODE_LETTERS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'; // no 0, O, 1, I or L, which look alike
+// An invite code as people type it: any case, with or without the dash, or the whole link.
+export const readCode = (text) => {
+  const s = (String(text).match(/[?&]join=([^&\s]+)/)?.[1] || String(text)).toUpperCase().replace(/[\s-]/g, '');
+  return s.length === 8 && [...s].every((c) => CODE_LETTERS.includes(c)) ? s : null;
+};
+export const arrival = { round: null, group: null };
 {
-  const code = new URLSearchParams(location.search).get('invite');
-  if (code && /^[A-Za-z0-9_-]{16,64}$/.test(code)) localStorage.setItem('inviteCode', code);
-  if (code) history.replaceState(null, '', location.pathname);
+  const q = new URLSearchParams(location.search), ok = (k, re) => { const v = q.get(k); return v && re.test(v) ? v : null; };
+  const join = readCode(q.get('join') || ''), invite = ok('invite', /^[A-Za-z0-9_-]{16,64}$/), group = ok('group', /^[A-Za-z0-9_-]{1,40}$/);
+  if (q.get('round')) Object.assign(arrival, { round: q.get('round'), group });
+  else if (join || invite || group) localStorage.setItem('invite', JSON.stringify(join ? { join } : { invite, group }));
+  const mine = ['round', 'join', 'invite', 'group'].filter((k) => q.has(k));
+  mine.forEach((k) => q.delete(k)); // anything else is Firebase's, from an emailed sign-in link
+  if (mine.length) history.replaceState(null, '', location.pathname + (q.size ? '?' + q : ''));
 }
-export const inviteCode = () => localStorage.getItem('inviteCode');
+export const waitingInvite = () => { try { return JSON.parse(localStorage.getItem('invite')); } catch { return null; } };
+export const dropInvite = () => localStorage.removeItem('invite');
+// For the links in emails we send, which may open in a different browser than the one the invite is waiting in.
+export const inviteQuery = () => { const v = Object.entries(waitingInvite() || {}).filter((x) => x[1]); return v.length ? '?' + new URLSearchParams(v) : ''; };
 
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 
@@ -64,13 +82,13 @@ export const TEES = ['Black', 'Blue', 'White', 'Gold', 'Red'];
 export const TEE_COLOR = { Black: '#1B1B1B', Blue: '#2B5FAA', White: '#FFFFFF', Gold: '#C9A227', Red: '#B3261E', Silver: '#B4BAC0', Ivory: '#EFE6CC', Green: '#2E7D4F', Yellow: '#E3C53A', Orange: '#D9772B' };
 export const STATES = { AL: 'Alabama', AK: 'Alaska', AZ: 'Arizona', AR: 'Arkansas', CA: 'California', CO: 'Colorado', CT: 'Connecticut', DE: 'Delaware', FL: 'Florida', GA: 'Georgia', HI: 'Hawaii', ID: 'Idaho', IL: 'Illinois', IN: 'Indiana', IA: 'Iowa', KS: 'Kansas', KY: 'Kentucky', LA: 'Louisiana', ME: 'Maine', MD: 'Maryland', MA: 'Massachusetts', MI: 'Michigan', MN: 'Minnesota', MS: 'Mississippi', MO: 'Missouri', MT: 'Montana', NE: 'Nebraska', NV: 'Nevada', NH: 'New Hampshire', NJ: 'New Jersey', NM: 'New Mexico', NY: 'New York', NC: 'North Carolina', ND: 'North Dakota', OH: 'Ohio', OK: 'Oklahoma', OR: 'Oregon', PA: 'Pennsylvania', RI: 'Rhode Island', SC: 'South Carolina', SD: 'South Dakota', TN: 'Tennessee', TX: 'Texas', UT: 'Utah', VT: 'Vermont', VA: 'Virginia', WA: 'Washington', WV: 'West Virginia', WI: 'Wisconsin', WY: 'Wyoming', DC: 'District of Columbia' };
 export const S = {
-  user: null, groupId: null, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], signups: {}, maybes: {}, outs: {}, scores: {}, cards: {}, standings: null, allRounds: null, guests: {}, past: null, gate: {}, requests: [], myRequest: undefined, invites: [], linkInvites: [], feedback: [], myInvite: undefined, claiming: false,
+  user: null, groupId: null, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], signups: {}, maybes: {}, outs: {}, scores: {}, cards: {}, standings: null, allRounds: null, guests: {}, past: null, gate: {}, person: null, groupNames: {}, joinCode: undefined, invites: [], linkInvites: [], feedback: [], myInvite: undefined, claiming: false,
   screen: 'rounds', params: {}, history: [], pick: null, rosterOpen: {}, installPrompt: null,
   maps: {}, mapLoading: {}, mapBusy: {}, mine: {}, mineLoading: {}, satState: {},
   gps: { watch: null, on: false, pos: null, listeners: new Set() }
 };
-const FORM_SCREENS = new Set(['scores', 'feedback', 'editGolfer', 'profile', 'editRound', 'editCourse', 'guest', 'pending', 'hole']);
-// The admins' group pages with text boxes are protected too; join requests and feedback update live.
+const FORM_SCREENS = new Set(['scores', 'feedback', 'editGolfer', 'profile', 'editRound', 'editCourse', 'guest', 'pending', 'joinGroup', 'createGroup', 'hole']);
+// The admins' group pages with text boxes are protected too; feedback updates live.
 export const isFormScreen = () => FORM_SCREENS.has(S.screen) || (S.screen === 'organizers' && ['invites', 'roles', 'settings', 'group'].includes(S.params.section));
 
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.installPrompt = e; });
