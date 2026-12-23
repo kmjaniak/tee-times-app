@@ -412,10 +412,10 @@ service cloud.firestore {
         }
 
         // "Maybe" marks: a golfer says they might come. They hold no spot. Each golfer adds or removes
-        // only their own; organizers can clear anyone's (for example when adding them to the round).
+        // only their own; organizers can add or clear anyone's (for example for a golfer who doesn't use the app).
         match /maybes/{uid} {
           allow read: if isApproved();
-          allow create: if isApproved() && request.auth.uid == uid
+          allow create: if (runsRound() || (isApproved() && request.auth.uid == uid))
             && request.resource.data.keys().hasOnly(['createdAt'])
             && request.resource.data.createdAt == request.time;
           allow delete: if runsRound() || (signedIn() && request.auth.uid == uid);
@@ -423,7 +423,7 @@ service cloud.firestore {
         // "Can't make it" marks: a golfer says no, so organizers know not to wait on them. Same rules as maybes.
         match /outs/{uid} {
           allow read: if isApproved();
-          allow create: if isApproved() && request.auth.uid == uid
+          allow create: if (runsRound() || (isApproved() && request.auth.uid == uid))
             && request.resource.data.keys().hasOnly(['createdAt'])
             && request.resource.data.createdAt == request.time;
           allow delete: if runsRound() || (signedIn() && request.auth.uid == uid);

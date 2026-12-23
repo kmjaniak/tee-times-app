@@ -132,6 +132,10 @@ test('organizers run their own rounds, admins run the group', async () => {
   await yes(setDoc(doc(org, 'groups/red/rounds/r2'), round)); await yes(updateDoc(doc(org, 'groups/red/rounds/r1'), { notes: 'x' }));
   await yes(setDoc(doc(admin, 'groups/red/rounds/r3'), { ...round, createdBy: 'red-admin', organizers: ['red-admin'] })); await no(updateDoc(doc(org, 'groups/red/rounds/r3'), { notes: 'x' }));
   await no(updateDoc(doc(org, 'groups/red'), { roundOrganizers: [] }));
+  for (const c of ['maybes', 'outs']) {
+    const mark = (db, r) => setDoc(doc(db, 'groups/red/rounds/' + r + '/' + c + '/red-ann'), { createdAt: serverTimestamp() });
+    await yes(mark(org, 'r1')); await no(mark(org, 'r3')); await yes(mark(admin, 'r3')); await no(mark(as('red', 'bob'), 'r1')); await no(mark(as('blue', 'admin'), 'r1'));
+  }
   for (const c of ['invites', 'linkInvites', 'requests', 'feedback', 'access']) await yes(getDocs(collection(admin, 'groups/red/' + c)));
   await yes(updateDoc(doc(admin, 'groups/red'), { 'former.x': { name: 'X' }, roundOrganizers: arrayUnion('red-bob') }));
   const b = writeBatch(admin); for (const p of ['members/red-bob', 'access/red-bob', 'invites/bob@red.com', 'rounds/r1/signups/red-bob']) b.delete(doc(admin, 'groups/red/' + p)); await yes(b.commit());
