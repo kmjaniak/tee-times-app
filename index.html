@@ -54,6 +54,12 @@
   #bar button svg { width: 22px; height: 22px; }
   html { scroll-padding-top: calc(env(safe-area-inset-top) + 56px); }
   header .titles { flex: 1; min-width: 0; }
+  /* The group's name on Home and Group: tap it to switch groups. */
+  .switch { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-height: 44px; margin: -12px 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-align: left; }
+  .switch span { min-width: 0; overflow: hidden; text-overflow: ellipsis; } .switch svg { flex-shrink: 0; }
+  .qr { width: 220px; max-width: 100%; margin: 4px auto 0; display: block; background: #fff; }
+  .joincode { text-align: center; font-size: 1.6rem; font-weight: 700; letter-spacing: .08em; }
+  input.codebox { text-transform: uppercase; letter-spacing: .08em; font-weight: 600; } input.codebox::placeholder { font-weight: 400; }
   header.holehead { padding: calc(env(safe-area-inset-top) + 14px) 16px 16px; gap: 10px; margin-bottom: 6px; } header.holehead h1 { font-size: min(1.55rem, 36px); }
   .iconbtn.textbtn { width: auto; min-width: 64px; padding: 0 14px; font-weight: 700; }
   .kicker { font-size: 0.824rem; font-weight: 600; color: var(--green); letter-spacing: .04em; text-transform: uppercase; }

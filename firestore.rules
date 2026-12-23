@@ -2,15 +2,18 @@ rules_version = '2';
 
 // Published by the workflow that puts the app online (.github/workflows/pages.yml).
 // Each golf group's data is inside groups/{groupId}, and nobody can reach into a group they haven't been let into.
-// Only the facts about courses are shared (courseLibrary, courseMaps). scripts/test-rules.mjs checks all of this.
+// Only the facts about courses are shared (courseLibrary, courseMaps). tests/rules.test.mjs checks all of this.
 // Who can do what, in each group:
-//  - New accounts see nothing until an admin approves them (no names, phone numbers or rounds).
-//    They can only send a join request with their name and email, which only admins can read.
+//  - Anyone with a confirmed email can start a group, up to 3 each, and is its first admin.
+//  - New accounts see nothing (no names, phone numbers or rounds) until they get into a group: with its invite code or
+//    QR code, an invited email, or a one-time link.
 //  - Approved golfers can see rounds, courses, members and sign-ups. Golfers who already had a
 //    profile before invites existed count as approved.
 //  - Admins can invite emails ahead of time; someone who signs up with an invited email
 //    and confirms it (email_verified) approves themselves. Or they can add a cell number and text a
 //    one-time invite link; whoever opens it first approves themselves (the number stays admin-only).
+//  - A group has at most one invite code (the QR code holds the same one). Only its admins can see it, change it or turn
+//    it off. Someone an admin removed from the group can't use it to come back.
 //  - Each golfer edits only their own profile and their own sign-up (until the deadline),
 //    and can add or remove guests they bring (until the deadline).
 //  - Admins (organizers on the group, by email) manage golfers, courses, settings, roles and every round.
@@ -52,12 +55,35 @@ service cloud.firestore {
 
     // Which groups a login is in, and which one it has open. It only tells the app where to look: being listed here
     // gives no access, because every group checks its own members and approvals.
+    // "created" lists the groups they started. It can only grow, one real new group at a time, so it caps how many.
     match /people/{uid} {
       allow get: if signedIn() && request.auth.uid == uid;
       allow create, update: if signedIn() && request.auth.uid == uid
-        && request.resource.data.keys().hasOnly(['group', 'groups'])
+        && request.resource.data.keys().hasOnly(['group', 'groups', 'created'])
         && isGroupId(request.resource.data.group)
-        && request.resource.data.groups is list && request.resource.data.groups.size() <= 50;
+        && request.resource.data.groups is list && request.resource.data.groups.size() <= 50
+        && createdOk();
+      function createdOk() {
+        let before = resource == null ? [] : resource.data.get('created', []);
+        let now = request.resource.data.get('created', []);
+        let id = request.resource.data.group;
+        return now == before
+          || (now == before.concat([id]) && now.size() <= 3
+              && !exists(/databases/$(database)/documents/groups/$(id))
+              && existsAfter(/databases/$(database)/documents/groups/$(id)));
+      }
+    }
+
+    // Which group an invite code is for. You need the whole code to look one up, since nobody can list them, and it gives
+    // no access by itself: the group checks the code against its own (joinCode/current).
+    match /joinCodes/{code} {
+      allow get: if signedIn();
+      allow create: if code.matches('[A-HJKMNP-Z2-9]{8}')
+        && request.resource.data.keys().hasOnly(['group', 'at'])
+        && isGroupId(request.resource.data.group) && isAdminOf(request.resource.data.group)
+        && request.resource.data.at == request.time
+        && getAfter(/databases/$(database)/documents/groups/$(request.resource.data.group)/joinCode/current).data.code == code;
+      allow delete: if isAdminOf(resource.data.group);
     }
 
     // Facts about each course (address, scorecard, tees), shared by every group. Only admins of the group that added a
@@ -157,8 +183,20 @@ service cloud.firestore {
 
       // Admins' emails are in 'organizers' (its name from before there were roles) and organizers' uids (or emails,
       // before they join) in 'roundOrganizers'.
-      // Nobody can create, list or delete groups from the app yet.
       allow get: if isApproved();
+      // Starting a group: you're its only admin, and it goes on your own list of groups you started (see people),
+      // which is what stops it at 3. Nobody can list or delete groups.
+      allow create: if signedIn()
+        && request.auth.token.email != null && request.auth.token.email_verified == true
+        && groupId.matches('[A-Za-z0-9_-]{16,40}')
+        && request.resource.data.keys().hasOnly(['groupName', 'organizers', 'createdBy', 'createdAt', 'timeZone'])
+        && request.resource.data.groupName is string
+        && request.resource.data.groupName.size() > 0 && request.resource.data.groupName.size() <= 60
+        && shortText(request.resource.data, 'timeZone', 60)
+        && request.resource.data.organizers == [request.auth.token.email.lower()]
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && groupId in getAfter(/databases/$(database)/documents/people/$(request.auth.uid)).data.created;
       allow update: if isAdmin()
         && request.resource.data.organizers.size() > 0
         && (!('roundOrganizers' in request.resource.data)
@@ -224,7 +262,14 @@ service cloud.firestore {
               && request.resource.data.keys().hasOnly(['via', 'code', 'at'])
               && request.resource.data.code is string
               && !('usedBy' in get(/databases/$(database)/documents/groups/$(groupId)/linkInvites/$(request.resource.data.code)).data)
-              && getAfter(/databases/$(database)/documents/groups/$(groupId)/linkInvites/$(request.resource.data.code)).data.usedBy == uid);
+              && getAfter(/databases/$(database)/documents/groups/$(groupId)/linkInvites/$(request.resource.data.code)).data.usedBy == uid)
+          // ...or by someone with the group's invite code, unless an admin removed them from the group before.
+          || (signedIn() && request.auth.uid == uid
+              && request.resource.data.keys().hasOnly(['via', 'code', 'at'])
+              && request.resource.data.via == 'code'
+              && request.resource.data.at == request.time
+              && request.resource.data.code == get(/databases/$(database)/documents/groups/$(groupId)/joinCode/current).data.code
+              && !(uid in get(groupPath()).data.get('former', {})));
         allow update, delete: if isAdmin();
       }
 
@@ -249,16 +294,12 @@ service cloud.firestore {
               && existsAfter(/databases/$(database)/documents/groups/$(groupId)/access/$(request.auth.uid)));
       }
 
-      // Join requests: a new account asks once with its name and email; only admins can read them.
-      match /requests/{uid} {
-        allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
-        allow create: if signedIn() && request.auth.uid == uid
-          && request.resource.data.keys().hasOnly(['name', 'email', 'createdAt'])
-          && request.resource.data.name is string && request.resource.data.name.size() > 0
-          && request.resource.data.name.size() <= 80
-          // The email admins see is the account's real email, so nobody can pose as someone else.
-          && request.resource.data.email == request.auth.token.email.lower();
-        allow delete: if isAdmin() || (signedIn() && request.auth.uid == uid);
+      // The group's invite code, which the QR code holds too: joinCode/current, or nothing while it's turned off.
+      match /joinCode/{id} {
+        allow read, delete: if isAdmin();
+        allow create, update: if isAdmin() && id == 'current'
+          && request.resource.data.keys().hasOnly(['code', 'at'])
+          && request.resource.data.code is string && request.resource.data.code.matches('[A-HJKMNP-Z2-9]{8}');
       }
 
       // Feedback: any approved golfer can send one; only admins can read, mark done or delete.

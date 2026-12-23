@@ -8,9 +8,11 @@ import {
   isClosed, isGuest, isAdmin, isIOS, isRoster, isStandalone, me, nameOf, organizersOf, parseDay, roleOf, runsRound, S,
   safely, sheet, SHOW_CALENDAR, shrinkPhoto, svgIcon, TEE_COLOR, teeOf, toast, todayStr
 } from './core.js';
+import { firstGroup } from '../config.js';
 import { roundState } from './data.js';
 import { back, countdownText, go, header, navBar, render, tab } from './render.js';
 import { appUrl } from './invites.js';
+import { groupSwitch } from './groups.js';
 import { weatherCard, wxChip } from './weather.js';
 import { infoBtn } from './help.js';
 import { jokeCard } from './jokes.js';
@@ -24,7 +26,7 @@ import { holeMapsButton } from './holes.js';
 // ---------- Rounds ----------
 // "What changed since you last looked": compares each round with what this phone saw last time.
 // No server needed; it's worked out when the app opens. Stored per golfer on this phone only.
-const seenKey = () => 'seen:' + S.user.uid;
+const seenKey = () => 'seen:' + S.user.uid + (S.groupId === firstGroup ? '' : ':' + S.groupId); // each group has its own; the first one's key is from before there could be more
 function roundSnapshot() {
   const out = {};
   for (const r of S.rounds) {
@@ -79,9 +81,6 @@ export function screenRounds() {
   const newsBox = news.length ? h('div', { class: 'news', role: 'status' },
     h('div', { class: 'grow' }, news.map((n) => h('div', null, n.text))),
     h('button', { class: 'smallbtn', onClick: () => { markSeen(); render(true); } }, 'Got it')) : null;
-  const waiting = isAdmin() && S.requests.length ? h('div', { class: 'news', style: 'background:var(--warn-bg)' },
-    h('div', { class: 'grow' }, S.requests.length === 1 ? (S.requests[0].name || 'Someone') + ' is asking to join.' : S.requests.length + ' people are asking to join.'),
-    h('button', { class: 'smallbtn', onClick: () => go('organizers', { section: 'requests' }) }, 'Review')) : null;
   const chev = () => svgIcon('M9 6l6 6-6 6', 'chev');
   const dateCol = (date, past) => {
     const d = parseDay(date);
@@ -149,11 +148,10 @@ export function screenRounds() {
   if (!next && S.lastRound === undefined) setTimeout(loadLastRound, 0);
   const last = !next && S.lastRound ? S.lastRound : null;
   const pastRow = h('button', { class: 'round', onClick: () => { S.past = null; go('history'); } }, h('div', { style: 'flex:1;min-width:0' }, h('div', { class: 'title' }, 'Past rounds')), chev());
-  return [header(S.settings.groupName || 'Our golf group', hello, false, logo, 'overlap'), h('main', null,
+  return [header(groupSwitch(), hello, false, logo, 'overlap'), h('main', null,
     nextCard,
     todayBtns,
     banner,
-    waiting,
     newsBox,
     cards.length ? h('h2', null, 'Upcoming') : null,
     cards.length ? h('div', { class: 'rounds' }, cards, pastRow) : null,

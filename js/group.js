@@ -8,6 +8,7 @@ import {
 import { roundState } from './data.js';
 import { back, go, header, navBar, render } from './render.js';
 import { newCode, shareInvite } from './invites.js';
+import { groupSwitch } from './groups.js';
 import { join, leave } from './rounds.js';
 import { confirmAdmin, groupMenu, mergeRoster, ROLE_NAMES, roleChange, rosterTwin } from './organizer.js';
 
@@ -17,7 +18,8 @@ import { confirmAdmin, groupMenu, mergeRoster, ROLE_NAMES, roleChange, rosterTwi
 //  - Invite turns a hand-added golfer into an invite (by email or cell) when the admin is ready.
 //  - Merge: once that person joins with their own login, move their upcoming rounds over and drop the hand-added entry.
 //  - Remove: they lose access, their profile and upcoming sign-ups go, and any invite for them is
-//    deleted so they can't get straight back in. Their login stays, but only shows "Ask to join".
+//    deleted so they can't get straight back in. Their login stays, but only shows "Join your group", and the group's
+//    invite code won't work for it.
 // ---------- Group ----------
 // Everyone in the group. Admins also see who is on the app and when they last opened it, and can add
 // people (without inviting them), invite them, sign them in or out of rounds, edit and remove them.
@@ -75,10 +77,7 @@ export function screenGroup() {
   const fresh = S.feedback.filter((f) => !f.done).length;
   const menu = org ? h('button', { class: 'iconbtn', 'aria-label': 'Manage the group' + (fresh ? ', ' + fresh + ' new feedback' : ''), style: 'position:relative;font-size:1.3rem;font-weight:700;letter-spacing:1px', onClick: groupMenu }, '•••',
     fresh ? h('span', { class: 'count', style: 'position:absolute;top:-6px;right:-6px;letter-spacing:0' }, fresh) : null) : null;
-  return [header('Group', S.settings.groupName || 'Our golf group', false, [logo, menu]), h('main', null,
-    org && S.requests.length ? h('div', { class: 'news', style: 'background:var(--warn-bg)' },
-      h('div', { class: 'grow' }, S.requests.length === 1 ? (S.requests[0].name || 'Someone') + ' is asking to join.' : S.requests.length + ' people are asking to join.'),
-      h('button', { class: 'smallbtn', onClick: () => go('organizers', { section: 'requests' }) }, 'Review')) : null,
+  return [header('Group', groupSwitch(), false, [logo, menu]), h('main', null,
     org ? h('div', { class: 'btns' },
       h('button', { class: 'btn', onClick: () => go('editGolfer', {}) }, '+ Add someone'),
       h('button', { class: 'btn ghost', onClick: () => go('organizers', { section: 'invites' }) }, 'Invites')) : null,
@@ -91,7 +90,7 @@ export function screenGroup() {
 // Golfer actions.
 const isInvited = (m) => (m.email && S.invites.some((iv) => iv.email === m.email)) || S.linkInvites.some((iv) => iv.memberId && S.members[iv.memberId] === m);
 function removeGolfer(uid, m) {
-    if (!confirm('Remove ' + (m.name || 'this golfer') + ' from the group?' + (isRoster(uid) ? '' : " They won't be able to see anything until you invite or approve them again."))) return;
+    if (!confirm('Remove ' + (m.name || 'this golfer') + ' from the group?' + (isRoster(uid) ? '' : " They won't be able to see anything until you invite them again, by email or text. The group\'s invite code won\'t let them back in."))) return;
     safely(async () => {
       const b = writeBatch(db);
       // A hand-added entry can share its email with a login that has joined, whose role stays.

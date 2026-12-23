@@ -4,11 +4,12 @@
 //  - the foursomes were set or changed (after the organizer has stopped editing for 10 minutes)
 //  - a new round was posted
 //  - the evening before you play (after 4 pm in the group's time zone)
-// It also posts new feedback from the app as GitHub issues (without the sender's name).
+// Each alert is titled with the group's name. It also posts the first group's new feedback from the app as GitHub issues (without the sender's name).
 // What it saw last time is kept in groups/{id}/alertState/{roundId}, which the app can't read or write.
 // On its very first run it only records the current state, so nobody gets a pile of old news.
 import admin from 'firebase-admin';
 import webpush from 'web-push';
+import { firstGroup } from '../config.js';
 import { splitSignups, computeGroups, partnerPairsFor } from '../logic.js';
 
 const PROJECT = process.env.PROJECT || 'golf-group-d0f21';
@@ -135,7 +136,8 @@ async function runGroup(group) {
 
   // Feedback from the app's form becomes a GitHub issue, without the sender's name (the repo is public).
   // The issue number is saved back on the feedback so it's only posted once.
-  if (GH_TOKEN && GH_REPO && !DRY) {
+  // Only the first group's: the others' stays with their own admins, who can read it in the app.
+  if (GH_TOKEN && GH_REPO && !DRY && group.id === firstGroup) {
     const KIND = { bug: ['Problem', 'bug'], idea: ['Idea', 'enhancement'], other: ['Feedback', 'question'] };
     // At most 3 issues per run (every 15 minutes) and one per person, so a flood of feedback can't spam the public repo.
     const senders = new Set();
@@ -172,7 +174,7 @@ async function runGroup(group) {
     for (const d of devices[m.uid]) {
       if (DRY) { console.log('[dry run]', m.uid, m.body); continue; }
       try {
-        await webpush.sendNotification(d.sub, JSON.stringify({ title: 'Tee Times', body: m.body, tag: 'round-' + m.roundId, url: './?round=' + m.roundId }), { TTL: 12 * 3600 });
+        await webpush.sendNotification(d.sub, JSON.stringify({ title: settings.groupName || 'Tee Times', body: m.body, tag: 'round-' + m.roundId, url: './?round=' + m.roundId + '&group=' + group.id }), { TTL: 12 * 3600 });
         sent++;
       } catch (e) {
         if (e.statusCode === 404 || e.statusCode === 410) { batch.delete(db.doc('pushDevices/' + d.id)); gone++; } // phone turned alerts off or the app was removed

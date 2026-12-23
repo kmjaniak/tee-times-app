@@ -3,55 +3,103 @@ import {
   onAuthStateChanged, reload, sendEmailVerification
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
 import {
-  arrayUnion, collection, doc, documentId, getDoc, onSnapshot, orderBy, query, serverTimestamp, setDoc, updateDoc, where, writeBatch
+  collection, doc, documentId, getDoc, onSnapshot, orderBy, query, serverTimestamp, setDoc, updateDoc, where, writeBatch
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import { firstGroup } from '../config.js';
 import { splitSignups } from '../logic.js';
 import {
-  auth, db, friendlyError, gcol, gdoc, h, inviteCode, isGuest, isAdmin, me, S, safely, toast, todayStr
+  arrival, auth, db, dropInvite, friendlyError, gcol, gdoc, h, isGuest, isAdmin, me, S, safely, toast, todayStr, waitingInvite
 } from './core.js';
 import { render, sendWithReturn } from './render.js';
 import { autoMatchCourse } from './courses.js';
 import { recheckAlerts } from './profile.js';
 import { stopCards, watchCards } from './live.js';
+import { bringProfile, groupKey, isIn, joinWithCode, personDoc, rememberGroup, sayLater, takeMessage } from './groups.js';
 
 let unsubs = [], signupUnsubs = {}, maybeUnsubs = {}, outUnsubs = {};
 
 // ---------- Data subscriptions ----------
-// New accounts can't see the group (members, phone numbers, rounds) until an admin approves them.
-// Approved = an admin, or has an access/{uid} doc (approved by an admin), or already had a
-// member profile before invites existed. The Firestore rules enforce the same thing.
+// New accounts can't see a group (members, phone numbers, rounds) until they're let in: by its invite code, by an invited
+// email, or by a one-time link. Let in = an admin, or has an access/{uid} doc, or already had a member profile before
+// invites existed. The Firestore rules enforce the same thing.
 const denied = (e) => String(e?.code).includes('permission-denied');
-// Which group to open: the one this phone had open last, or the one saved on their login, or else the first group.
-const groupKey = (uid) => 'group:' + uid;
-async function groupFor(uid) {
-  const saved = localStorage.getItem(groupKey(uid));
-  if (saved) return saved;
-  try { const id = (await getDoc(doc(db, 'people', uid))).data()?.group; if (id) { localStorage.setItem(groupKey(uid), id); return id; } }
-  catch (e) { console.error(e); }
-  return firstGroup;
-}
-onAuthStateChanged(auth, async (user) => {
+let turn = 0; // goes up with each sign-in and each group opened, so answers that come late are ignored
+const tried = new Set(); // groups that didn't let this login in
+let invitedTo = null; // the group an emailed invite is for
+function closeGroup() {
   unsubs.forEach((u) => u()); unsubs = [];
   Object.values(signupUnsubs).forEach((u) => u()); signupUnsubs = {};
   Object.values(maybeUnsubs).forEach((u) => u()); maybeUnsubs = {};
   Object.values(outUnsubs).forEach((u) => u()); outUnsubs = {};
   stopCards(); stopCourses();
-  Object.assign(S, { user, groupId: null, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], roundsLoaded: false, signups: {}, maybes: {}, outs: {}, scores: {}, standings: null, allRounds: null, guests: {}, past: null, pastPairings: undefined, history: [], screen: 'rounds', params: {},
-    gate: { access: undefined, self: undefined, settingsDenied: false, started: false }, requests: [], myRequest: undefined, invites: [], linkInvites: [], feedback: [], myInvite: undefined, claiming: false });
-  if (!user) { render(true); return; }
+  Object.assign(S, { groupId: null, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], roundsLoaded: false, signups: {}, maybes: {}, outs: {}, scores: {}, standings: null, allRounds: null, guests: {}, past: null, lastRound: undefined, pastPairings: undefined, history: [], screen: 'rounds', params: {},
+    gate: { access: undefined, self: undefined, settingsDenied: false, started: false }, joinCode: undefined, invites: [], linkInvites: [], feedback: [], myInvite: undefined, claiming: false });
+}
+onAuthStateChanged(auth, async (user) => {
+  closeGroup();
+  Object.assign(S, { user, person: null, groupNames: {}, why: null });
+  tried.clear(); invitedTo = null;
+  const mine = ++turn;
   render(true);
-  const groupId = await groupFor(user.uid);
-  if (S.user !== user || S.groupId) return; // signed out, or in again, meanwhile
-  S.groupId = groupId;
+  if (!user) return;
+  try { S.person = (await getDoc(personDoc(user.uid))).data() || null; } catch (e) { console.error(e); }
+  if (turn !== mine) return;
+  const id = await useInvite(user) || arrival.group || localStorage.getItem(groupKey(user.uid)) || S.person?.group || firstGroup;
+  if (turn === mine) watchGroup(id);
+});
+// The group this login was just let into by a link or a code, or the one an emailed invite is for.
+async function useInvite(user) {
+  const iv = waitingInvite();
+  if (!iv) return null;
+  if (iv.group && !iv.invite) return (invitedTo = iv.group);
+  S.claiming = true; render(true);
+  try {
+    const id = iv.join ? await joinWithCode(iv.join) : await useOneTimeInvite(user, iv.group || firstGroup, iv.invite);
+    dropInvite();
+    return id;
+  } catch (e) {
+    console.error(e);
+    if (!e.code || denied(e)) dropInvite(); // it won't work next time either; without signal it might
+    sayLater(!e.code ? e.message : denied(e) ? 'That invite link was already used or removed. Ask whoever sent it for a new one.' : friendlyError(e));
+    return null;
+  } finally { S.claiming = false; }
+}
+// Mark a one-time invite used and approve this account in one go (the rules check both).
+async function useOneTimeInvite(user, group, code) {
+  if (await isIn(group, user.uid)) return group;
+  const b = writeBatch(db);
+  b.update(doc(db, 'groups', group, 'linkInvites', code), { usedBy: user.uid, usedAt: serverTimestamp() });
+  b.set(doc(db, 'groups', group, 'access', user.uid), { via: 'link', code, at: serverTimestamp() });
+  await b.commit();
+  return group;
+}
+// Listen to one group's door: its settings, and whether this login has been let in. checkGate decides what's next.
+function watchGroup(id) {
+  closeGroup();
+  const { user } = S, mine = ++turn, on = (f) => (snap) => { if (turn === mine) f(snap); };
+  S.groupId = id; inviteClaimed = false;
+  render(true);
   watchSettings();
   // Wait for the server to confirm a new approval before loading the group, or those reads get refused.
-  unsubs.push(onSnapshot(gdoc('access', user.uid), { includeMetadataChanges: true }, (snap) => { if (snap.metadata.hasPendingWrites) return; S.gate.access = snap.exists(); checkGate(); }, () => { S.gate.access = false; checkGate(); }));
-  unsubs.push(onSnapshot(gdoc('members', user.uid), (snap) => { S.gate.self = snap.exists(); checkGate(); }, () => { S.gate.self = false; checkGate(); }));
-  unsubs.push(onSnapshot(gdoc('requests', user.uid), (snap) => { S.myRequest = snap.exists() ? snap.data() : null; render(); }, () => { S.myRequest = null; render(); }));
-  if (user.email) unsubs.push(onSnapshot(gdoc('invites', user.email.toLowerCase()), (snap) => { S.myInvite = snap.exists() ? snap.data() : null; checkGate(); }, () => { S.myInvite = null; checkGate(); }));
+  unsubs.push(onSnapshot(gdoc('access', user.uid), { includeMetadataChanges: true }, on((snap) => { if (snap.metadata.hasPendingWrites) return; S.gate.access = snap.exists(); checkGate(); }), on(() => { S.gate.access = false; checkGate(); })));
+  unsubs.push(onSnapshot(gdoc('members', user.uid), on((snap) => { S.gate.self = snap.exists(); checkGate(); }), on(() => { S.gate.self = false; checkGate(); })));
+  if (user.email) unsubs.push(onSnapshot(gdoc('invites', user.email.toLowerCase()), on((snap) => { S.myInvite = snap.exists() ? snap.data() : null; checkGate(); }), on(() => { S.myInvite = null; checkGate(); })));
   else S.myInvite = null;
-});
+}
+// Not in this group: open another one they're in. With none left, stay at the first group's door, which shows "Join
+// your group", and where an admin inviting their email lets them in on the spot.
+export function tryNextGroup() {
+  tried.add(S.groupId);
+  if (invitedTo === S.groupId) {
+    sayLater(S.myInvite ? 'You can use the invite later: open the link again.' : "That invite isn't for " + (S.user.email || 'this account') + '. Sign in with the email it was sent to, or ask for a new one.');
+    dropInvite(); invitedTo = null;
+  }
+  const next = [localStorage.getItem(groupKey(S.user.uid)), S.person?.group, ...(S.person?.groups || []), firstGroup].find((id) => id && !tried.has(id));
+  if (next) { watchGroup(next); return; }
+  S.why = takeMessage() || S.why;
+  if (S.groupId !== firstGroup) watchGroup(firstGroup);
+  else render(true);
+}
 // An admin invited this email: once the email is verified, the app approves itself (the rules check both).
 let inviteClaimed = false;
 async function claimInvite() {
@@ -66,24 +114,6 @@ async function claimInvite() {
   inviteClaimed = true;
   try { await setDoc(gdoc('access', u.uid), { via: 'invite', at: serverTimestamp() }); }
   catch (e) { inviteClaimed = false; console.error(e); toast(friendlyError(e)); }
-}
-// Someone opened an invite link: mark that invite used and approve this account in one go (the rules check both).
-async function claimLinkInvite() {
-  const u = auth.currentUser, code = inviteCode();
-  if (!u || !code || S.claiming || S.gate.started) return;
-  S.claiming = true; render(true);
-  try {
-    const b = writeBatch(db);
-    b.update(gdoc('linkInvites', code), { usedBy: u.uid, usedAt: serverTimestamp() });
-    b.set(gdoc('access', u.uid), { via: 'link', code, at: serverTimestamp() });
-    await b.commit();
-    localStorage.removeItem('inviteCode');
-  } catch (e) {
-    console.error(e);
-    localStorage.removeItem('inviteCode');
-    S.claiming = false; render(true);
-    toast('That invite link was already used or removed. Ask whoever sent it for a new one, or ask to join below.');
-  }
 }
 // An admin whose email isn't confirmed yet (a password account) confirms it once to unlock admin tools.
 export function confirmAdminCard(maybe) {
@@ -113,31 +143,39 @@ function watchSettings() {
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
     if (S.settings && !S.settings.timeZone && tz && isAdmin()) updateDoc(gdoc(), { timeZone: tz }).catch(() => {});
   },
-    (e) => { if (denied(e)) { S.gate.settingsDenied = true; checkGate(); } else onErr(e); }));
+    (e) => {
+      if (!denied(e)) { onErr(e); return; }
+      // Refused after it was working: an admin just removed this golfer. Their approval's own listener can miss that.
+      if (S.gate.started && S.settings) { location.reload(); return; }
+      S.gate.settingsDenied = true; checkGate();
+    }));
 }
 export function checkGate() {
   const g = S.gate;
   if (g.started) {
-    // An admin removed this golfer from the group: start over at "Ask to join".
+    // An admin removed this golfer from the group: start over, in another of their groups if they have one.
     if (g.access === false && g.self === false && S.settings && !isAdmin()) { location.reload(); return; }
     render(); return;
   }
-  if (g.access === undefined || g.self === undefined || (S.settings === undefined && !g.settingsDenied)) { render(); return; }
-  if (!(g.access || g.self || isAdmin())) { if (inviteCode()) claimLinkInvite(); else if (S.myInvite) claimInvite(); render(true); return; }
+  if (g.access === undefined || g.self === undefined || S.myInvite === undefined || (S.settings === undefined && !g.settingsDenied)) { render(); return; }
+  if (!(g.access || g.self || isAdmin())) {
+    if (S.myInvite) { claimInvite(); render(true); }
+    else if (!tried.has(S.groupId)) tryNextGroup();
+    else render(true);
+    return;
+  }
   g.started = true;
-  localStorage.removeItem('inviteCode'); // already in the group, so a leftover invite link isn't needed
-  if (S.screen === 'pending') S.screen = 'rounds';
-  if (g.settingsDenied) watchSettings(); // just approved: settings are readable now
-  const { user, groupId } = S;
-  rememberGroup(user.uid, groupId).then(() => { if (S.user === user && S.groupId === groupId) startData(); });
+  dropInvite(); // already in the group, so a leftover invite isn't needed
+  if (S.screen !== 'rounds') { S.screen = 'rounds'; S.params = {}; S.history = []; }
+  if (g.settingsDenied) watchSettings(); // just let in: settings are readable now
+  const { user } = S, mine = turn;
+  // Which group is open has to be saved before anything else loads: the rules look there before showing shared courses.
+  (async () => {
+    try { await rememberGroup(user.uid, S.groupId); } catch (e) { console.error(e); }
+    if (turn === mine && !g.self) await bringProfile();
+    if (turn === mine) { startData(); const say = takeMessage(); if (say) toast(say); }
+  })();
   render(true);
-}
-// people/{uid} says which groups a login is in and which one it has open. The rules look there before showing the shared
-// courses, so it has to be saved before anything else loads. It gives no access: that's checked in the group itself.
-async function rememberGroup(uid, id) {
-  if (localStorage.getItem(groupKey(uid)) === id) return;
-  try { await setDoc(doc(db, 'people', uid), { group: id, groups: arrayUnion(id) }, { merge: true }); localStorage.setItem(groupKey(uid), id); }
-  catch (e) { console.error(e); }
 }
 // The group's own list of courses (with its notes) is in the group; the facts about each one are in courseLibrary.
 let libUnsubs = [], libIds = '', library = {}, courseList = {};
@@ -191,10 +229,8 @@ function startData() {
   unsubs.push(onSnapshot(query(gcol('feedback'), orderBy('at', 'desc')), (snap) => {
     S.feedback = snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) })); render();
   }, () => { S.feedback = []; }));
-  // Only admins can read join requests and invites; for everyone else these listeners are refused and ignored.
-  unsubs.push(onSnapshot(query(gcol('requests'), orderBy('createdAt')), (snap) => {
-    S.requests = snap.docs.map((d) => ({ uid: d.id, ...d.data() })); render();
-  }, () => { S.requests = []; }));
+  // Only admins can read invites and the invite code; for everyone else these listeners are refused and ignored.
+  unsubs.push(onSnapshot(gdoc('joinCode', 'current'), (snap) => { S.joinCode = snap.data()?.code || null; render(); }, () => {}));
   unsubs.push(onSnapshot(query(gcol('rounds'), where('date', '>=', todayStr()), orderBy('date')), (snap) => {
     S.rounds = snap.docs.map((d) => ({ id: d.id, ...d.data() })); S.roundsLoaded = true;
     const ids = new Set(S.rounds.map((r) => r.id));
