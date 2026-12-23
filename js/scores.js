@@ -95,18 +95,18 @@ function differential(r, gross, uid, tee) {
 // World Handicap System: average of the best differentials from the most recent 20, with the
 // adjustments it uses for fewer than 20 scores. Needs at least 3.
 const WHS = { 3: [1, -2], 4: [1, -1], 5: [1, 0], 6: [2, -1], 7: [2, 0], 8: [2, 0], 9: [3, 0], 10: [3, 0], 11: [3, 0], 12: [4, 0], 13: [4, 0], 14: [4, 0], 15: [5, 0], 16: [5, 0], 17: [6, 0], 18: [6, 0], 19: [7, 0], 20: [8, 0] };
-function handicapEstimate(diffs) {
+export function handicapEstimate(diffs) {
   const recent = diffs.slice(0, 20);
   const rule = WHS[recent.length];
   if (!rule) return null;
   const best = recent.slice().sort((a, b) => a - b).slice(0, rule[0]);
   return Math.round((best.reduce((a, b) => a + b, 0) / best.length + rule[1]) * 10) / 10;
 }
-// Loads a year of rounds and their scores for the standings page.
-async function loadStandings() {
+// Loads a year of rounds and their scores, for Standings and My stats.
+export async function loadStandings() {
   S.standings = { loading: true }; render(true);
   await fetchStandings();
-  if (S.screen === 'standings') render(true);
+  if (S.screen === 'standings' || S.screen === 'stats') render(true);
 }
 async function fetchStandings() {
   try {
@@ -157,7 +157,7 @@ export function estimateLine(use) {
   return box;
 }
 // A golfer's score differentials over the past year, newest first.
-const diffsOf = (uid) => S.standings.rounds.flatMap(({ r, scores, cards }) => Object.entries(scores).filter(([k]) => nowIs(k) === uid).map(([k, x]) =>
+export const diffsOf = (uid) => S.standings.rounds.flatMap(({ r, scores, cards }) => Object.entries(scores).filter(([k]) => nowIs(k) === uid).map(([k, x]) =>
   differential(r, cappedTotal(r, uid, cards[k], x.hcp, x.tee) ?? x.gross, uid, x.tee))).filter((d) => d != null);
 // Courses someone has scores at where the app doesn't know which tees they play, so can't rate those rounds.
 const needTees = (uid) => [...new Set(S.standings.rounds.filter(({ r, scores }) => scores[uid] && !teeFor(S.courses[r.courseId], uid, scores[uid].tee)).map(({ r }) => r.courseId))].map((id) => S.courses[id]).filter((c) => c?.og?.tees?.some((t) => t.rating && t.slope));

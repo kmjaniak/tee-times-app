@@ -311,3 +311,22 @@ export function bestBall(teams, holes, net) {
     return { id, best, thru: played.length, score, toPar: versusPar(score, played) };
   }));
 }
+
+// ---------- My stats ----------
+// How a golfer scores hole by hole. rounds is [{ card: { hole number: strokes }, holes: [{ n, par }] }]. Holes without
+// a score or a par on file are left out, so half-finished rounds count for the holes played.
+// Returns { count, kinds: { birdie (or better), par, bogey, double, worse }, byPar: { 3: { n, avg, over } } }.
+export function holeStats(rounds) {
+  const out = { count: 0, kinds: { birdie: 0, par: 0, bogey: 0, double: 0, worse: 0 }, byPar: {} }, sums = {};
+  for (const { card, holes } of rounds) for (const x of holes) {
+    const v = card?.[x.n];
+    if (!v || !x.par) continue;
+    const d = v - x.par;
+    out.count++;
+    out.kinds[d < 0 ? 'birdie' : ['par', 'bogey', 'double'][d] || 'worse']++;
+    const s = sums[x.par] ||= { n: 0, total: 0 };
+    s.n++; s.total += v;
+  }
+  for (const [p, s] of Object.entries(sums)) out.byPar[p] = { n: s.n, avg: s.total / s.n, over: s.total / s.n - p };
+  return out;
+}

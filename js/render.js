@@ -12,6 +12,7 @@ import { autoMergeRoster, screenOrganizers } from './organizer.js';
 import { screenEditGolfer, screenGroup } from './group.js';
 import { screenHole } from './holes.js';
 import { screenCard, screenLive } from './live.js';
+import { screenStats } from './stats.js';
 import { stopGps } from './satellite.js';
 
 // Tapping a phone alert opens ...?round=ID, which goes straight to that round once everything has loaded.
@@ -170,6 +171,7 @@ function route() {
     case 'card': return screenCard();
     case 'live': return screenLive();
     case 'standings': return screenStandings();
+    case 'stats': return screenStats();
     case 'hole': return screenHole();
     default: return screenRounds();
   }
