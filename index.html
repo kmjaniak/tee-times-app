@@ -35,7 +35,8 @@
   a { color: var(--green); }
   #app { max-width: 560px; margin: 0 auto; min-height: 100vh; display: flex; flex-direction: column; }
   header { padding: calc(env(safe-area-inset-top) + 18px) 22px 24px; display: flex; gap: 12px; align-items: center;
-    background: var(--hero); color: #fff; margin-bottom: 10px; }
+    background: var(--hero); color: #fff; margin-bottom: 10px;
+    position: sticky; top: -100vh; } /* It scrolls away as usual, but iPhones only tint the clock area to match a sticky or fixed element. */
   header.overlap { padding-bottom: 86px; margin-bottom: 0; }
   header .kicker { color: #8FB7A0; text-transform: none; letter-spacing: 0; }
   header .iconbtn { background: rgba(255,255,255,.14); border-color: rgba(255,255,255,.28); color: #fff !important; }
