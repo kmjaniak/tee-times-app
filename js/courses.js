@@ -3,7 +3,7 @@ import {
   addDoc, collection, deleteDoc, doc, getDocs, limit, query, serverTimestamp, updateDoc, where, writeBatch
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import {
-  db, digits, firstOf, fmtDay, fmtTime, h, hcpRaw, isIOS, isOrganizer, me, S, safely, sheet, svgIcon, TEE_COLOR, teeOf, TEES, toast
+  db, digits, firstOf, fmtDay, fmtTime, h, hcpRaw, isIOS, isAdmin, me, S, safely, sheet, svgIcon, TEE_COLOR, teeOf, TEES, toast
 } from './core.js';
 import { roundState } from './data.js';
 import { courseHandicap, strokesByHole } from '../logic.js';
@@ -15,7 +15,7 @@ import { courseWords, findHoleMaps, hasMap, holeMapsButton } from './holes.js';
 
 // ---------- Course details from OpenGolfAPI ----------
 // OpenGolfAPI is a free, open database of US golf courses (OpenStreetMap data, ODbL license), no key
-// needed. When adding or editing a course, an organizer can look the course up and the app saves its
+// needed. When adding or editing a course, an admin can look the course up and the app saves its
 // tees (rating, slope, yardage), par, hole-by-hole scorecard and a few facts on the course.
 const OG = 'https://api.opengolfapi.org';
 const OG_CREDIT = 'Course data © OpenStreetMap contributors (ODbL) via OpenGolfAPI';
@@ -73,12 +73,12 @@ function ogLookup(nameInput, onPick) {
   box.append(btn, results);
   return box;
 }
-// Looks a course up in the course database by itself (organizers' phones, once per course) and saves the
+// Looks a course up in the course database by itself (admins' phones, once per course) and saves the
 // match when it's clearly the same course: close to its map position, or the only result in its state.
 // A course saved with a half-filled scorecard is looked up again, and replaced if there's a full one.
 const ogTried = new Set();
 export async function autoMatchCourse(c) {
-  if (!c?.id || fullCard(c.og) || ogTried.has(c.id) || !isOrganizer() || !c.name) return;
+  if (!c?.id || fullCard(c.og) || ogTried.has(c.id) || !isAdmin() || !c.name) return;
   ogTried.add(c.id);
   try {
     if (c.og) {
@@ -220,8 +220,8 @@ export function screenCourses() {
     list.length ? h('div', { class: 'list' }, list.map((c) => h('button', { class: 'row', style: 'width:100%;background:none;border-left:0;border-right:0;border-bottom:0;text-align:left', onClick: () => go('course', { id: c.id }) },
       h('div', { class: 'grow' }, h('div', { class: 'title' }, c.name), c.address ? h('div', { class: 'muted small' }, c.address) : null),
       svgIcon('M9 6l6 6-6 6'))))
-      : h('div', { class: 'card' }, h('div', { class: 'muted' }, isOrganizer() ? 'Add the courses your group plays.' : 'No courses added yet.')),
-    isOrganizer() ? h('button', { class: 'btn dashed', onClick: () => go('editCourse', {}) }, '+ Add a course') : null), navBar('courses')];
+      : h('div', { class: 'card' }, h('div', { class: 'muted' }, isAdmin() ? 'Add the courses your group plays.' : 'No courses added yet.')),
+    isAdmin() ? h('button', { class: 'btn dashed', onClick: () => go('editCourse', {}) }, '+ Add a course') : null), navBar('courses')];
 }
 export const mapUrl = (c) => (isIOS() ? 'https://maps.apple.com/?q=' : 'https://www.google.com/maps/search/?api=1&query=') + encodeURIComponent(c.address || c.name);
 export function screenCourse() {
@@ -240,7 +240,7 @@ export function screenCourse() {
     teesAndScorecard(c),
     upcomingAt(c.id),
     courseFacts(c),
-    isOrganizer() ? h('button', { class: 'btn quiet', onClick: () => go('editCourse', { id: c.id }) }, 'Edit course') : null,
+    isAdmin() ? h('button', { class: 'btn quiet', onClick: () => go('editCourse', { id: c.id }) }, 'Edit course') : null,
     c.og ? h('div', { class: 'muted small' }, OG_CREDIT + '. Community data, so it may be incomplete.') : null)];
 }
 function upcomingAt(courseId) {
@@ -319,7 +319,7 @@ function holeMapsCard(c) {
 }
 
 // Course search: suggestions from Google Places as you type a name; picking one fills in the details.
-// The key is pasted by an organizer in the group's Settings (kept in the database, not in the code), and only
+// The key is pasted by an admin in the group's Settings (kept in the database, not in the code), and only
 // works from this site. Google bills per request, so searches wait for a pause in typing and need 3+ letters.
 const PLACES = 'https://places.googleapis.com/v1/';
 function courseSearch(input, fields) {

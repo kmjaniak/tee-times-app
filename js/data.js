@@ -7,7 +7,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import { splitSignups } from '../logic.js';
 import {
-  auth, db, friendlyError, h, inviteCode, isGuest, isOrganizer, me, S, safely, toast, todayStr
+  auth, db, friendlyError, h, inviteCode, isGuest, isAdmin, me, S, safely, toast, todayStr
 } from './core.js';
 import { render, sendWithReturn } from './render.js';
 import { autoMatchCourse } from './courses.js';
@@ -17,8 +17,8 @@ import { stopCards, watchCards } from './live.js';
 let unsubs = [], signupUnsubs = {}, maybeUnsubs = {}, outUnsubs = {};
 
 // ---------- Data subscriptions ----------
-// New accounts can't see the group (members, phone numbers, rounds) until an organizer approves them.
-// Approved = an organizer, or has an access/{uid} doc (approved by an organizer), or already had a
+// New accounts can't see the group (members, phone numbers, rounds) until an admin approves them.
+// Approved = an admin, or has an access/{uid} doc (approved by an admin), or already had a
 // member profile before invites existed. The Firestore rules enforce the same thing.
 const denied = (e) => String(e?.code).includes('permission-denied');
 onAuthStateChanged(auth, (user) => {
@@ -39,7 +39,7 @@ onAuthStateChanged(auth, (user) => {
   if (user.email) unsubs.push(onSnapshot(doc(db, 'invites', user.email.toLowerCase()), (snap) => { S.myInvite = snap.exists() ? snap.data() : null; checkGate(); }, () => { S.myInvite = null; checkGate(); }));
   else S.myInvite = null;
 });
-// An organizer invited this email: once the email is verified, the app approves itself (the rules check both).
+// An admin invited this email: once the email is verified, the app approves itself (the rules check both).
 let inviteClaimed = false;
 async function claimInvite() {
   const u = auth.currentUser;
@@ -69,14 +69,14 @@ async function claimLinkInvite() {
     console.error(e);
     localStorage.removeItem('inviteCode');
     S.claiming = false; render(true);
-    toast('That invite link was already used or removed. Ask the organizer for a new one, or ask to join below.');
+    toast('That invite link was already used or removed. Ask whoever sent it for a new one, or ask to join below.');
   }
 }
-// An organizer whose email isn't confirmed yet (a password account) confirms it once to unlock organizer tools.
-export function confirmOrganizerCard(maybe) {
+// An admin whose email isn't confirmed yet (a password account) confirms it once to unlock admin tools.
+export function confirmAdminCard(maybe) {
   return h('div', { class: 'notice', style: 'display:flex;flex-direction:column;gap:10px' },
-    maybe ? h('div', null, h('b', null, 'Are you an organizer? '), 'Organizers need to confirm their email first. Tap a link we email to ' + S.user.email + ', then come back.')
-      : h('div', null, h('b', null, 'Confirm your email to use organizer tools. '), "You're listed as an organizer. To keep anyone else from using your email, we need you to tap a link we email to " + S.user.email + '.'),
+    maybe ? h('div', null, h('b', null, 'Are you an admin? '), 'Admins need to confirm their email first. Tap a link we email to ' + S.user.email + ', then come back.')
+      : h('div', null, h('b', null, 'Confirm your email to use admin tools. '), "You're listed as an admin. To keep anyone else from using your email, we need you to tap a link we email to " + S.user.email + '.'),
     h('div', { class: 'btns' },
       h('button', { class: 'smallbtn', onClick: () => safely(() => sendWithReturn((o) => sendEmailVerification(auth.currentUser, o)), 'Sent. Check your email (and spam).') }, 'Email me the link'),
       h('button', { class: 'smallbtn solid', onClick: async () => {
@@ -96,22 +96,22 @@ function watchSettings() {
   unsubs.push(onSnapshot(doc(db, 'settings', 'app'), (snap) => {
     S.settings = snap.exists() ? snap.data() : null;
     if (!snap.metadata.hasPendingWrites) checkGate(); else render();
-    // The alerts job sends day-before reminders in the group's time zone; an organizer's phone tells it which one.
+    // The alerts job sends day-before reminders in the group's time zone; an admin's phone tells it which one.
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-    if (S.settings && !S.settings.timeZone && tz && isOrganizer()) updateDoc(doc(db, 'settings', 'app'), { timeZone: tz }).catch(() => {});
+    if (S.settings && !S.settings.timeZone && tz && isAdmin()) updateDoc(doc(db, 'settings', 'app'), { timeZone: tz }).catch(() => {});
   },
     (e) => { if (denied(e)) { S.gate.settingsDenied = true; checkGate(); } else onErr(e); }));
 }
 export function checkGate() {
   const g = S.gate;
   if (g.started) {
-    // An organizer removed this golfer from the group: start over at "Ask to join".
-    if (g.access === false && g.self === false && S.settings && !isOrganizer()) { location.reload(); return; }
+    // An admin removed this golfer from the group: start over at "Ask to join".
+    if (g.access === false && g.self === false && S.settings && !isAdmin()) { location.reload(); return; }
     render(); return;
   }
   if (g.access === undefined || g.self === undefined || (S.settings === undefined && !g.settingsDenied)) { render(); return; }
   if (S.settings === null) { render(true); return; } // brand-new group: set it up first, then load data
-  if (!(g.access || g.self || isOrganizer())) { if (inviteCode()) claimLinkInvite(); else if (S.myInvite) claimInvite(); render(true); return; }
+  if (!(g.access || g.self || isAdmin())) { if (inviteCode()) claimLinkInvite(); else if (S.myInvite) claimInvite(); render(true); return; }
   g.started = true;
   localStorage.removeItem('inviteCode'); // already in the group, so a leftover invite link isn't needed
   if (S.screen === 'pending') S.screen = 'rounds';
@@ -145,7 +145,7 @@ function startData() {
   unsubs.push(onSnapshot(query(collection(db, 'feedback'), orderBy('at', 'desc')), (snap) => {
     S.feedback = snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: 'estimate' }) })); render();
   }, () => { S.feedback = []; }));
-  // Only organizers can read join requests and invites; for everyone else these listeners are refused and ignored.
+  // Only admins can read join requests and invites; for everyone else these listeners are refused and ignored.
   unsubs.push(onSnapshot(query(collection(db, 'requests'), orderBy('createdAt')), (snap) => {
     S.requests = snap.docs.map((d) => ({ uid: d.id, ...d.data() })); render();
   }, () => { S.requests = []; }));

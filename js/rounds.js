@@ -4,8 +4,8 @@ import {
   where, writeBatch
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import {
-  avatar, courseName, db, digits, faces, firstOf, fmtDay, fmtDeadline, fmtHcp, fmtTime, h, isClosed, isGuest,
-  isIOS, isOrganizer, isStandalone, me, nameOf, parseDay, S, safely, sheet, SHOW_CALENDAR, shrinkPhoto,
+  avatar, canPost, courseName, db, digits, faces, firstOf, fmtDay, fmtDeadline, fmtHcp, fmtTime, h, isClosed, isGuest,
+  isAdmin, isIOS, isStandalone, me, nameOf, organizersOf, parseDay, roleOf, runsRound, S, safely, sheet, SHOW_CALENDAR, shrinkPhoto,
   svgIcon, TEE_COLOR, teeOf, toast, todayStr
 } from './core.js';
 import { roundState } from './data.js';
@@ -79,7 +79,7 @@ export function screenRounds() {
   const newsBox = news.length ? h('div', { class: 'news', role: 'status' },
     h('div', { class: 'grow' }, news.map((n) => h('div', null, n.text))),
     h('button', { class: 'smallbtn', onClick: () => { markSeen(); render(true); } }, 'Got it')) : null;
-  const waiting = isOrganizer() && S.requests.length ? h('div', { class: 'news', style: 'background:var(--warn-bg)' },
+  const waiting = isAdmin() && S.requests.length ? h('div', { class: 'news', style: 'background:var(--warn-bg)' },
     h('div', { class: 'grow' }, S.requests.length === 1 ? (S.requests[0].name || 'Someone') + ' is asking to join.' : S.requests.length + ' people are asking to join.'),
     h('button', { class: 'smallbtn', onClick: () => go('organizers', { section: 'requests' }) }, 'Review')) : null;
   const chev = () => svgIcon('M9 6l6 6-6 6', 'chev');
@@ -163,7 +163,7 @@ export function screenRounds() {
       dateCol(last.date, true),
       h('div', { style: 'flex:1;min-width:0' }, h('div', { class: 'title' }, courseName(last.courseId)), h('div', { class: 'muted small', style: 'margin-top:2px' }, 'See who played and the scores')),
       chev()), pastRow) : null,
-    isOrganizer() && next ? h('button', { class: 'btn dashed', onClick: () => go('editRound', {}) }, '+ New round') : null,
+    canPost() && next ? h('button', { class: 'btn dashed', onClick: () => go('editRound', {}) }, '+ New round') : null,
     S.roundsLoaded ? jokeCard() : null), navBar('rounds')];
 }
 
@@ -175,7 +175,7 @@ function emptyNextCard() {
   const can = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
   const on = can && localStorage.getItem(pushKey()) === '1' && Notification.permission === 'granted';
   const bell = svgIcon('M6 8a6 6 0 0112 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 003.4 0');
-  if (isOrganizer()) body.push(h('div', { class: 'muted', style: 'margin-top:6px' }, 'Add the next round once you have tee times booked.'),
+  if (canPost()) body.push(h('div', { class: 'muted', style: 'margin-top:6px' }, 'Add the next round once you have tee times booked.'),
     h('button', { class: 'btn', onClick: () => go('editRound', {}) }, '+ Add a round'));
   else {
     body.push(h('div', { class: 'muted', style: 'margin-top:6px' }, 'When the organizer posts the next round, it shows up right here.'));
@@ -198,11 +198,10 @@ async function loadLastRound() {
   if (S.screen === 'rounds' || !S.screen) render();
 }
 
-// The organizer to contact about a round: whoever posted it if they have a phone, otherwise any organizer with one.
+// The organizer to contact about a round: one of its own if they have a phone, otherwise any admin with one.
 function organizerContact(r) {
-  const orgs = S.settings.organizers || [];
-  const withPhone = (u) => S.members[u]?.phone && orgs.includes(S.members[u].email) ? u : null;
-  const u = withPhone(r.createdBy) || Object.keys(S.members).find(withPhone);
+  const u = organizersOf(r).find((x) => S.members[x]?.phone && roleOf(x) !== 'member')
+    || Object.keys(S.members).find((x) => S.members[x].phone && roleOf(x) === 'admin');
   return u ? { name: firstOf(u), phone: digits(S.members[u].phone) } : null;
 }
 const isMaybe = (r, uid = S.user.uid) => (S.maybes[r.id] || []).includes(uid);
@@ -214,7 +213,7 @@ export function screenRound() {
   if (!r) return [header('Round', 'Not found', true), h('main', null, h('div', { class: 'card' }, 'This round was removed or is in the past.'))];
   const st = roundState(r);
   const closed = isClosed(r);
-  const org = isOrganizer();
+  const org = runsRound(r);
   const uid = S.user.uid;
   setTimeout(() => markSeen(r.id), 0);
 
@@ -253,7 +252,7 @@ export function screenRound() {
   } else if (closed) {
     status = h('div', { class: 'status open', role: 'status' }, h('div', { class: 'big' }, 'Sign-ups are closed'),
       h('div', { class: 'muted' }, 'They closed ' + fmtDeadline(r.deadline) + '.'),
-      org ? h('div', { class: 'muted small' }, 'As an organizer you can still put golfers in from Who\'s coming, or bring a guest.') : null,
+      org ? h('div', { class: 'muted small' }, 'You can still put golfers in from Who\'s coming, or bring a guest.') : null,
       org ? h('div', { class: 'btns' }, guestBtn) : null);
   } else if (isOut(r)) {
     status = h('div', { class: 'status open', role: 'status' },
@@ -401,6 +400,7 @@ function roundMenu(r, st) {
   sheet('Organizer menu', [
     { label: 'Edit round', run: () => go('editRound', { id: r.id }) },
     { label: 'Add a golfer to this round', run: () => addGolferSheet(r, st) },
+    { label: 'Who organizes this round', run: () => organizersSheet(r) },
     { label: 'Text everyone playing', run: () => textPlayers(r, st, '') },
     null,
     { label: 'Delete round', cls: 'danger', run: async () => {
@@ -413,6 +413,20 @@ function roundMenu(r, st) {
       }, 'Round deleted.');
     } },
   ]);
+}
+// Add a co-organizer, or hand the round over by adding someone and then taking yourself off. Only people
+// an admin made organizers (or admins) can be picked, and a round always keeps at least one.
+function organizersSheet(r) {
+  const now = organizersOf(r).filter((u) => roleOf(u) !== 'member');
+  const save = (list, msg) => safely(() => updateDoc(doc(db, 'rounds', r.id), { organizers: list }), msg);
+  const others = Object.keys(S.members).filter((u) => roleOf(u) !== 'member' && !now.includes(u)).sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
+  sheet('Who organizes this round', [
+    ...(now.length > 1 ? now.map((u) => ({ label: 'Remove ' + nameOf(u), cls: 'danger', run: () => {
+      if (u === S.user.uid && !isAdmin() && !confirm("Take yourself off? You won't be able to change this round anymore.")) return;
+      save(now.filter((x) => x !== u), nameOf(u) + ' no longer organizes this round.');
+    } })) : []),
+    ...others.map((u) => ({ label: 'Add ' + nameOf(u), run: () => save([...now, u], nameOf(u) + ' can now run this round too.') })),
+  ], h('div', null, (now.length ? now.map(nameOf).join(', ') : 'Nobody right now') + '. Admins can change any round.' + (others.length ? '' : ' To add someone else, an admin makes them an organizer on the Group tab first.')));
 }
 function addGolferSheet(r, st) {
   const others = Object.entries(S.members).filter(([u]) => !st.playing.includes(u) && !st.waiting.includes(u))

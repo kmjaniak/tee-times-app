@@ -115,7 +115,7 @@ export function screenSetup() {
   const name = h('input', { placeholder: 'The Saturday Group', value: '' });
   return [header('Welcome', 'Set up your group'), h('main', null,
     h('div', { class: 'card' },
-      h('div', null, "You're the first one here, so you'll be the group's organizer. You can add more organizers later."),
+      h('div', null, "You're the first one here, so you'll be the group's admin. You can add more admins, and organizers for rounds, later."),
       h('label', null, 'Group name', name),
       h('button', { class: 'btn', onClick: () => safely(async () => {
         await setDoc(doc(db, 'settings', 'app'), { groupName: name.value.trim() || 'Our golf group', organizers: [S.user.email.toLowerCase()] });

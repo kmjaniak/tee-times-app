@@ -3,8 +3,8 @@ import { sendEmailVerification, signOut } from 'https://www.gstatic.com/firebase
 import {
   deleteDoc, doc, serverTimestamp, setDoc, writeBatch
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
-import { auth, db, h, isIOS, isOrganizer, S, safely, toast } from './core.js';
-import { confirmOrganizerCard, recheckVerified } from './data.js';
+import { auth, db, h, isIOS, isAdmin, S, safely, toast } from './core.js';
+import { confirmAdminCard, recheckVerified } from './data.js';
 import { header, render, sendWithReturn } from './render.js';
 
 // ---------- Waiting to join ----------
@@ -16,32 +16,32 @@ export function screenPending() {
     return [header("You're invited", verified ? 'Setting things up…' : 'Check your email'), h('main', null,
       h('div', { class: 'card' },
         verified ? h('div', null, 'One moment while we open the group for you.')
-          : h('div', null, 'An organizer invited ' + (S.user.email || 'you') + '. We sent a link to that address. Tap it to confirm it\'s yours, then come back here.'),
+          : h('div', null, 'An admin invited ' + (S.user.email || 'you') + '. We sent a link to that address. Tap it to confirm it\'s yours, then come back here.'),
         verified ? null : h('button', { class: 'btn', onClick: () => recheckVerified() }, "I've tapped the link"),
         verified ? null : h('button', { class: 'linkbtn', onClick: () => safely(() => sendWithReturn((o) => sendEmailVerification(auth.currentUser, o)), 'Sent another link.') }, 'Send the link again')),
       h('button', { class: 'btn quiet', onClick: () => signOut(auth) }, 'Sign out'))];
   }
   if (S.myRequest) return [header('Almost there', 'Waiting for approval'), h('main', null,
     h('div', { class: 'card' },
-      h('div', null, 'Thanks, ' + (S.myRequest.name || 'golfer') + '! An organizer needs to approve you before you can see the group. This page opens up by itself once they do.'),
+      h('div', null, 'Thanks, ' + (S.myRequest.name || 'golfer') + '! An admin needs to approve you before you can see the group. This page opens up by itself once they do.'),
       h('div', { class: 'muted small' }, 'Signed in as ' + (S.user.email || ''))),
     h('button', { class: 'btn quiet', onClick: () => signOut(auth) }, 'Sign out'))];
   const name = h('input', { autocomplete: 'name', placeholder: 'First and last name' });
   return [header('Welcome', 'Ask to join the group'), h('main', null,
     h('div', { class: 'card' },
-      h('div', null, "To keep everyone's phone numbers private, an organizer approves each new golfer. Tell them who you are."),
+      h('div', null, "To keep everyone's phone numbers private, an admin approves each new golfer. Tell them who you are."),
       h('label', null, 'Your name', name),
       h('button', { class: 'btn', onClick: () => {
         const n = name.value.trim();
-        if (!n) { toast('Type your name so the organizer knows who you are.'); return; }
+        if (!n) { toast('Type your name so the admin knows who you are.'); return; }
         safely(async () => {
           await setDoc(doc(db, 'requests', S.user.uid), { name: n, email: (S.user.email || '').toLowerCase(), createdAt: serverTimestamp() });
           render(true);
-        }, 'Sent. An organizer will approve you soon.');
+        }, 'Sent. An admin will approve you soon.');
       } }, 'Ask to join'),
       h('div', { class: 'muted small' }, 'Signed in as ' + (S.user.email || ''))),
-    // An organizer on a password account that isn't confirmed yet lands here until they confirm their email.
-    S.user.emailVerified ? null : confirmOrganizerCard(true),
+    // An admin on a password account that isn't confirmed yet lands here until they confirm their email.
+    S.user.emailVerified ? null : confirmAdminCard(true),
     h('button', { class: 'btn quiet', onClick: () => signOut(auth) }, 'Sign out'))];
 }
 async function approveRequest(rq) {
@@ -58,7 +58,7 @@ async function declineRequest(rq) {
   await safely(async () => { await deleteDoc(doc(db, 'requests', rq.uid)); render(true); }, 'Request declined.');
 }
 export function requestsSection() {
-  if (!isOrganizer()) return null;
+  if (!isAdmin()) return null;
   if (!S.requests.length) return h('div', { class: 'card' }, h('div', { class: 'muted' }, "Nobody is waiting. When someone without an invite asks to join, they'll show up here."));
   return h('div', { class: 'list' }, S.requests.map((rq) => h('div', { class: 'row', style: 'flex-wrap:wrap' },
     h('div', { class: 'grow', style: 'min-width:60%' }, h('div', { style: 'font-weight:600' }, rq.name || 'Someone'), h('div', { class: 'muted small' }, rq.email || '')),
@@ -67,10 +67,10 @@ export function requestsSection() {
       h('button', { class: 'smallbtn red', onClick: () => declineRequest(rq) }, 'Decline')))));
 }
 
-// Organizers invite people ahead of time, by email or by cell number.
+// Admins invite people ahead of time, by email or by cell number.
 //  - Email: they get straight in after signing up with that email and confirming it.
 //  - Cell: the app makes a one-time invite link to text them; they sign up with any email.
-// Phone numbers here are only readable by organizers.
+// Phone numbers here are only readable by admins.
 export const appUrl = () => location.origin + location.pathname;
 export const groupName = () => S.settings.groupName || 'our golf group';
 function inviteText(email) {
@@ -130,7 +130,7 @@ function bulkInviteCard() {
     } }, 'Add these invites'));
 }
 export function invitesSection() {
-  if (!isOrganizer()) return null;
+  if (!isAdmin()) return null;
   const name = h('input', { autocomplete: 'off', placeholder: 'First and last name' });
   const contact = h('input', { autocomplete: 'off', placeholder: 'their@email.com or 555-123-4567' });
   const joined = (e) => Object.values(S.members).some((m) => (m.email || '') === e);

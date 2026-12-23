@@ -5,7 +5,7 @@ import {
 import { computeGroups, draftGroups, pairHistory, partnerPairsFor, repeatsIn } from '../logic.js';
 import {
   avatar, courseName, db, digits, fmtDay, fmtHcp, fmtTime, friendlyError, h, hcpOf, isGuest, isIOS,
-  isClosed, isOrganizer, nameOf, parseDay, partnersOf, S, safely, svgIcon, toast, todayStr
+  canPost, isAdmin, isClosed, nameOf, parseDay, partnersOf, runsRound, S, safely, svgIcon, toast, todayStr
 } from './core.js';
 import { back, go, header, render } from './render.js';
 import { roundState } from './data.js';
@@ -26,7 +26,7 @@ export function currentGroups(r, st) {
 // see approved foursomes, which are saved). It counts the last few past rounds' approved foursomes plus
 // any approved round earlier this week, with the most recent counting most.
 export function recentPairs(r) {
-  if (!isOrganizer()) return null;
+  if (!runsRound(r)) return null;
   if (S.pastPairings === undefined) { S.pastPairings = null; loadPastPairings(); }
   const earlier = S.rounds.filter((x) => x.date < r.date && x.pairings?.published).map((x) => ({ date: x.date, groups: x.pairings.groups }));
   return pairHistory((S.pastPairings || []).concat(earlier));
@@ -60,13 +60,13 @@ export function stepTrack(step) {
 // The foursomes on the round page (read-only), or on the organizers' Foursomes screen (edit: true),
 // where tapping names swaps them.
 export function pairingsSection(r, st, edit = false) {
-  const org = isOrganizer() && edit;
+  const org = edit && runsRound(r);
   if (!st.playing.length) return edit ? h('div', { class: 'muted' }, 'Foursomes fill in here as people sign up.') : null;
   const groups = currentGroups(r, st);
   const seen = org ? recentPairs(r) : null;
   const pins = org ? pinnedIn(r, st) : new Set();
   const out = edit ? [] : [h('h2', null, 'Foursomes', infoBtn('foursomes'),
-    isOrganizer() ? h('button', { class: 'linkbtn', style: 'margin-left:auto;font-size:0.95rem', onClick: () => go('foursomes', { id: r.id }) }, 'Edit') : null)];
+    runsRound(r) ? h('button', { class: 'linkbtn', style: 'margin-left:auto;font-size:0.95rem', onClick: () => go('foursomes', { id: r.id }) }, 'Edit') : null)];
   // Your own group comes first and is outlined; the rest follow in tee-time order.
   const order = groups.map((g, gi) => gi);
   const mineAt = groups.findIndex((g) => g.players.includes(S.user.uid));
@@ -102,7 +102,7 @@ export function pairingsSection(r, st, edit = false) {
 // approve, then share. The round page links here from its Organizer card and the Foursomes Edit link.
 export function screenFoursomes() {
   const r = S.rounds.find((x) => x.id === S.params.id);
-  if (!r || !isOrganizer()) return [header('Foursomes', 'Not found', true), h('main', null, h('div', { class: 'card' }, 'This round was removed or is in the past.'))];
+  if (!r || !runsRound(r)) return [header('Foursomes', 'Not found', true), h('main', null, h('div', { class: 'card' }, 'This round was removed or is in the past.'))];
   const st = roundState(r), closed = isClosed(r), set = foursomesSet(r);
   const intro = set
     ? h('div', { class: 'card' }, h('div', { class: 'title' }, 'Approved'),
@@ -208,7 +208,7 @@ export function unapproveFoursomes(r) {
 }
 // Remember that the organizer sent the foursomes to the group, so the steps can show it's done.
 function markShared(r) {
-  if (isOrganizer() && foursomesSet(r)) updateDoc(doc(db, 'rounds', r.id), { 'pairings.sharedAt': serverTimestamp() }).catch((e) => console.error(e));
+  if (runsRound(r) && foursomesSet(r)) updateDoc(doc(db, 'rounds', r.id), { 'pairings.sharedAt': serverTimestamp() }).catch((e) => console.error(e));
 }
 // A group text to everyone playing. With no text given it fills in the foursomes; '' opens a blank message.
 export function textPlayers(r, st, text) {
@@ -225,9 +225,10 @@ export function textPlayers(r, st, text) {
 
 export function screenEditRound() {
   const r = S.params.id ? S.rounds.find((x) => x.id === S.params.id) : null;
+  if (r ? !runsRound(r) : !canPost()) return [header('Round', 'Not allowed', true), h('main', null, h('div', { class: 'card' }, r ? 'Only the organizer of this round or an admin can change it.' : 'Only organizers can post rounds. An admin can make you one.'))];
   const courses = Object.values(S.courses).filter((c) => !c.hidden || c.id === r?.courseId).sort((a, b) => a.name.localeCompare(b.name));
   const date = h('input', { type: 'date', value: r?.date || '' });
-  const course = h('select', null, h('option', { value: '' }, courses.length ? 'Choose a course' : 'Add a course on the Courses tab first'),
+  const course = h('select', null, h('option', { value: '' }, courses.length ? 'Choose a course' : isAdmin() ? 'Add a course on the Courses tab first' : 'Ask an admin to add a course first'),
     courses.map((c) => h('option', { value: c.id, selected: r?.courseId === c.id ? true : null }, c.name)));
   const timesBox = h('div', { style: 'display:flex;flex-direction:column;gap:8px' });
   const addTime = (v) => {
@@ -254,7 +255,7 @@ export function screenEditRound() {
     const data = { date: date.value, courseId: course.value, teeTimes, deadline: Timestamp.fromDate(new Date(deadline.value)), notes: notes.value.trim() };
     await safely(async () => {
       if (r) await updateDoc(doc(db, 'rounds', r.id), data);
-      else { const ref = await addDoc(collection(db, 'rounds'), { ...data, createdBy: S.user.uid, createdAt: serverTimestamp() }); S.history = [{ screen: 'rounds', params: {} }]; S.screen = 'round'; S.params = { id: ref.id }; render(true); return; }
+      else { const ref = await addDoc(collection(db, 'rounds'), { ...data, createdBy: S.user.uid, organizers: [S.user.uid], createdAt: serverTimestamp() }); S.history = [{ screen: 'rounds', params: {} }]; S.screen = 'round'; S.params = { id: ref.id }; render(true); return; }
       back();
     }, r ? 'Round updated.' : 'Round posted. Everyone can sign up now.');
   };

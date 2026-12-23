@@ -4,8 +4,8 @@ import {
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import { splitSignups } from '../logic.js';
 import {
-  avatar, courseName, db, firstOf, fmtDay, fmtTime, friendlyError, h, hcpRaw, isGuest, isOrganizer,
-  nameOf, nowIs, S, safely, toast, todayStr
+  avatar, courseName, db, firstOf, fmtDay, fmtTime, friendlyError, h, hcpRaw, isAdmin, isGuest,
+  nameOf, nowIs, runsRound, S, safely, toast, todayStr
 } from './core.js';
 import { roundState } from './data.js';
 import { back, go, header, render } from './render.js';
@@ -43,7 +43,7 @@ export function screenScores() {
   const { r, playing, st } = info;
   watchCards(r.id); // so a total can't disagree with the hole-by-hole card
   if (!S.scores[r.id] || !S.cards[r.id]) { if (!S.scores[r.id]) loadScores(r.id).then(() => { if (S.screen === 'scores') render(true); }, (e) => { console.error(e); toast(friendlyError(e)); }); return [header('Scores', courseName(r.courseId), true), h('main', null, h('div', { class: 'center' }, 'Loading…'))]; }
-  const org = isOrganizer(), uid = S.user.uid, have = scoresOf(r.id);
+  const org = runsRound(r), uid = S.user.uid, have = scoresOf(r.id);
   const order = currentGroups(r, st).flatMap((g) => g.players);
   const people = order.filter((u) => org || u === uid);
   const inputs = {};
@@ -119,10 +119,10 @@ async function fetchStandings() {
     fillHistory(rounds);
   } catch (e) { console.error(e); S.standings = { loading: false, rounds: [], error: true }; }
 }
-// Fills in what older rounds are missing, once, from an organizer's phone, so later changes leave them alone: the
+// Fills in what older rounds are missing, once, from an admin's phone, so later changes leave them alone: the
 // tees and handicap each golfer has now, and which login a hand-added golfer from back then has today.
 async function fillHistory(rounds) {
-  if (!isOrganizer()) return;
+  if (!isAdmin()) return;
   const todo = [];
   for (const { r, scores } of rounds) for (const [k, x] of Object.entries(scores)) {
     const u = nowIs(k), hv = parseFloat(S.members[u]?.handicap);
@@ -217,9 +217,8 @@ async function loadPast(count = 20) {
 // Someone added after the foursomes were approved gets a group worked out from today's handicaps. Once the round is
 // over, an organizer's phone saves where they ended up, so it stays put.
 async function fixGroups(rounds) {
-  if (!isOrganizer()) return;
   for (const { r, signups } of rounds) {
-    if (!foursomesSet(r)) continue;
+    if (!foursomesSet(r) || !runsRound(r)) continue;
     const { playing } = splitSignups(signups, (r.teeTimes || []).length * 4), saved = new Set(r.pairings.groups.flatMap((g) => g.players));
     if (playing.every((u) => saved.has(u))) continue;
     const groups = currentGroups(r, { playing });
@@ -243,10 +242,10 @@ export function screenHistory() {
       groups.length ? groups.map((g) => h('div', { class: 'muted' }, h('b', { style: 'color:var(--ink)' }, fmtTime(g.time) + ': '), g.players.map(nameOf).join(', ')))
         : h('div', { class: 'muted' }, playing.length ? playing.map(nameOf).join(', ') : 'Nobody signed up.'),
       scoresSummary(r.id) ? h('div', null, h('b', null, 'Scores: '), scoresSummary(r.id)) : null,
-      (st.inRound || isOrganizer()) && playing.length ? h('button', { class: 'smallbtn', style: 'align-self:flex-start', onClick: () => go('scores', { id: r.id }) },
-        isOrganizer() ? 'Enter 18-hole totals' : (scoresOf(r.id)[S.user.uid] ? 'Change my score' : 'Enter my score')) : null,
+      (st.inRound || runsRound(r)) && playing.length ? h('button', { class: 'smallbtn', style: 'align-self:flex-start', onClick: () => go('scores', { id: r.id }) },
+        runsRound(r) ? 'Enter 18-hole totals' : (scoresOf(r.id)[S.user.uid] ? 'Change my score' : 'Enter my score')) : null,
       playing.length ? h('div', { class: 'btns' },
-        st.inRound || isOrganizer() ? h('button', { class: 'smallbtn', onClick: () => go('card', { id: r.id }) }, 'Hole by hole') : null,
+        st.inRound || runsRound(r) ? h('button', { class: 'smallbtn', onClick: () => go('card', { id: r.id }) }, 'Hole by hole') : null,
         h('button', { class: 'smallbtn', onClick: () => go('live', { id: r.id }) }, 'Leaderboard')) : null);
   });
   return [header('History', 'Past rounds', true), h('main', null,

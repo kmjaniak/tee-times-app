@@ -1,6 +1,6 @@
 // Hole maps from OpenStreetMap, private hole notes and hole-by-hole scores.
 import { doc, getDoc, serverTimestamp, setDoc } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
-import { db, fmtDay, friendlyError, h, isFormScreen, isOrganizer, S, safely, toast } from './core.js';
+import { db, fmtDay, friendlyError, h, isFormScreen, isAdmin, S, safely, toast } from './core.js';
 import { go, header, render } from './render.js';
 import { coursePosition } from './weather.js';
 import { canScore, roundForScores } from './scores.js';
@@ -10,7 +10,7 @@ import { holesOf, setHole, watchCards } from './live.js';
 // ---------- Hole maps ----------
 // Hole-by-hole maps come from OpenStreetMap, where volunteers map golf courses: each hole's line from tee
 // to green (with its number and par), and the tees, greens, bunkers, fairways and water around it.
-// An organizer's phone looks the course up and saves what it finds in courseMaps/{courseId} as one JSON
+// An admin's phone looks the course up and saves what it finds in courseMaps/{courseId} as one JSON
 // text: { v, holes: [{ n, par, hcp, p: [[lat, lng], ...] }], f: [{ t, p }] }. Everyone else just reads it.
 // Nothing about a course is built in: a course nobody has mapped simply has no hole maps.
 // Two public map servers: if the first is busy, try the other.
@@ -75,9 +75,9 @@ async function fetchHoleMap(c) {
   };
   return { outline, data: out };
 }
-// Organizers: look the course up and save its hole maps. quiet = after saving a course, say nothing if none are found.
+// Admins: look the course up and save its hole maps. quiet = after saving a course, say nothing if none are found.
 export async function findHoleMaps(c, quiet) {
-  if (!isOrganizer() || S.mapBusy[c.id]) return;
+  if (!isAdmin() || S.mapBusy[c.id]) return;
   S.mapBusy[c.id] = true;
   try {
     const got = await fetchHoleMap(c);

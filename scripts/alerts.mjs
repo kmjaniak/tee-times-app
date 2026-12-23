@@ -50,12 +50,18 @@ const devices = {}; // uid -> [{ id, sub }]
   const x = d.data();
   if (x.uid && members[x.uid] && x.sub?.endpoint) (devices[x.uid] ||= []).push({ id: d.id, sub: x.sub });
 });
-const orgUids = Object.keys(members).filter((u) => members[u].email && (settings.organizers || []).includes(members[u].email));
+// Admins are listed by email (settings.organizers), organizers by uid (see js/core.js).
+const adminUids = Object.keys(members).filter((u) => members[u].email && (settings.organizers || []).includes(members[u].email));
+// Who runs a round: its own organizers, or every admin if none of those still has a role.
+const runners = (r) => {
+  const own = (r.organizers || [r.createdBy]).filter((u) => adminUids.includes(u) || (members[u] && (settings.roundOrganizers || []).includes(u)));
+  return own.length ? own : adminUids;
+};
 const metaRef = db.doc('alertState/_meta');
 const firstRun = !(await metaRef.get()).exists;
 
 const outbox = []; // { uid, title, body, roundId }
-// type is one of waitlist, foursomes, newRound, reminder, nudge (organizers); golfers can turn each one off in their profile.
+// type is one of waitlist, foursomes, newRound, reminder, nudge (whoever runs the round); golfers can turn each one off in their profile.
 const send = (type, uid, body, roundId) => { if (devices[uid] && members[uid]?.alerts?.[type] !== false) outbox.push({ uid, body, roundId }); };
 
 const rounds = await db.collection('rounds').where('date', '>=', today).get();
@@ -95,9 +101,9 @@ for (const rd of rounds.docs) {
       for (const u of playing) { send('foursomes', u, 'Foursomes for ' + where + ': you tee off at ' + withWho(u) + '.', r.id); told.add(u); }
       next.pairingsAt = pairingsAt;
     }
-    // Organizers: the waitlist just reached 3, so maybe book another tee time.
+    // Whoever runs the round: the waitlist just reached 3, so maybe book another tee time.
     if (waiting.length >= 3 && (prev.waiting || []).length < 3) {
-      for (const u of orgUids) send('nudge', u, waiting.length + ' people are on the waitlist for ' + where + '. Book another tee time? Add it with ••• › Edit round.', r.id);
+      for (const u of runners(r)) send('nudge', u, waiting.length + ' people are on the waitlist for ' + where + '. Book another tee time? Add it with ••• › Edit round.', r.id);
     }
     const stillEditing = !published || pairingsAt !== next.pairingsAt; // the foursomes alert will cover tee time changes
     for (const u of playing) {
@@ -140,7 +146,7 @@ if (GH_TOKEN && GH_REPO && !DRY) {
       headers: { Authorization: 'Bearer ' + GH_TOKEN, Accept: 'application/vnd.github+json', 'Content-Type': 'application/json' },
       body: JSON.stringify({
         title: word + ': ' + (first.length > 70 ? first.slice(0, 67) + '…' : first),
-        body: block + '\n\n' + (device ? 'Device: ' + device + '\n\n' : '') + '_Sent from the feedback form in the app. The sender\'s name is kept private; organizers can see it in Organizer tools > Feedback._',
+        body: block + '\n\n' + (device ? 'Device: ' + device + '\n\n' : '') + '_Sent from the feedback form in the app. The sender\'s name is kept private; admins can see it on the Group tab under Feedback._',
         labels: [label],
       }),
     });

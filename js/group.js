@@ -1,9 +1,9 @@
 // The Group tab: roster and golfer actions.
 import {
-  doc, serverTimestamp, setDoc, writeBatch
+  arrayRemove, doc, serverTimestamp, setDoc, writeBatch
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import {
-  avatar, courseName, db, fmtDay, h, isOrganizer, isRoster, S, safely, sheet, svgIcon, TEES, toast
+  avatar, courseName, db, fmtDay, h, isAdmin, isRoster, roleOf, S, safely, sheet, svgIcon, TEES, toast
 } from './core.js';
 import { roundState } from './data.js';
 import { back, go, header, navBar, render } from './render.js';
@@ -11,15 +11,15 @@ import { newCode } from './invites.js';
 import { join, leave } from './rounds.js';
 import { groupMenu, mergeRoster, rosterTwin } from './organizer.js';
 
-// What organizers can do with golfers here.
-//  - "Add a golfer" puts someone on the roster without them needing the app. Organizers can then
+// What admins can do with golfers here.
+//  - "Add a golfer" puts someone on the roster without them needing the app. Admins can then
 //    add them to rounds and they're included in pairings like anyone else.
-//  - Invite turns a hand-added golfer into an invite (by email or cell) when the organizer is ready.
+//  - Invite turns a hand-added golfer into an invite (by email or cell) when the admin is ready.
 //  - Merge: once that person joins with their own login, move their upcoming rounds over and drop the hand-added entry.
 //  - Remove: they lose access, their profile and upcoming sign-ups go, and any invite for them is
 //    deleted so they can't get straight back in. Their login stays, but only shows "Ask to join".
 // ---------- Group ----------
-// Everyone in the group. Organizers also see who is on the app and when they last opened it, and can add
+// Everyone in the group. Admins also see who is on the app and when they last opened it, and can add
 // people (without inviting them), invite them, sign them in or out of rounds, edit and remove them.
 const agoText = (ms) => {
   const m = Math.round((Date.now() - ms) / 60000);
@@ -48,22 +48,22 @@ function memberSheet(uid, m) {
     { label: 'Sign up for rounds', run: () => roundsSheet(uid, m) },
     roster && twin ? { label: 'Merge with their new login', run: () => { if (confirm('Move ' + (m.name || 'this golfer') + "'s upcoming rounds to their new login and remove the hand-added entry?")) mergeRoster(uid, twin); } } : null,
     roster && !twin && !isInvited(m) ? { label: 'Invite to the app', run: () => inviteGolfer(uid, m) } : null,
+    roster ? null : { label: 'Change role (' + roleOf(uid) + ')', run: () => go('organizers', { section: 'roles' }) },
     { label: 'Edit', run: () => go('editGolfer', { id: uid }) },
     uid !== S.user.uid ? { label: 'Remove from the group', cls: 'danger', run: () => removeGolfer(uid, m) } : null,
   ].filter(Boolean));
 }
 export function screenGroup() {
-  const org = isOrganizer();
-  const orgs = S.settings.organizers || [];
+  const org = isAdmin();
   const list = Object.entries(S.members).sort((a, b) => (a[1].name || '').localeCompare(b[1].name || ''));
   const counts = org ? { on: list.filter(([u]) => !isRoster(u)).length, off: list.filter(([u]) => isRoster(u)).length } : null;
   const rows = list.map(([uid, m]) => {
     const st = org ? memberStatus(uid, m) : null;
-    const isOrg = !isRoster(uid) && m.email && orgs.includes(m.email);
+    const role = roleOf(uid);
     const facts = [m.handicap != null && m.handicap !== '' ? 'Hcp ' + m.handicap : null, m.tee ? m.tee + ' tees' : null].filter(Boolean).join(' · ');
     const inner = [avatar(uid, 'sm'),
       h('div', { class: 'grow' },
-        h('div', { style: 'font-weight:600' }, m.name || 'Golfer', uid === S.user.uid ? h('span', { class: 'muted small' }, ' (you)') : null, isOrg ? h('span', { class: 'orgtag' }, 'Organizer') : null),
+        h('div', { style: 'font-weight:600' }, m.name || 'Golfer', uid === S.user.uid ? h('span', { class: 'muted small' }, ' (you)') : null, role !== 'member' ? h('span', { class: 'orgtag' }, role === 'admin' ? 'Admin' : 'Organizer') : null),
         facts ? h('div', { class: 'muted small' }, facts) : null,
         st ? h('div', { class: 'mstat ' + st.tone }, st.text) : null),
       org ? svgIcon('M9 6l6 6-6 6') : null];
@@ -93,7 +93,7 @@ function removeGolfer(uid, m) {
     safely(async () => {
       const b = writeBatch(db);
       b.delete(doc(db, 'members', uid));
-      b.update(doc(db, 'settings', 'app'), { ['former.' + uid]: { name: m.name || 'Golfer' } }); // past rounds keep their name
+      b.update(doc(db, 'settings', 'app'), { ['former.' + uid]: { name: m.name || 'Golfer' }, roundOrganizers: arrayRemove(uid), ...(roleOf(uid) === 'admin' ? { organizers: arrayRemove(m.email) } : {}) }); // past rounds keep their name
       b.delete(doc(db, 'access', uid));
       if (m.email) b.delete(doc(db, 'invites', m.email));
       S.linkInvites.filter((iv) => iv.usedBy === uid).forEach((iv) => b.delete(doc(db, 'linkInvites', iv.code)));
@@ -117,7 +117,7 @@ function inviteGolfer(uid, m) {
     } else toast('Add their email or cell number first (tap Edit).');
 }
 
-// Add or edit a golfer by hand. They don't need the app; organizers sign them up for rounds.
+// Add or edit a golfer by hand. They don't need the app; admins and organizers sign them up for rounds.
 export function screenEditGolfer() {
   const id = S.params.id;
   const m = (id && S.members[id]) || {};

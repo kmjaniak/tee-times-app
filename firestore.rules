@@ -2,19 +2,21 @@ rules_version = '2';
 
 // STEP 2 of the setup guide: copy ALL of this into Firestore > Rules, then press Publish.
 // Who can do what:
-//  - New accounts see nothing until an organizer approves them (no names, phone numbers or rounds).
-//    They can only send a join request with their name and email, which only organizers can read.
+//  - New accounts see nothing until an admin approves them (no names, phone numbers or rounds).
+//    They can only send a join request with their name and email, which only admins can read.
 //  - Approved golfers can see rounds, courses, members and sign-ups. Golfers who already had a
 //    profile before invites existed count as approved.
-//  - Organizers can invite emails ahead of time; someone who signs up with an invited email
+//  - Admins can invite emails ahead of time; someone who signs up with an invited email
 //    and confirms it (email_verified) approves themselves. Or they can add a cell number and text a
-//    one-time invite link; whoever opens it first approves themselves (the number stays organizer-only).
+//    one-time invite link; whoever opens it first approves themselves (the number stays admin-only).
 //  - Each golfer edits only their own profile and their own sign-up (until the deadline),
 //    and can add or remove guests they bring (until the deadline).
-//  - Organizers (listed in the app's Organizer tools) manage rounds, courses, pairings and anyone's sign-up.
+//  - Admins (settings.organizers, by email) manage golfers, courses, settings, roles and every round.
+//  - Organizers (settings.roundOrganizers, by uid) can post rounds, and manage only the rounds that list them:
+//    details, foursomes, anyone's sign-up and scores.
 //  - The alerts job's own records (alertState, serverOnly) have no rules here, so no app user can read them.
-//  - Organizer powers need a confirmed email. Otherwise someone could create a password account
-//    with the email of an organizer who hasn't signed up yet, and get their powers.
+//  - Admin powers need a confirmed email. Otherwise someone could create a password account
+//    with the email of an admin who hasn't signed up yet, and get their powers.
 //  - Every write is limited to the fields the app actually uses, with length limits, so nobody can
 //    stuff extra data in, claim someone else's email, or push the alerts job into spamming GitHub.
 
@@ -29,12 +31,19 @@ service cloud.firestore {
       return /databases/$(database)/documents/settings/app;
     }
 
-    function isOrganizer() {
+    function isAdmin() {
       return signedIn()
         && request.auth.token.email != null
         && request.auth.token.email_verified == true
         && exists(settingsPath())
         && request.auth.token.email.lower() in get(settingsPath()).data.organizers;
+    }
+
+    // Picked by an admin on the Roles page (by uid). Losing the role, or leaving the group, ends it on every round.
+    function hasOrganizerRole() {
+      return signedIn()
+        && request.auth.uid in get(settingsPath()).data.get('roundOrganizers', [])
+        && isApproved();
     }
 
     // An optional text field is missing, empty (null), or a string of at most max characters.
@@ -51,19 +60,22 @@ service cloud.firestore {
       return signedIn() && (
         exists(/databases/$(database)/documents/access/$(request.auth.uid))
         || exists(/databases/$(database)/documents/members/$(request.auth.uid))
-        || isOrganizer());
+        || isAdmin());
     }
 
-    // Group settings: name and organizer emails.
-    // The very first person to set up the group becomes its first organizer.
+    // Group settings: name, and who has which role. Admins' emails are in 'organizers' (its name from before
+    // there were roles) and organizers' uids in 'roundOrganizers'.
+    // The very first person to set up the group becomes its first admin.
     match /settings/app {
       // Readable before it exists, so the very first person can set the group up.
       allow read: if isApproved() || (signedIn() && !exists(settingsPath()));
       allow create: if signedIn()
         && !exists(settingsPath())
         && request.resource.data.organizers == [request.auth.token.email.lower()];
-      allow update: if isOrganizer()
+      allow update: if isAdmin()
         && request.resource.data.organizers.size() > 0
+        && (!('roundOrganizers' in request.resource.data)
+            || (request.resource.data.roundOrganizers is list && request.resource.data.roundOrganizers.size() <= 200))
         // The group picture is a small JPEG made in the app, like profile photos.
         && (!('logo' in request.resource.data)
             || (request.resource.data.logo is string && request.resource.data.logo.size() < 60000
@@ -75,17 +87,17 @@ service cloud.firestore {
 
     match /members/{uid} {
       allow read: if isApproved() || (signedIn() && request.auth.uid == uid);
-      // A new golfer can make their profile only after an organizer approves them.
-      allow create: if ((isOrganizer() && request.auth.uid != uid)
+      // A new golfer can make their profile only after an admin approves them.
+      allow create: if ((isAdmin() && request.auth.uid != uid)
         || (signedIn() && request.auth.uid == uid && ownProfileOk()
-            && (isOrganizer() || exists(/databases/$(database)/documents/access/$(uid))))) && photoOk();
+            && (isAdmin() || exists(/databases/$(database)/documents/access/$(uid))))) && photoOk();
       allow update: if signedIn()
-        && ((request.auth.uid == uid && ownProfileOk()) || (isOrganizer() && request.auth.uid != uid))
+        && ((request.auth.uid == uid && ownProfileOk()) || (isAdmin() && request.auth.uid != uid))
         && photoOk();
-      allow delete: if isOrganizer();
+      allow delete: if isAdmin();
 
       // Your own profile: only the fields the profile screen saves, sensible lengths, and the email
-      // can only be your own confirmed email (the app matches people and organizers by it).
+      // can only be your own confirmed email (the app matches people and admins by it).
       function ownProfileOk() {
         let d = request.resource.data;
         return onlyChanges(['name', 'phone', 'handicap', 'tee', 'tees', 'partner', 'partners', 'photo', 'email', 'alerts', 'seen'])
@@ -111,10 +123,10 @@ service cloud.firestore {
       }
     }
 
-    // Approvals: written by organizers, or by an invited golfer once they've confirmed their email.
+    // Approvals: written by admins, or by an invited golfer once they've confirmed their email.
     match /access/{uid} {
-      allow read: if signedIn() && (request.auth.uid == uid || isOrganizer());
-      allow create: if isOrganizer()
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow create: if isAdmin()
         || (signedIn() && request.auth.uid == uid
             && request.auth.token.email_verified == true
             && exists(/databases/$(database)/documents/invites/$(request.auth.token.email.lower()))
@@ -125,22 +137,22 @@ service cloud.firestore {
             && request.resource.data.code is string
             && !('usedBy' in get(/databases/$(database)/documents/linkInvites/$(request.resource.data.code)).data)
             && getAfter(/databases/$(database)/documents/linkInvites/$(request.resource.data.code)).data.usedBy == uid);
-      allow update, delete: if isOrganizer();
+      allow update, delete: if isAdmin();
     }
 
-    // Invites: emails an organizer added ahead of time, keyed by lower-case email.
+    // Invites: emails an admin added ahead of time, keyed by lower-case email.
     match /invites/{email} {
-      allow read: if isOrganizer()
+      allow read: if isAdmin()
         || (signedIn() && request.auth.token.email != null && request.auth.token.email.lower() == email);
-      allow write: if isOrganizer();
+      allow write: if isAdmin();
     }
 
-    // Invite links: an organizer adds a name and cell number and texts the person a link with this
-    // secret id. Only organizers can read them (so phone numbers stay private). Whoever opens the
+    // Invite links: an admin adds a name and cell number and texts the person a link with this
+    // secret id. Only admins can read them (so phone numbers stay private). Whoever opens the
     // link can mark it used once, only for themselves, and only while approving their own account.
     match /linkInvites/{code} {
-      allow read, create, delete: if isOrganizer();
-      allow update: if isOrganizer()
+      allow read, create, delete: if isAdmin();
+      allow update: if isAdmin()
         || (signedIn()
             && !('usedBy' in resource.data)
             && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usedBy', 'usedAt'])
@@ -149,16 +161,16 @@ service cloud.firestore {
             && existsAfter(/databases/$(database)/documents/access/$(request.auth.uid)));
     }
 
-    // Join requests: a new account asks once with its name and email; only organizers can read them.
+    // Join requests: a new account asks once with its name and email; only admins can read them.
     match /requests/{uid} {
-      allow read: if signedIn() && (request.auth.uid == uid || isOrganizer());
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
       allow create: if signedIn() && request.auth.uid == uid
         && request.resource.data.keys().hasOnly(['name', 'email', 'createdAt'])
         && request.resource.data.name is string && request.resource.data.name.size() > 0
         && request.resource.data.name.size() <= 80
-        // The email organizers see is the account's real email, so nobody can pose as someone else.
+        // The email admins see is the account's real email, so nobody can pose as someone else.
         && request.resource.data.email == request.auth.token.email.lower();
-      allow delete: if isOrganizer() || (signedIn() && request.auth.uid == uid);
+      allow delete: if isAdmin() || (signedIn() && request.auth.uid == uid);
     }
 
     // Phone alerts: each phone that turns alerts on saves its push address here, under its owner's uid.
@@ -173,7 +185,7 @@ service cloud.firestore {
         && (resource == null || resource.data.uid == request.auth.uid);
     }
 
-    // Feedback: any approved golfer can send one; only organizers can read, mark done or delete.
+    // Feedback: any approved golfer can send one; only admins can read, mark done or delete.
     match /feedback/{id} {
       allow create: if isApproved()
         && request.resource.data.uid == request.auth.uid
@@ -183,24 +195,24 @@ service cloud.firestore {
         && request.resource.data.text.size() > 0 && request.resource.data.text.size() <= 2000
         && shortText(request.resource.data, 'name', 80) && shortText(request.resource.data, 'device', 100)
         && request.resource.data.at == request.time;
-      allow read, delete: if isOrganizer();
-      allow update: if isOrganizer() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['done']);
+      allow read, delete: if isAdmin();
+      allow update: if isAdmin() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['done']);
     }
 
     match /courses/{courseId} {
       allow read: if isApproved();
-      allow write: if isOrganizer();
+      allow write: if isAdmin();
     }
 
-    // Hole maps for a course, looked up in OpenStreetMap by an organizer's phone and saved as one JSON text.
+    // Hole maps for a course, looked up in OpenStreetMap by an admin's phone and saved as one JSON text.
     match /courseMaps/{courseId} {
       allow read: if isApproved();
-      allow create, update: if isOrganizer()
+      allow create, update: if isAdmin()
         && request.resource.data.keys().hasOnly(['data', 'osm', 'at'])
         && request.resource.data.data is string && request.resource.data.data.size() < 900000
         && request.resource.data.osm is string && request.resource.data.osm.size() <= 40
         && request.resource.data.at == request.time;
-      allow delete: if isOrganizer();
+      allow delete: if isAdmin();
     }
 
     // Each golfer's own hole notes and hole-by-hole scores at one course. Nobody else can read them.
@@ -218,7 +230,29 @@ service cloud.firestore {
 
     match /rounds/{roundId} {
       allow read: if isApproved();
-      allow write: if isOrganizer();
+      // Organizers post rounds as their own, and run the rounds they're listed on. Admins run them all.
+      allow create: if isAdmin()
+        || (hasOrganizerRole()
+            && request.resource.data.createdBy == request.auth.uid
+            && request.resource.data.organizers == [request.auth.uid]
+            && request.resource.data.keys().hasOnly(['date', 'courseId', 'teeTimes', 'deadline', 'notes', 'createdBy', 'organizers', 'createdAt'])
+            && shortText(request.resource.data, 'notes', 2000));
+      allow update: if isAdmin()
+        || (runs(resource.data)
+            && onlyChanges(['date', 'courseId', 'teeTimes', 'deadline', 'notes', 'pairings', 'organizers'])
+            && shortText(request.resource.data, 'notes', 2000)
+            && (!('organizers' in request.resource.data)
+                || (request.resource.data.organizers is list
+                    && request.resource.data.organizers.size() > 0 && request.resource.data.organizers.size() <= 10)));
+      allow delete: if isAdmin() || runs(resource.data);
+
+      // Rounds from before there were roles have no organizers list, so whoever posted them counts.
+      function runs(round) {
+        return hasOrganizerRole() && request.auth.uid in round.get('organizers', [round.get('createdBy', '')]);
+      }
+      function runsRound() {
+        return isAdmin() || runs(get(/databases/$(database)/documents/rounds/$(roundId)).data);
+      }
 
       function inRound(uid) {
         return exists(/databases/$(database)/documents/rounds/$(roundId)/signups/$(uid));
@@ -238,7 +272,7 @@ service cloud.firestore {
           return !(n in c) || (c[n] is int && c[n] >= 1 && c[n] <= 15);
         }
         allow read: if isApproved();
-        allow create, update: if (isOrganizer() || (isApproved() && inRound(request.auth.uid) && inRound(uid)))
+        allow create, update: if (runsRound() || (isApproved() && inRound(request.auth.uid) && inRound(uid)))
           && request.resource.data.keys().hasOnly(['holes', 'up', 'hcp', 'tee', 'by', 'at'])
           && teeOk()
           // Holes where the golfer picked up: { '8': true }.
@@ -251,7 +285,7 @@ service cloud.firestore {
           && (request.resource.data.hcp == null || request.resource.data.hcp is number)
           && request.resource.data.by == request.auth.uid
           && request.resource.data.at == request.time;
-        allow delete: if isOrganizer();
+        allow delete: if runsRound();
       }
 
       // A sign-up's id is the golfer's uid, or "guest_..." for a guest that a golfer brings.
@@ -271,7 +305,7 @@ service cloud.firestore {
         }
         // Sign-ups line up by createdAt (the waitlist order), and it must be the server's clock.
         allow create: if request.resource.data.createdAt == request.time
-          && (isOrganizer()
+          && (runsRound()
               || (isApproved() && request.auth.uid == uid && beforeDeadline()
                   && request.resource.data.keys().hasOnly(['createdAt']))
               || (isApproved() && isGuestId() && request.resource.data.host == request.auth.uid
@@ -281,8 +315,8 @@ service cloud.firestore {
         allow update: if isGuestId()
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'handicap', 'tee', 'phone'])
           && guestOk()
-          && (isOrganizer() || (isApproved() && resource.data.host == request.auth.uid));
-        allow delete: if isOrganizer()
+          && (runsRound() || (isApproved() && resource.data.host == request.auth.uid));
+        allow delete: if runsRound()
           || (signedIn() && request.auth.uid == uid && beforeDeadline())
           || (signedIn() && isGuestId() && resource.data.host == request.auth.uid && beforeDeadline());
       }
@@ -298,7 +332,7 @@ service cloud.firestore {
               + c['10'] + c['11'] + c['12'] + c['13'] + c['14'] + c['15'] + c['16'] + c['17'] + c['18'];
         }
         allow read: if isApproved();
-        allow create, update: if (isOrganizer() || (isApproved() && request.auth.uid == uid) || fromFullCard())
+        allow create, update: if (runsRound() || (isApproved() && request.auth.uid == uid) || fromFullCard())
           && request.resource.data.keys().hasOnly(['gross', 'hcp', 'tee', 'by', 'at'])
           && teeOk()
           && request.resource.data.gross is int
@@ -307,9 +341,9 @@ service cloud.firestore {
           && request.resource.data.by == request.auth.uid
           && request.resource.data.at == request.time;
         // Organizers can fill in the tees or handicap on an older score without changing who entered it.
-        allow update: if isOrganizer() && onlyChanges(['tee', 'hcp']) && teeOk()
+        allow update: if runsRound() && onlyChanges(['tee', 'hcp']) && teeOk()
           && (request.resource.data.hcp == null || request.resource.data.hcp is number);
-        allow delete: if isOrganizer() || (signedIn() && request.auth.uid == uid);
+        allow delete: if runsRound() || (signedIn() && request.auth.uid == uid);
       }
 
       // "Maybe" marks: a golfer says they might come. They hold no spot. Each golfer adds or removes
@@ -319,7 +353,7 @@ service cloud.firestore {
         allow create: if isApproved() && request.auth.uid == uid
           && request.resource.data.keys().hasOnly(['createdAt'])
           && request.resource.data.createdAt == request.time;
-        allow delete: if isOrganizer() || (signedIn() && request.auth.uid == uid);
+        allow delete: if runsRound() || (signedIn() && request.auth.uid == uid);
       }
       // "Can't make it" marks: a golfer says no, so organizers know not to wait on them. Same rules as maybes.
       match /outs/{uid} {
@@ -327,7 +361,7 @@ service cloud.firestore {
         allow create: if isApproved() && request.auth.uid == uid
           && request.resource.data.keys().hasOnly(['createdAt'])
           && request.resource.data.createdAt == request.time;
-        allow delete: if isOrganizer() || (signedIn() && request.auth.uid == uid);
+        allow delete: if runsRound() || (signedIn() && request.auth.uid == uid);
       }
     }
   }

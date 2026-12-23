@@ -4,7 +4,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import { bestBall, bestBallPct, leaderboard, pickUpMax, strokesByHole } from '../logic.js';
 import {
-  avatar, courseName, db, firstOf, fmtDay, fmtTime, friendlyError, h, hcpRaw, isGuest, isOrganizer, nameOf, S, toast, todayStr
+  avatar, courseName, db, firstOf, fmtDay, fmtTime, friendlyError, h, hcpRaw, isGuest, nameOf, runsRound, S, toast, todayStr
 } from './core.js';
 import { go, header, render } from './render.js';
 import { canScore, roundForScores } from './scores.js';
@@ -174,7 +174,7 @@ const toParText = (v) => (v === 0 ? 'E' : v > 0 ? '+' + v : '−' + -v);
 export function screenCard() {
   const info = roundForScores(S.params.id);
   if (!info) return [header('Scores', 'Not found', true), h('main', null, h('div', { class: 'card' }, 'This round was removed.'))];
-  const { r, st } = info, uid = S.user.uid, org = isOrganizer();
+  const { r, st } = info, uid = S.user.uid, org = runsRound(r);
   watchCards(r.id);
   if (!S.cards[r.id]) return [header(courseName(r.courseId), 'Scores', true), h('main', null, h('div', { class: 'center' }, 'Loading…'))];
   if (!canScore(r) || !(st.inRound || org)) return [header(courseName(r.courseId), 'Scores', true), h('main', null, h('div', { class: 'card' }, h('div', { class: 'muted' }, canScore(r) ? "You weren't in this round, so there's no score to enter." : 'You can enter scores on the day of the round.')))];
@@ -291,7 +291,7 @@ export function screenLive() {
   watchCards(r.id);
   const head = header(courseName(r.courseId) + ' · ' + fmtDay(r.date), 'Leaderboard', true);
   if (!S.cards[r.id]) return [head, h('main', null, h('div', { class: 'center' }, 'Loading…'))];
-  const enter = canScore(r) && (st.inRound || isOrganizer()) ? h('button', { class: 'btn', onClick: () => go('card', { id: r.id }) }, 'Enter scores') : null;
+  const enter = canScore(r) && (st.inRound || runsRound(r)) ? h('button', { class: 'btn', onClick: () => go('card', { id: r.id }) }, 'Enter scores') : null;
   const players = cardsIn(r, st.playing);
   if (!players.length) return [head, h('main', null,
     h('div', { class: 'card' }, h('div', { class: 'title' }, 'No scores yet'), h('div', { class: 'muted' }, 'Standings show up here as soon as someone enters a hole.')), enter)];
@@ -333,7 +333,7 @@ const nines = (holes, at) => { const sum = (from, to) => holes.filter((x) => x.n
 // A golfer's gross scores. A dot marks a hole where they get a stroke.
 function golferCard(r, p, holes, net, pct) {
   const c = S.courses[r.courseId], tee = playedTee(r, p.u);
-  const change = (p.u === S.user.uid || isOrganizer()) && c?.og?.tees?.some((t) => t.rating && t.slope) ? () => pickRoundTees(r, p.u, tee) : null;
+  const change = (p.u === S.user.uid || runsRound(r)) && c?.og?.tees?.some((t) => t.rating && t.slope) ? () => pickRoundTees(r, p.u, tee) : null;
   const by = net ? strokesByHole(p.strokes, holes) : null;
   return h('div', { class: 'lbcard' },
     p.total ? h('div', { class: 'muted small' }, 'Only the 18-hole total was entered: ' + p.total + '.') : null,
