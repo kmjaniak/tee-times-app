@@ -6,10 +6,10 @@ import { bestBall, bestBallFinal, bestBallPct, goodHole, leaderboard, pickUpMax,
 import {
   avatar, courseName, db, firstOf, fmtDay, fmtTime, friendlyError, h, hcpRaw, isGuest, nameOf, runsRound, S, toast, todayStr
 } from './core.js';
-import { go, header, render } from './render.js';
+import { followHole, go, header, render, switchTo } from './render.js';
 import { canScore, roundForScores } from './scores.js';
 import { canScoreFor, currentGroups, foursomesSet } from './pairings.js';
-import { hasMap, holeMapsButton, keepMyHoles } from './holes.js';
+import { hasMap, holeFacts, keepMyHoles } from './holes.js';
 import { myTeesRow, pickRoundTees, scorecardOf, strokesAt, strokesInfo, strokesText, teeStamp } from './courses.js';
 import { infoBtn } from './help.js';
 import { cheerHole, winnerCard } from './celebrate.js';
@@ -147,7 +147,7 @@ function hcpFor(r, uid) {
   return S.cards[r.id]?.[uid]?.hcp ?? S.scores[r.id]?.[uid]?.hcp ?? (isNaN(v) ? null : v);
 }
 // The tees a golfer played in a round, saved with their scores. Undefined until they have some.
-const playedTee = (r, uid) => S.cards[r.id]?.[uid]?.tee ?? S.scores[r.id]?.[uid]?.tee;
+export const playedTee = (r, uid) => S.cards[r.id]?.[uid]?.tee ?? S.scores[r.id]?.[uid]?.tee;
 // "Your tees" on the score screens: this round's once it has scores, otherwise the ones you play at the course.
 export function roundTeesRow(r) {
   const uid = S.user.uid, scored = S.cards[r.id]?.[uid] || S.scores[r.id]?.[uid];
@@ -188,20 +188,24 @@ export function screenCard() {
   // Opens at the first hole nobody in this group has a score on (someone who picked up has none).
   if (!holes.some((x) => x.n === S.params.n)) S.params = { ...S.params, n: (holes.find((x) => !people.some((u) => holesOf(r.id, u)[x.n])) || holes[holes.length - 1]).n };
   const i = holes.findIndex((x) => x.n === S.params.n), hole = holes[i];
-  const to = (n) => { S.params = { ...S.params, n }; render(true); };
+  const to = (n) => { S.params = { ...S.params, n }; followHole(n); render(true); };
   const done = (n) => people.length && people.every((u) => holesOf(r.id, u)[n]);
+  const part = (n) => !done(n) && people.some((u) => holesOf(r.id, u)[n]);
   const strip = h('div', { class: 'holestrip', role: 'tablist', 'aria-label': 'Holes' }, holes.map((x) =>
-    h('button', { class: (x.n === hole.n ? 'on' : '') + (done(x.n) ? ' done' : ''), role: 'tab', 'aria-selected': x.n === hole.n ? 'true' : 'false', 'aria-label': 'Hole ' + x.n + (done(x.n) ? ', scored' : ''), onClick: () => to(x.n) }, x.n)));
+    h('button', { class: (x.n === hole.n ? 'on' : '') + (done(x.n) ? ' done' : part(x.n) ? ' part' : ''), role: 'tab', 'aria-selected': x.n === hole.n ? 'true' : 'false', 'aria-label': 'Hole ' + x.n + (done(x.n) ? ', scored' : part(x.n) ? ', some scores missing' : ''), onClick: () => to(x.n) }, x.n)));
   setTimeout(() => { const on = strip.querySelector('.on'); if (on) strip.scrollLeft = on.offsetLeft - strip.offsetLeft - strip.clientWidth / 2 + on.offsetWidth / 2; }, 0);
   const bump = (u, d) => { const v = holesOf(r.id, u)[hole.n]; setHole(r.id, u, hole.n, v ? v + d : hole.par || 4); cheerHole(r.id, u, hole); render(true); };
   // Like on a paper scorecard, a dot by the name for each handicap stroke a golfer gets on this hole. Scores stay gross.
   const gets = Object.fromEntries(people.map((u) => [u, strokesByHole(strokesAt(S.courses[r.courseId], u, hcpFor(r, u), holes.length, 1, playedTee(r, u)), holes) || {}]));
   const dots = (u) => { const n = gets[u][hole.n] || 0; return n > 0 ? h('span', { class: 'strokedot', role: 'img', 'aria-label': ', gets ' + (n === 1 ? 'a stroke' : n + ' strokes') }, '•'.repeat(n)) : null; };
+  // "Tom W.", so every golfer fits on one line beside the buttons. The full name if two would look the same.
+  const short = (u) => { const w = nameOf(u).split(/\s+/).filter(Boolean); return w.length > 1 ? w[0] + ' ' + w[w.length - 1][0] + '.' : nameOf(u); };
+  const label = (u) => (people.some((x) => x !== u && short(x) === short(u)) ? nameOf(u) : short(u));
   const rows = people.map((u) => {
     const card = holesOf(r.id, u), v = card[hole.n], up = pickedUp(r.id, u)[hole.n];
     const [row] = leaderboard([{ u, holes: card }], holes, false);
     return h('div', { class: 'row' }, avatar(u),
-      h('div', { class: 'grow' }, h('div', { style: 'font-weight:' + (u === uid ? 700 : 600) }, nameOf(u), dots(u)),
+      h('div', { class: 'grow' }, h('div', { style: 'font-weight:' + (u === uid ? 700 : 600) }, h('span', { 'aria-label': nameOf(u) }, label(u)), dots(u)),
         h('div', { class: 'muted small' }, row ? (row.toPar != null ? toParText(row.toPar) + ' · ' : '') + row.gross + ' thru ' + row.thru : 'No scores yet'),
         h('div', { class: 'holeacts' },
           up ? h('span', { class: 'small', style: 'font-weight:600' }, 'Picked up')
@@ -209,26 +213,28 @@ export function screenCard() {
           v ? h('button', { class: 'linkbtn small', 'aria-label': 'Clear the score for ' + nameOf(u), onClick: () => { setHole(r.id, u, hole.n, 0); render(true); } }, 'Clear') : null)),
       h('div', { class: 'stepper' },
         h('button', { 'aria-label': (v === 1 ? 'Clear the score for ' : 'One less for ') + nameOf(u), onClick: () => bump(u, -1) }, '−'),
-        h('span', { 'aria-live': 'polite', 'aria-label': nameOf(u) + ': ' + (v ? v + ' strokes' : 'no score yet') }, v || '–'),
+        h('span', { class: v ? '' : 'empty', 'aria-live': 'polite', 'aria-label': nameOf(u) + ': ' + (v ? v + ' strokes' : 'no score yet') }, v || ''),
         h('button', { 'aria-label': 'One more for ' + nameOf(u), onClick: () => bump(u, 1) }, '+')));
   });
   const next = holes[i + 1];
   // On the last hole, point out anyone with a hole still blank, since that keeps their round out of Standings.
   const blanks = next ? [] : people.map((u) => { const card = holesOf(r.id, u); return Object.keys(card).length ? { u, ns: holes.slice(0, -1).filter((x) => !card[x.n]).map((x) => x.n) } : null; }).filter((x) => x?.ns.length);
-  return [header(courseName(r.courseId), 'Hole ' + hole.n + (hole.par ? ' · Par ' + hole.par : ''), true), h('main', null,
+  const started = people.some((u) => Object.keys(holesOf(r.id, u)).length);
+  const map = hasMap(r.courseId) && S.maps[r.courseId].holes.some((x) => x.n === hole.n) ? h('button', { class: 'iconbtn textbtn', 'aria-label': 'Map of hole ' + hole.n, onClick: () => switchTo('hole', { course: r.courseId, n: hole.n, round: r.id }) }, 'Map') : null;
+  return [header(holeFacts(S.courses[r.courseId], hole, playedTee(r, uid)) || courseName(r.courseId), 'Hole ' + hole.n + (hole.par ? ' · Par ' + hole.par : ''), true, map, 'holehead'), h('main', null,
     strip,
     groups.length > 1 ? h('div', { class: 'pills' }, groups.map((g, k) => h('button', { class: 'pill' + (k === gi ? ' on' : ''), 'aria-pressed': k === gi ? 'true' : 'false', onClick: () => { S.params = { id: r.id, g: k }; render(true); } }, fmtTime(g.time) + (k === own ? ' (yours)' : '')))) : null,
     h('div', { class: 'list' }, rows),
-    people.some((u) => Object.values(gets[u]).some((n) => n > 0)) ? h('div', { class: 'muted small' }, h('span', { class: 'strokedot', 'aria-hidden': 'true' }, '•'), ' gets a handicap stroke on this hole. Enter the actual score.', infoBtn('strokes')) : null,
+    people.some((u) => Object.values(gets[u]).some((n) => n > 0)) ? h('div', { class: 'muted small' }, h('span', { class: 'strokedot', 'aria-hidden': 'true' }, '•'), ' = handicap stroke on this hole', infoBtn('strokes')) : null,
     blanks.length ? h('div', { class: 'notice', role: 'status', style: 'display:flex;flex-direction:column;gap:10px' },
       h('div', null, 'A total is saved once every hole is filled in. Still blank: ' + blanks.map((x) => firstOf(x.u) + ' on ' + x.ns.join(', ')).join('; ') + '.'),
       h('button', { class: 'smallbtn', style: 'align-self:flex-start', onClick: () => to(blanks[0].ns[0]) }, 'Go to hole ' + blanks[0].ns[0])) : null,
     slow ? h('div', { class: 'notice', role: 'status' }, 'Weak signal. Your scores are safe on this phone and will send when it comes back.') : null,
     next ? h('button', { class: 'btn', onClick: () => to(next.n) }, 'Hole ' + next.n + ' ›') : null,
     h('button', { class: next ? 'btn ghost' : 'btn', onClick: () => go('live', { id: r.id }) }, 'See the leaderboard'),
-    h('div', { class: 'muted small' }, 'Tap + or − to start at ' + (hole.par ? 'par' : '4') + '. One person can keep score for the foursome. The whole group can see these scores. "Picked up" fills in a score for the hole.', infoBtn('pickup')),
     st.inRound ? roundTeesRow(r) : null,
-    holeMapsButton(r.courseId, st.inRound ? r.id : null, 'Hole maps', 'linkbtn'),
+    started ? h('div', { class: 'muted small' }, 'How scoring works', infoBtn('scores'))
+      : h('div', { class: 'muted small' }, 'Tap + or − to start at ' + (hole.par ? 'par' : '4') + ', and enter the actual score. One person can keep score for the foursome. The whole group can see these scores. "Picked up" fills in a score for the hole.', infoBtn('pickup')),
     h('button', { class: 'linkbtn', onClick: () => go('scores', { id: r.id }) }, 'Only have the 18-hole total? Enter that instead'))];
 }
 

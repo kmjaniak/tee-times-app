@@ -54,7 +54,8 @@ function startGps() {
 }
 export function stopGps() { if (S.gps.watch != null) navigator.geolocation.clearWatch(S.gps.watch); S.gps.watch = null; S.gps.on = false; S.gps.pos = null; }
 
-export function satMap(map, hole, key, courseId) {
+// card is the hole's length on the scorecard from your tees, { yards, tee }, or null.
+export function satMap(map, hole, key, courseId, card) {
   const Z = TILE_Z;
   const g = greenOf(map, hole);
   const tee = hole.p[0];
@@ -203,7 +204,7 @@ export function satMap(map, hole, key, courseId) {
   const gpsBtn = h('button', { class: 'satgps' + (S.gps.on ? ' on' : ''), onClick: () => { if (S.gps.on) { stopGps(); } else startGps(); gpsBtn.classList.toggle('on', S.gps.on); gpsBtn.lastChild.textContent = S.gps.on ? 'GPS on' : 'Use my location'; draw(); info.update(); } },
     h('span', { class: 'gdot' }), S.gps.on ? 'GPS on' : 'Use my location');
   box.append(gpsBtn, h('div', { class: 'satcredit' }, '© Mapbox © OpenStreetMap'));
-  // The card under the map: yards to the green from where you are (with GPS), or the hole's facts.
+  // The card above the map: yards to the green from where you are (with GPS), or from the tee.
   const info = h('div', { class: 'card satinfo' });
   const ekey = courseId + '|' + hole.n;
   info.update = () => {
@@ -217,12 +218,11 @@ export function satMap(map, hole, key, courseId) {
         chips);
     } else {
       const gy = greenYards(tee, g);
-      info.replaceChildren(h('div', { class: 'satfacts' },
-        h('div', null, h('b', null, holeLength(hole)), h('span', null, 'yards')),
-        hole.par ? h('div', null, h('b', null, hole.par), h('span', null, 'par')) : null,
-        gy.front != null ? h('div', null, h('b', null, Math.max(0, Math.round(gy.back - gy.front))), h('span', null, 'yds deep green')) : null),
+      info.replaceChildren(
+        h('div', { class: 'satbig' }, h('div', null, h('div', { class: 'muted small' }, card ? 'From the ' + card.tee + ' tees' : 'From the tee, measured on the map'), h('b', null, card ? card.yards : holeLength(hole)), h('span', null, ' yds')),
+          gy.front != null ? h('div', { class: 'fb' }, h('div', null, h('small', null, 'GREEN DEPTH'), h('b', null, Math.max(0, Math.round(gy.back - gy.front))))) : null),
         chips,
-        S.gps.on && S.gps.pos ? h('div', { class: 'muted small' }, "You're not on this hole, so yards are from the tee.") : null);
+        S.gps.on && S.gps.pos ? h('div', { class: 'muted small' }, "You're not on this hole, so yards are from the tee.") : ''); // replaceChildren would print null
     }
   };
   info.update();
