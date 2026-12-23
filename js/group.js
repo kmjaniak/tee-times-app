@@ -7,9 +7,9 @@ import {
 } from './core.js';
 import { roundState } from './data.js';
 import { back, go, header, navBar, render } from './render.js';
-import { newCode } from './invites.js';
+import { newCode, shareInvite } from './invites.js';
 import { join, leave } from './rounds.js';
-import { groupMenu, mergeRoster, rosterTwin } from './organizer.js';
+import { confirmAdmin, groupMenu, mergeRoster, ROLE_NAMES, roleChange, rosterTwin } from './organizer.js';
 
 // What admins can do with golfers here.
 //  - "Add a golfer" puts someone on the roster without them needing the app. Admins can then
@@ -48,7 +48,7 @@ function memberSheet(uid, m) {
     { label: 'Sign up for rounds', run: () => roundsSheet(uid, m) },
     roster && twin ? { label: 'Merge with their new login', run: () => { if (confirm('Move ' + (m.name || 'this golfer') + "'s upcoming rounds to their new login and remove the hand-added entry?")) mergeRoster(uid, twin); } } : null,
     roster && !twin && !isInvited(m) ? { label: 'Invite to the app', run: () => inviteGolfer(uid, m) } : null,
-    roster ? null : { label: 'Change role (' + roleOf(uid) + ')', run: () => go('organizers', { section: 'roles' }) },
+    twin ? null : { label: 'Change role (' + roleOf(uid) + ')', run: () => go('organizers', { section: 'roles' }) },
     { label: 'Edit', run: () => go('editGolfer', { id: uid }) },
     uid !== S.user.uid ? { label: 'Remove from the group', cls: 'danger', run: () => removeGolfer(uid, m) } : null,
   ].filter(Boolean));
@@ -92,8 +92,10 @@ function removeGolfer(uid, m) {
     if (!confirm('Remove ' + (m.name || 'this golfer') + ' from the group?' + (isRoster(uid) ? '' : " They won't be able to see anything until you invite or approve them again."))) return;
     safely(async () => {
       const b = writeBatch(db);
+      // A hand-added entry can share its email with a login that has joined, whose role stays.
+      const shared = Object.keys(S.members).some((u) => u !== uid && m.email && S.members[u].email === m.email);
       b.delete(doc(db, 'members', uid));
-      b.update(doc(db, 'settings', 'app'), { ['former.' + uid]: { name: m.name || 'Golfer' }, roundOrganizers: arrayRemove(uid), ...(roleOf(uid) === 'admin' ? { organizers: arrayRemove(m.email) } : {}) }); // past rounds keep their name
+      b.update(doc(db, 'settings', 'app'), { ['former.' + uid]: { name: m.name || 'Golfer' }, ...(shared ? { roundOrganizers: arrayRemove(uid) } : roleChange(uid, m, 'member', roleOf(uid))) }); // past rounds keep their name
       b.delete(doc(db, 'access', uid));
       if (m.email) b.delete(doc(db, 'invites', m.email));
       S.linkInvites.filter((iv) => iv.usedBy === uid).forEach((iv) => b.delete(doc(db, 'linkInvites', iv.code)));
@@ -127,28 +129,55 @@ export function screenEditGolfer() {
   const phone = h('input', { type: 'tel', autocomplete: 'off', placeholder: 'Optional', value: m.phone || '' });
   const email = h('input', { type: 'email', inputmode: 'email', autocomplete: 'off', placeholder: 'Optional', value: m.email || '' });
   const roster = !id || isRoster(id); // people on the app keep their own login email
+  const role = h('select', null, Object.entries(ROLE_NAMES).map(([k, label]) => h('option', { value: k }, label)));
+  const err = h('div', { class: 'err', role: 'alert' });
+  const fail = (msg, el) => { err.textContent = msg; el.focus(); };
+  const save = (invite) => {
+    err.textContent = '';
+    const n = name.value.trim();
+    if (!n) return fail('Type their name.', name);
+    const v = hcp.value.trim();
+    if (v && isNaN(parseFloat(v))) return fail('Handicap should be a number, or leave it blank.', hcp);
+    const e = roster ? email.value.trim().toLowerCase() : m.email || '';
+    if (invite && !e) return fail('Type their email to invite them.', email);
+    if (roster && e && !/^[^\s@\/]+@[^\s@\/]+\.[^\s@\/]+$/.test(e)) return fail("That email doesn't look right.", email);
+    const same = roster && e && e !== m.email ? Object.values(S.members).find((x) => x.email === e) : null;
+    if (same) return fail((same.name || 'Someone') + ' already has that email.', email);
+    const was = id ? roleOf(id) : 'member', now = id ? was : role.value;
+    if (now === 'admin' && !e) return fail('An admin needs an email.', email);
+    if (!id && now === 'admin' && !confirmAdmin(n)) return;
+    const docId = id || 'm_' + newCode().slice(0, 16);
+    const data = { name: n, handicap: v === '' ? null : Math.round(parseFloat(v) * 10) / 10, tee: tee.value, phone: phone.value.trim() };
+    safely(async () => {
+      const b = writeBatch(db), settings = doc(db, 'settings', 'app');
+      b.set(doc(db, 'members', docId), roster ? { ...data, email: e, addedBy: S.user.uid } : data, { merge: true });
+      if (!id && now !== 'member') b.update(settings, roleChange(docId, { email: e }, now, was));
+      // A role waiting under their old email moves to the new one.
+      if (id && roster && was !== 'member' && e !== (m.email || '')) {
+        const key = was === 'admin' ? 'organizers' : 'roundOrganizers';
+        b.update(settings, { [key]: [...(S.settings[key] || []).filter((x) => x !== m.email && x !== id && x !== e), e || id] });
+      }
+      if (invite) b.set(doc(db, 'invites', e), { name: n, invitedBy: S.user.uid, at: serverTimestamp() });
+      await b.commit();
+      back();
+      if (invite) sheet(n + ' is added and invited', [{ label: 'Send the invite', cls: 'solid', run: () => shareInvite(e) }],
+        "The app doesn't send it for you. Tap below to text or email it. They sign up with " + e + ' and get straight in.');
+      else toast(id ? 'Saved.' : n + ' added. Tap their name to sign them up for rounds.');
+    });
+  };
   return [header('Group', id ? 'Edit golfer' : 'Add someone', true), h('main', null,
     h('div', { class: 'card' },
-      roster ? h('div', { class: 'muted small' }, "They don't need the app, and nothing is sent to them. You can sign them up for rounds and they'll be in the pairings. Invite them later if you like.") : null,
+      roster ? h('div', { class: 'muted small' }, "They don't need the app. You can sign them up for rounds and they'll be in the pairings.") : null,
       h('label', null, 'Name', name),
       h('label', null, 'Handicap', hcp),
       h('label', null, 'Tees', tee),
       h('label', null, 'Mobile number', phone),
       h('div', { class: 'muted small', style: 'margin-top:-2px' }, 'Used for the group text.'),
       roster ? h('label', null, 'Email', email) : null,
-      roster ? h('div', { class: 'muted small', style: 'margin-top:-2px' }, 'Only needed if you invite them later.') : null,
-      h('button', { class: 'btn', onClick: () => {
-        const n = name.value.trim();
-        if (!n) { toast('Type their name.'); return; }
-        const v = hcp.value.trim();
-        if (v && isNaN(parseFloat(v))) { toast('Handicap should be a number, or leave it blank.'); return; }
-        const e = email.value.trim().toLowerCase();
-        if (e && !/^[^\s@\/]+@[^\s@\/]+\.[^\s@\/]+$/.test(e)) { toast("That email doesn't look right."); return; }
-        const docId = id || 'm_' + newCode().slice(0, 16);
-        safely(async () => {
-          const data = { name: n, handicap: v === '' ? null : Math.round(parseFloat(v) * 10) / 10, tee: tee.value, phone: phone.value.trim() };
-          await setDoc(doc(db, 'members', docId), roster ? { ...data, email: e, addedBy: S.user.uid } : data, { merge: true });
-          back();
-        }, id ? 'Saved.' : n + ' added. Tap their name to sign them up for rounds.');
-      } }, id ? 'Save' : 'Add to the group')))];
+      roster ? h('div', { class: 'muted small', style: 'margin-top:-2px' }, 'Only needed to invite them, or to make them an admin.') : null,
+      id ? null : h('label', null, 'Role', role),
+      id ? null : h('div', { class: 'muted small', style: 'margin-top:-2px' }, 'Organizers can post rounds and run them. Admins run everything. It starts once they join the app.'),
+      err,
+      h('button', { class: 'btn', onClick: () => save(false) }, id ? 'Save' : 'Add to the group'),
+      id ? null : h('button', { class: 'btn ghost', onClick: () => save(true) }, 'Add and invite to the app')))];
 }

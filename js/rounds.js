@@ -5,7 +5,7 @@ import {
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import {
   avatar, canPost, courseName, db, digits, faces, firstOf, fmtDay, fmtDeadline, fmtHcp, fmtTime, h, isClosed, isGuest,
-  isAdmin, isIOS, isStandalone, me, nameOf, organizersOf, parseDay, roleOf, runsRound, S, safely, sheet, SHOW_CALENDAR, shrinkPhoto,
+  isAdmin, isIOS, isRoster, isStandalone, me, nameOf, organizersOf, parseDay, roleOf, runsRound, S, safely, sheet, SHOW_CALENDAR, shrinkPhoto,
   svgIcon, TEE_COLOR, teeOf, toast, todayStr
 } from './core.js';
 import { roundState } from './data.js';
@@ -200,8 +200,8 @@ async function loadLastRound() {
 
 // The organizer to contact about a round: one of its own if they have a phone, otherwise any admin with one.
 function organizerContact(r) {
-  const u = organizersOf(r).find((x) => S.members[x]?.phone && roleOf(x) !== 'member')
-    || Object.keys(S.members).find((x) => S.members[x].phone && roleOf(x) === 'admin');
+  const u = organizersOf(r).find((x) => S.members[x]?.phone && !isRoster(x) && roleOf(x) !== 'member')
+    || Object.keys(S.members).find((x) => S.members[x].phone && !isRoster(x) && roleOf(x) === 'admin');
   return u ? { name: firstOf(u), phone: digits(S.members[u].phone) } : null;
 }
 const isMaybe = (r, uid = S.user.uid) => (S.maybes[r.id] || []).includes(uid);
@@ -419,7 +419,7 @@ function roundMenu(r, st) {
 function organizersSheet(r) {
   const now = organizersOf(r).filter((u) => roleOf(u) !== 'member');
   const save = (list, msg) => safely(() => updateDoc(doc(db, 'rounds', r.id), { organizers: list }), msg);
-  const others = Object.keys(S.members).filter((u) => roleOf(u) !== 'member' && !now.includes(u)).sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
+  const others = Object.keys(S.members).filter((u) => !isRoster(u) && roleOf(u) !== 'member' && !now.includes(u)).sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
   sheet('Who organizes this round', [
     ...(now.length > 1 ? now.map((u) => ({ label: 'Remove ' + nameOf(u), cls: 'danger', run: () => {
       if (u === S.user.uid && !isAdmin() && !confirm("Take yourself off? You won't be able to change this round anymore.")) return;

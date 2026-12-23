@@ -85,7 +85,7 @@ async function shareText(text) {
     await navigator.clipboard.writeText(text); toast('Invite copied. Paste it into a text or email.');
   } catch (e) { if (e?.name !== 'AbortError') toast("Couldn't share on this phone."); }
 }
-const shareInvite = (email) => shareText(inviteText(email));
+export const shareInvite = (email) => shareText(inviteText(email));
 function textInvite(iv) {
   const num = (iv.phone || '').replace(/[^\d+]/g, '');
   const body = encodeURIComponent(linkText(iv.code));

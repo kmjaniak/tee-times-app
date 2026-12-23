@@ -12,7 +12,7 @@ rules_version = '2';
 //  - Each golfer edits only their own profile and their own sign-up (until the deadline),
 //    and can add or remove guests they bring (until the deadline).
 //  - Admins (settings.organizers, by email) manage golfers, courses, settings, roles and every round.
-//  - Organizers (settings.roundOrganizers, by uid) can post rounds, and manage only the rounds that list them:
+//  - Organizers (settings.roundOrganizers, by uid or email) can post rounds, and manage only the rounds that list them:
 //    details, foursomes, anyone's sign-up and scores.
 //  - The alerts job's own records (alertState, serverOnly) have no rules here, so no app user can read them.
 //  - Admin powers need a confirmed email. Otherwise someone could create a password account
@@ -39,10 +39,13 @@ service cloud.firestore {
         && request.auth.token.email.lower() in get(settingsPath()).data.organizers;
     }
 
-    // Picked by an admin on the Roles page (by uid). Losing the role, or leaving the group, ends it on every round.
+    // Picked by an admin, and listed by uid, or by email if it was before they joined (then that email has to be
+    // confirmed, like an admin's). Losing the role, or leaving the group, ends it on every round.
     function hasOrganizerRole() {
       return signedIn()
-        && request.auth.uid in get(settingsPath()).data.get('roundOrganizers', [])
+        && (request.auth.uid in get(settingsPath()).data.get('roundOrganizers', [])
+            || (request.auth.token.email != null && request.auth.token.email_verified == true
+                && request.auth.token.email.lower() in get(settingsPath()).data.get('roundOrganizers', [])))
         && isApproved();
     }
 
@@ -64,7 +67,7 @@ service cloud.firestore {
     }
 
     // Group settings: name, and who has which role. Admins' emails are in 'organizers' (its name from before
-    // there were roles) and organizers' uids in 'roundOrganizers'.
+    // there were roles) and organizers' uids (or emails, before they join) in 'roundOrganizers'.
     // The very first person to set up the group becomes its first admin.
     match /settings/app {
       // Readable before it exists, so the very first person can set the group up.

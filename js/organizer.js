@@ -36,22 +36,28 @@ export function groupMenu() {
   ]);
 }
 
-// Everyone's role, one menu per golfer. Admins are kept by email and organizers by login (see core.js).
-const ROLE_NAMES = { member: 'Member', organizer: 'Organizer', admin: 'Admin' };
-async function setRole(uid, role) {
-  const m = S.members[uid], name = m.name || 'This golfer', was = roleOf(uid), mine = uid === S.user.uid;
-  const admins = Object.keys(S.members).filter((u) => roleOf(u) === 'admin');
-  if (was === 'admin' && admins.length < 2) { toast('The group needs at least one admin. Make someone else an admin first.'); return; }
-  if (mine && was === 'admin' && !confirm("Stop being an admin? You won't be able to change this back yourself.")) return;
-  if (role === 'admin' && !confirm('Make ' + name + ' an admin? They can manage every round, golfer and setting, and change roles, including yours.')) return;
-  const upd = { roundOrganizers: role === 'organizer' ? arrayUnion(uid) : arrayRemove(uid) };
+// Everyone's role, one menu per golfer. Admins are kept by email and organizers by login (see core.js). Someone who
+// hasn't joined yet can have one too: it's kept under their email, or their hand-added entry until that's merged.
+export const ROLE_NAMES = { member: 'Member', organizer: 'Organizer', admin: 'Admin' };
+// The settings change that gives a golfer a role. was is the role they have now.
+export function roleChange(uid, m, role, was) {
+  const upd = { roundOrganizers: role === 'organizer' ? arrayUnion(isRoster(uid) && m.email ? m.email : uid) : arrayRemove(uid, ...(m.email ? [m.email] : [])) };
   if (role === 'admin') upd.organizers = arrayUnion(m.email); else if (was === 'admin') upd.organizers = arrayRemove(m.email);
-  await safely(() => updateDoc(doc(db, 'settings', 'app'), upd),
-    name + (role === 'admin' ? ' is now an admin.' : role === 'organizer' ? ' can now post rounds and run them.' : ' is now a member.'));
+  return upd;
+}
+export const confirmAdmin = (name) => confirm('Make ' + name + ' an admin? They can manage every round, golfer and setting, and change roles, including yours.');
+async function setRole(uid, role) {
+  const m = S.members[uid], name = m.name || 'This golfer', was = roleOf(uid), mine = uid === S.user.uid, later = isRoster(uid);
+  const admins = Object.keys(S.members).filter((u) => !isRoster(u) && roleOf(u) === 'admin');
+  if (was === 'admin' && !later && admins.length < 2) { toast('The group needs at least one admin. Make someone else an admin first.'); return; }
+  if (mine && was === 'admin' && !confirm("Stop being an admin? You won't be able to change this back yourself.")) return;
+  if (role === 'admin' && !confirmAdmin(name)) return;
+  await safely(() => updateDoc(doc(db, 'settings', 'app'), roleChange(uid, m, role, was)),
+    later && role !== 'member' ? name + ' will be an ' + role + ' once they join.' : name + (role === 'admin' ? ' is now an admin.' : role === 'organizer' ? ' can now post rounds and run them.' : ' is now a member.'));
   if (mine && was === 'admin') tab('group'); else render(true);
 }
 function rolesSection() {
-  const people = Object.keys(S.members).filter((u) => !isRoster(u)).sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
+  const people = Object.keys(S.members).filter((u) => !isRoster(u) || !rosterTwin(u)).sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
   const known = new Set(people.map((u) => S.members[u].email));
   const early = (S.settings.organizers || []).filter((e) => !known.has(e)); // admins listed by an email nobody here uses
   return [h('div', { class: 'card' },
@@ -59,15 +65,16 @@ function rolesSection() {
       h('div', null, h('b', null, 'Organizers'), ' can also post rounds, and run the ones they post: foursomes, sign-ups and scores.'),
       h('div', null, h('b', null, 'Admins'), ' run every round and the group: golfers, courses, settings and roles.')),
     h('div', { class: 'list' }, people.map((u) => {
-      const role = roleOf(u);
+      const role = roleOf(u), noEmail = !S.members[u].email;
       const sel = h('select', { 'aria-label': 'Role for ' + nameOf(u), style: 'width:auto;flex-shrink:0' }, Object.entries(ROLE_NAMES).map(([k, label]) =>
-        h('option', { value: k, selected: k === role ? true : null, disabled: k === 'admin' && !S.members[u].email ? true : null }, label + (k === 'admin' && !S.members[u].email ? ' (needs a confirmed email)' : ''))));
+        h('option', { value: k, selected: k === role ? true : null, disabled: k === 'admin' && noEmail ? true : null }, label + (k === 'admin' && noEmail ? (isRoster(u) ? ' (needs an email)' : ' (needs a confirmed email)') : ''))));
       // Cancelled or refused: the menu goes back to the role they still have.
       sel.addEventListener('change', async () => { await setRole(u, sel.value); if (sel.isConnected) sel.value = roleOf(u); });
-      return h('div', { class: 'row' }, avatar(u, 'sm'), h('span', { class: 'grow', style: 'font-weight:600' }, nameOf(u), u === S.user.uid ? h('span', { class: 'muted small' }, ' (you)') : null), sel);
+      return h('div', { class: 'row' }, avatar(u, 'sm'), h('div', { class: 'grow', style: 'font-weight:600' }, nameOf(u), u === S.user.uid ? h('span', { class: 'muted small' }, ' (you)') : null,
+        isRoster(u) ? h('div', { class: 'muted small', style: 'font-weight:400' }, 'Not on the app yet') : null), sel);
     }), early.map((e) => h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { style: 'font-weight:600;overflow-wrap:anywhere' }, e), h('div', { class: 'muted small' }, 'Admin, not on the app yet')),
       h('button', { class: 'smallbtn red', onClick: () => { if (confirm('Remove ' + e + ' as an admin?')) safely(async () => { await updateDoc(doc(db, 'settings', 'app'), { organizers: arrayRemove(e) }); render(true); }, 'Removed.'); } }, 'Remove')))),
-    Object.keys(S.members).some(isRoster) ? h('div', { class: 'muted small' }, 'Golfers who aren\'t on the app yet can get a role once they join.') : null];
+    people.some(isRoster) ? h('div', { class: 'muted small' }, 'For golfers who aren\'t on the app yet, a role starts once they join.') : null];
 }
 
 export function screenOrganizers() {
@@ -124,7 +131,11 @@ export async function mergeRoster(rid, uid, quiet) {
   for (const k of ['phone', 'handicap', 'tee', 'partner', 'partners']) if ((real[k] == null || real[k] === '') && rm[k] != null && rm[k] !== '') fill[k] = rm[k];
   if (Object.keys(fill).length) b.update(doc(db, 'members', uid), fill);
   b.delete(doc(db, 'members', rid));
-  b.update(doc(db, 'settings', 'app'), { ['former.' + rid]: { name: real.name || rm.name || '', now: uid } }); // their past rounds and scores count as theirs
+  // A role they were given before joining moves to their login.
+  const role = roleOf(rid), gone = [rid, rm.email], roles = {};
+  if (role === 'organizer') roles.roundOrganizers = [...(S.settings.roundOrganizers || []).filter((x) => !gone.includes(x) && x !== uid), uid];
+  if (role === 'admin' && real.email) roles.organizers = [...S.settings.organizers.filter((x) => x !== rm.email && x !== real.email), real.email];
+  b.update(doc(db, 'settings', 'app'), { ...roles, ['former.' + rid]: { name: real.name || rm.name || '', now: uid } }); // their past rounds and scores count as theirs
   try { await b.commit(); toast((real.name || rm.name || 'A golfer') + ' joined the app, so their hand-added entry was linked to their login.'); }
   catch (e) { console.error(e); if (!quiet) toast(friendlyError(e)); }
 }
