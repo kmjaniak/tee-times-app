@@ -17,6 +17,8 @@ import './js/organizer.js';
 import './js/group.js';
 import './js/holes.js';
 import './js/live.js';
+import './js/celebrate.js';
+import './js/trophies.js';
 import './js/satellite.js';
 
 

@@ -276,6 +276,9 @@
   .lbgrid { display: grid; grid-template-columns: repeat(9, minmax(0, 1fr)); gap: 4px; text-align: center; font-variant-numeric: tabular-nums; }
   .lbgrid > div { background: #F2F1EC; border-radius: 8px; padding: 4px 0 0; display: flex; flex-direction: column; line-height: 1.2; }
   .lbgrid span { font-size: 0.72rem; } .lbgrid i { font-style: normal; font-size: 0.66rem; height: 1.3em; line-height: 1.2; overflow: hidden; color: var(--green); }
+  .lbgrid b { align-self: center; min-width: 1.55em; line-height: 1.55em; margin: 2px 0; border: 1.5px solid transparent; }
+  .lbgrid .ci { border-color: var(--green); border-radius: 50%; } .lbgrid .sq { border-color: #A9A294; border-radius: 3px; }
+  .lbgrid .two { box-shadow: inset 0 0 0 1.5px #F2F1EC, inset 0 0 0 3px #A9A294; } .lbgrid .ci.two { box-shadow: inset 0 0 0 1.5px #F2F1EC, inset 0 0 0 3px var(--green); }
   .peek { border: 0; padding: 0; width: 100%; text-align: left; color: var(--ink); display: block; }
   .peek .row { padding: 10px 16px 10px 10px; } .peek .num { min-width: 36px; text-align: right; font-variant-numeric: tabular-nums; }
   .peek .more { color: var(--green); font-weight: 600; font-size: 0.882rem; padding-left: 18px; }
@@ -297,6 +300,42 @@
   .kind { display: grid; grid-template-columns: minmax(0, 8.2em) minmax(24px, 1fr) auto; align-items: center; gap: 10px; min-height: 32px; font-size: 0.941rem; }
   .kind b { min-width: 2.2em; text-align: right; font-variant-numeric: tabular-nums; }
   .kbar > div { height: 14px; background: var(--green); border-radius: 0 4px 4px 0; }
+  /* Celebrations */
+  .cheer { position: fixed; inset: 0; z-index: 50; overflow: hidden; }
+  .small-cheer { pointer-events: none; }
+  .confetti { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .cheerpill { position: absolute; left: 50%; top: 34%; transform: translate(-50%, -50%); background: var(--hero); color: #fff; border-radius: 24px; padding: 16px 30px 18px; text-align: center; box-shadow: 0 12px 40px rgba(0,0,0,.35); animation: pop .4s cubic-bezier(.2, 1.5, .4, 1) both, away .35s 2.2s ease-in both; }
+  .cheerpill b { display: block; font-size: min(2.2rem, 52px); letter-spacing: -.03em; line-height: 1.15; color: #F0CE85; } .cheerpill span { font-weight: 600; white-space: nowrap; }
+  .flyby { position: absolute; top: 14%; left: 0; font-size: 72px; line-height: 1; animation: flyby 2.4s linear both; }
+  .sheet-bg.cheer { z-index: 40; align-items: center; background: #0B2219; color: #fff; overflow-y: auto; }
+  .cheerbody { width: 100%; max-width: 440px; margin: auto; padding: calc(env(safe-area-inset-top) + 24px) 24px calc(env(safe-area-inset-bottom) + 24px); display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
+  .cheericon { font-size: 104px; line-height: 1.1; } .cheericon.drop { animation: drop .7s cubic-bezier(.2, 1.4, .4, 1) both; } .cheericon.swoop { animation: swoop 1s cubic-bezier(.2, .8, .3, 1) both; }
+  .cheertitle { font-size: min(2.5rem, 56px); font-weight: 700; letter-spacing: -.035em; line-height: 1.1; color: #F0CE85; } .cheertitle:focus { outline: none; }
+  .cheersub { font-size: 1.15rem; font-weight: 600; }
+  .winfaces { display: flex; justify-content: center; } .winfaces .avatar { width: 72px; height: 72px; font-size: 24px; margin-left: -10px; border: 3px solid var(--gold); } .winfaces .avatar:first-child { margin-left: 0; }
+  .winextras { width: 100%; color: var(--ink); text-align: left; }
+  .wincard .sumline > :last-child, .winextras .sumline > :last-child { white-space: normal; text-align: right; }
+  .cheerbtn { background: #F0CE85; color: var(--hero); margin-top: 4px; } .cheerbtn:active { background: #E0B65A; }
+  .cheerghost { background: transparent; border: 1.5px solid rgba(255,255,255,.45); }
+  .wincard { box-shadow: inset 0 0 0 2px var(--gold), var(--lift); }
+  .winhead { display: flex; align-items: center; gap: 12px; } .winhead .big { font-size: 1.235rem; font-weight: 700; } .wincup { font-size: 2.4rem; line-height: 1; }
+  .resultpic { width: 100%; height: auto; border-radius: 12px; display: block; }
+  @keyframes pop { from { opacity: 0; transform: translate(-50%, -50%) scale(.5); } }
+  @keyframes away { to { opacity: 0; } }
+  @keyframes drop { from { opacity: 0; transform: translateY(-120px); } }
+  @keyframes swoop { from { opacity: 0; transform: translate(60vw, -30vh) scale(.4); } }
+  @keyframes flyby { from { transform: translate(100vw, 30px); } 50% { transform: translate(45vw, -16px); } to { transform: translate(-90px, 20px); } }
+  @media (prefers-reduced-motion: reduce) { .cheerpill, .cheericon.drop, .cheericon.swoop { animation: none; } .flyby { display: none; } }
+  /* Trophy case */
+  .casetop { flex-direction: row; align-items: center; gap: 16px; }
+  .trophies { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(6.2rem, 45%), 1fr)); gap: 10px; }
+  .trophy { background: var(--card); border: 0; border-radius: 18px; box-shadow: var(--lift); padding: 14px 6px 12px; display: flex; flex-direction: column; align-items: center; gap: 3px; text-align: center; color: var(--ink); min-width: 0; }
+  .trophy b { font-size: 0.88rem; font-weight: 600; line-height: 1.2; margin-top: 5px; overflow-wrap: anywhere; } .trophy > .muted { font-size: 0.78rem; }
+  .medal { position: relative; width: 62px; height: 62px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 30px; line-height: 1; background: radial-gradient(circle at 35% 28%, #FFF3D0, #E9C46F 62%, #C99A35); box-shadow: inset 0 0 0 3px rgba(255,255,255,.55), 0 2px 6px rgba(120,85,10,.35); }
+  .medal.num { font-size: 25px; font-weight: 800; letter-spacing: -.04em; color: #4A3500; }
+  .medal.locked { background: #E9E7E0; box-shadow: inset 0 0 0 2px #D5D2C8; color: #7C827E; } .medal.locked:not(.num) { filter: grayscale(1) opacity(.5); }
+  .medal i { position: absolute; right: -8px; bottom: -4px; font-style: normal; font-size: 12px; font-weight: 700; line-height: 20px; padding: 0 6px; border-radius: 10px; background: var(--hero); color: #fff; letter-spacing: 0; }
+  .medalbig { display: flex; justify-content: center; padding: 8px 0 10px; } .medalbig .medal { transform: scale(1.35); margin: 12px; }
   /* Satellite hole view: photo tiles and outlines in a turned, zoomable layer; pins stay upright on top. */
   .satmap { position: relative; height: min(64vh, 560px); border-radius: 20px; overflow: hidden; background: #2B3A2C; box-shadow: var(--float); touch-action: none; user-select: none; -webkit-user-select: none; }
   .satworld { position: absolute; left: 0; top: 0; transform-origin: 0 0; will-change: transform; }

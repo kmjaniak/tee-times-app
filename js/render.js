@@ -13,6 +13,8 @@ import { screenEditGolfer, screenGroup } from './group.js';
 import { screenHole } from './holes.js';
 import { screenCard, screenLive } from './live.js';
 import { screenStats } from './stats.js';
+import { screenTrophies } from './trophies.js';
+import { cheerWinner } from './celebrate.js';
 import { stopGps } from './satellite.js';
 
 // Tapping a phone alert opens ...?round=ID, which goes straight to that round once everything has loaded.
@@ -106,6 +108,7 @@ export function render(force) {
   if (!force && isFormScreen()) return; // don't wipe what someone is typing
   let view = route().flat(Infinity).filter(Boolean);
   matchHistory();
+  setTimeout(cheerWinner, 0);
   if (S.screen !== 'hole' && S.gps.watch != null) stopGps();
   const key = S.screen + '|' + (S.params?.id || S.params?.section || S.params?.topic || '');
   if (key === lastScreenKey) {
@@ -172,6 +175,7 @@ function route() {
     case 'live': return screenLive();
     case 'standings': return screenStandings();
     case 'stats': return screenStats();
+    case 'trophies': return screenTrophies();
     case 'hole': return screenHole();
     default: return screenRounds();
   }

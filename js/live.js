@@ -2,7 +2,7 @@
 import {
   collection, deleteField, doc, onSnapshot, serverTimestamp, writeBatch
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
-import { bestBall, bestBallPct, leaderboard, pickUpMax, strokesByHole } from '../logic.js';
+import { bestBall, bestBallFinal, bestBallPct, goodHole, leaderboard, pickUpMax, strokesByHole } from '../logic.js';
 import {
   avatar, courseName, db, firstOf, fmtDay, fmtTime, friendlyError, h, hcpRaw, isGuest, nameOf, runsRound, S, toast, todayStr
 } from './core.js';
@@ -12,6 +12,7 @@ import { canScoreFor, currentGroups, foursomesSet } from './pairings.js';
 import { hasMap, holeMapsButton, keepMyHoles } from './holes.js';
 import { myTeesRow, pickRoundTees, scorecardOf, strokesAt, strokesInfo, strokesText, teeStamp } from './courses.js';
 import { infoBtn } from './help.js';
+import { cheerHole, winnerCard } from './celebrate.js';
 
 // ---------- Scorecards ----------
 // rounds/{id}/cards/{uid} holds { holes: { '1': 5, '2': 4, ... }, hcp, by, at }. Anyone playing in the round
@@ -168,7 +169,7 @@ export function cappedTotal(r, uid, card, hcp, tee) {
   if (list.length !== 18 || !list.every((x) => card?.[x.n])) return null;
   return list.reduce((t, x) => t + (x.par ? Math.min(card[x.n], holeCap(r, uid, hcp, x, list, tee)) : card[x.n]), 0);
 }
-const toParText = (v) => (v === 0 ? 'E' : v > 0 ? '+' + v : '−' + -v);
+export const toParText = (v) => (v === 0 ? 'E' : v > 0 ? '+' + v : '−' + -v);
 
 // ---------- Entering scores hole by hole ----------
 export function screenCard() {
@@ -192,7 +193,7 @@ export function screenCard() {
   const strip = h('div', { class: 'holestrip', role: 'tablist', 'aria-label': 'Holes' }, holes.map((x) =>
     h('button', { class: (x.n === hole.n ? 'on' : '') + (done(x.n) ? ' done' : ''), role: 'tab', 'aria-selected': x.n === hole.n ? 'true' : 'false', 'aria-label': 'Hole ' + x.n + (done(x.n) ? ', scored' : ''), onClick: () => to(x.n) }, x.n)));
   setTimeout(() => { const on = strip.querySelector('.on'); if (on) strip.scrollLeft = on.offsetLeft - strip.offsetLeft - strip.clientWidth / 2 + on.offsetWidth / 2; }, 0);
-  const bump = (u, d) => { const v = holesOf(r.id, u)[hole.n]; setHole(r.id, u, hole.n, v ? v + d : hole.par || 4); render(true); };
+  const bump = (u, d) => { const v = holesOf(r.id, u)[hole.n]; setHole(r.id, u, hole.n, v ? v + d : hole.par || 4); cheerHole(r.id, u, hole); render(true); };
   const rows = people.map((u) => {
     const card = holesOf(r.id, u), v = card[hole.n], up = pickedUp(r.id, u)[hole.n];
     const [row] = leaderboard([{ u, holes: card }], holes, false);
@@ -267,6 +268,33 @@ function roundOver(r, st, players, holes) {
   if (now.getHours() * 60 + now.getMinutes() > hh * 60 + mm + 360) return true;
   return players.length > 0 && players.length === st.playing.length && players.every((p) => p.total || (p.holes[holes[holes.length - 1].n] && Object.keys(p.holes).length >= holes.length - 2));
 }
+// When the newest score in a round was entered, and whether it was on this phone.
+export function lastScoreIn(rid) {
+  if (edits?.[rid]) return { at: Date.now(), mine: true };
+  const all = [...Object.values(S.cards[rid] || {}), ...Object.values(S.scores[rid] || {})].map((x) => ({ at: x.at?.toMillis?.() ?? Date.now(), mine: x.by === S.user.uid }));
+  return all.sort((a, b) => b.at - a.at)[0] || { at: 0, mine: false };
+}
+// Who won, once a round is over and nothing that decides it is missing; otherwise null. Without handicaps, like the
+// leaderboard, with the winners on handicaps in net. Best ball when there are foursomes to compare, else lowest score.
+export function winnerOf(r, st) {
+  const holes = holesFor(r.courseId), players = cardsIn(r, st.playing), all = holes.length;
+  if (!players.length || !roundOver(r, st, players, holes)) return null;
+  const teams = teamsIn(r, st), own = leaderboard(players, holes, false);
+  const rows = teams.length ? bestBallFinal(teams, holes) : own;
+  if (!rows || rows.length < 2 || rows.some((x) => x.pos === 1 && x.thru < all)) return null;
+  const line = (x) => ({ uids: teams.length ? teams[x.id].uids : [x.u], score: x.score, toPar: x.toPar, pos: x.pos, place: posText(x) });
+  const table = rows.map(line), win = table.filter((x) => x.pos === 1), next = table.find((x) => x.pos > 1);
+  const full = own.filter((x) => x.thru === all), gross = Math.min(...full.map((x) => x.gross));
+  // Handicaps only count when everyone's is known and the course ranks its holes.
+  const ranked = strokesByHole(0, holes) !== null && players.every((p) => p.strokes != null);
+  const net = ranked ? (teams.length ? bestBallFinal(teams, holes, true) : leaderboard(players, holes, true)) : null;
+  const good = players.flatMap((p) => holes.map((x) => ({ u: p.u, n: x.n, kind: p.up[x.n] ? null : goodHole(p.holes[x.n], x.par) })).filter((x) => x.kind));
+  const birdies = players.map((p) => ({ u: p.u, n: good.filter((x) => x.u === p.u && x.kind === 'birdie').length })).filter((x) => x.n).sort((a, b) => b.n - a.n);
+  return { r, teams: teams.length > 0, table, win, by: next && next.toPar != null ? next.toPar - win[0].toPar : 0, mine: win.some((x) => x.uids.includes(S.user.uid)),
+    low: teams.length && full.length > 1 ? { uids: full.filter((x) => x.gross === gross).map((x) => x.u), gross } : null,
+    birdies, special: good.filter((x) => x.kind !== 'birdie'),
+    net: net && !net.some((x) => x.pos === 1 && x.thru < all) ? net.filter((x) => x.pos === 1).map(line) : null };
+}
 // Today's round for the home screen: whether anyone has scores in, whether it's over, and how you did.
 export function roundResult(r, st) {
   const holes = holesFor(r.courseId), players = cardsIn(r, st.playing), uid = S.user.uid;
@@ -301,14 +329,14 @@ export function screenLive() {
   const rows = leaderboard(players, holes, net);
   const groupName = (x) => 'the ' + fmtTime(teams[x.id].time) + ' group';
   const myTeam = teamRows.find((x) => teams[x.id].uids.includes(uid)), me = rows.find((x) => x.u === uid);
-  const over = roundOver(r, st, players, holes);
+  const over = roundOver(r, st, players, holes), won = winnerOf(r, st);
   const teamLine = myTeam && teamRows.length > 1 ? sentence('Your foursome', 'Your foursome is', standing(teamRows, myTeam, groupName, over)) : null;
   const ownLine = me && rows.length > 1 ? sentence('you', "you're", standing(rows, me, (x) => firstOf(x.u), over)) : null;
   const pick = (val, label, on) => h('button', { class: 'pill' + (on ? ' on' : ''), 'aria-pressed': on ? 'true' : 'false', onClick: () => { S.params = { ...S.params, view: val }; render(true); } }, label);
   const missing = st.playing.filter((u) => !players.some((p) => p.u === u));
   const noHcp = net ? players.filter((p) => p.hcp == null).map((p) => p.u) : [];
   return [head, h('main', null,
-    teamLine || ownLine ? h('div', { class: 'status', role: 'status' },
+    won ? winnerCard(won, [teamLine && !won.mine ? teamLine + '.' : null, ownLine && !(won.mine && !won.teams) ? 'On your own, ' + ownLine + '.' : null].filter(Boolean).join(' ')) : teamLine || ownLine ? h('div', { class: 'status', role: 'status' },
       h('div', { class: 'big' }, teamLine || ownLine[0].toUpperCase() + ownLine.slice(1)),
       teamLine && ownLine ? h('div', null, 'On your own, ' + ownLine + '.') : null) : null,
     h('div', { class: 'pills' }, pick('gross', 'No handicaps', !net), pick('net', 'With handicaps', net), infoBtn('strokes')),
@@ -327,7 +355,10 @@ export function screenLive() {
     net && !ranked ? h('div', { class: 'muted small' }, "This course's hole handicaps aren't on file, so best ball uses gross scores, and golfers' strokes are spread evenly over the round.") : null,
     noHcp.length ? h('div', { class: 'muted small' }, 'No handicap, so no strokes: ' + firsts(noHcp) + '.') : null)];
 }
-const grid = (holes, cell) => h('div', { class: 'lbgrid' }, holes.map((x) => { const [v, mark, say] = cell(x); return h('div', { role: 'img', 'aria-label': 'Hole ' + x.n + ': ' + (say || 'no score') }, h('span', { class: 'muted' }, x.n), h('b', null, v ?? '–'), h('i', null, mark)); }));
+// Marked like on TV: a circle for a birdie, a square for a bogey, and two of them for anything beyond that.
+const MARKS = { 1: ['sq', 'bogey'], 2: ['sq two', 'double bogey or worse'], '-1': ['ci', 'birdie'], '-2': ['ci two', 'eagle or better'] };
+const grid = (holes, cell) => h('div', { class: 'lbgrid' }, holes.map((x) => { const [v, mark, say, plain] = cell(x), [cls, word] = (v && x.par && !plain && MARKS[Math.max(-2, Math.min(2, v - x.par))]) || [];
+  return h('div', { role: 'img', 'aria-label': 'Hole ' + x.n + ': ' + (say || 'no score') + (word ? ', ' + word : '') }, h('span', { class: 'muted' }, x.n), h('b', { class: cls }, v ?? '–'), h('i', null, mark)); }));
 const nines = (holes, at) => { const sum = (from, to) => holes.filter((x) => x.n >= from && x.n <= to).reduce((t, x) => t + (at(x.n) || 0), 0);
   return (holes.length === 18 ? 'Front ' + (sum(1, 9) || '–') + ' · Back ' + (sum(10, 18) || '–') + ' · ' : '') + 'Total ' + sum(1, 18); };
 // A golfer's gross scores. A dot marks a hole where they get a stroke.
@@ -337,7 +368,7 @@ function golferCard(r, p, holes, net, pct) {
   const by = net ? strokesByHole(p.strokes, holes) : null;
   return h('div', { class: 'lbcard' },
     p.total ? h('div', { class: 'muted small' }, 'Only the 18-hole total was entered: ' + p.total + '.') : null,
-    p.total && !Object.keys(p.holes).length ? null : grid(holes, (x) => { const v = p.holes[x.n], s = by?.[x.n] || 0, up = p.up[x.n]; return [v, (up ? 'PU' : '') + (s > 0 ? '•'.repeat(s) : s < 0 ? '+' : ''), (v || 'no score') + (up ? ', picked up' : '') + (s ? ', ' + (s > 0 ? 'gets ' + s : 'gives back ' + -s) : '')]; }),
+    p.total && !Object.keys(p.holes).length ? null : grid(holes, (x) => { const v = p.holes[x.n], s = by?.[x.n] || 0, up = p.up[x.n]; return [v, (up ? 'PU' : '') + (s > 0 ? '•'.repeat(s) : s < 0 ? '+' : ''), (v || 'no score') + (up ? ', picked up' : '') + (s ? ', ' + (s > 0 ? 'gets ' + s : 'gives back ' + -s) : ''), up]; }),
     h('div', { class: 'muted small' }, (p.total ? 'Total ' + p.total : nines(holes, (n) => p.holes[n])) + ' gross' + (net && p.strokes != null ? ' · ' + strokesText(p.strokes) : ''), net && p.strokes != null ? strokesInfo(c, p.u, p.hcp, holes.length, pct, tee, change) : null));
 }
 // The score that counted on each hole, with the initial of whoever made it (= when golfers tied).
