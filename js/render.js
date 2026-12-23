@@ -130,6 +130,9 @@ function drawBar() {
 function showBar() {
   const t = app.querySelector('header h1');
   bar.classList.toggle('on', !!t && t.getBoundingClientRect().bottom < 40);
+  // Green above the header, but not below the page: past halfway down, the background goes back to off-white.
+  const page = document.documentElement;
+  page.classList.toggle('greentop', !!t && window.scrollY <= (page.scrollHeight - window.innerHeight) / 2);
 }
 window.addEventListener('scroll', showBar, { passive: true });
 window.addEventListener('resize', showBar);
