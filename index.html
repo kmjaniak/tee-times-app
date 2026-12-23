@@ -33,7 +33,9 @@
   button, input, select, textarea { font: inherit; color: inherit; }
   button { cursor: pointer; }
   a { color: var(--green); }
-  #app { max-width: 560px; margin: 0 auto; min-height: 100vh; display: flex; flex-direction: column; }
+  /* Dragging a page down past its top uncovers the background above the header, so on a phone that's green too (see showBar). */
+  @media (max-width: 560px) { .greentop, .greentop body { background: var(--hero); } }
+  #app { background: var(--bg); max-width: 560px; margin: 0 auto; min-height: 100vh; display: flex; flex-direction: column; }
   header { padding: calc(env(safe-area-inset-top) + 18px) 22px 24px; display: flex; gap: 12px; align-items: center;
     background: var(--hero); color: #fff; margin-bottom: 10px;
     position: sticky; top: -100vh; } /* It scrolls away as usual, but iPhones only tint the clock area to match a sticky or fixed element. */
