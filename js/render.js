@@ -102,14 +102,25 @@ function restoreFocus(k) {
   const el = [...app.querySelectorAll(k.sig.split('|')[0])].filter((x) => focusSig(x) === k.sig)[k.n];
   el?.focus({ preventScroll: true });
 }
-// The header is frozen at the top (index.html). With very large text or a phone on its side it could cover too much
-// of the page, so there it scrolls away instead. --head keeps a field or answer we jump to out from under it.
-function fitHeader() {
-  const tall = app.querySelector('header')?.offsetHeight || 0, root = document.documentElement, frozen = tall <= window.innerHeight * 0.28;
-  root.classList.toggle('tallhead', !frozen);
-  root.style.setProperty('--head', (frozen ? tall : 0) + 'px');
+// The slim bar that replaces the header once it has scrolled away (its look is in index.html). Its buttons press the
+// header's own, so screen readers and keyboards skip the bar and use those.
+const bar = document.getElementById('bar');
+function drawBar() {
+  const head = app.querySelector('header'), h1 = head?.querySelector('h1');
+  if (!head) { bar.replaceChildren(); showBar(); return; }
+  const copy = (btn, cls) => btn && h('button', { class: cls, tabindex: '-1', onClick: () => btn.click() }, [...btn.childNodes].map((n) => n.cloneNode(true)));
+  const btns = [...head.querySelectorAll('button')], back = btns.find((b) => b.getAttribute('aria-label') === 'Back'), right = btns.find((b) => b !== back);
+  // Home's title is a greeting, so there the bar shows the group's name.
+  const title = (head.classList.contains('overlap') ? head.querySelector('.kicker') : h1).textContent;
+  bar.replaceChildren(h('div', { class: 'inner' }, copy(back, 'l'), h('div', { class: 't' }, title), copy(right, 'r')));
+  showBar();
 }
-window.addEventListener('resize', fitHeader);
+function showBar() {
+  const t = app.querySelector('header h1');
+  bar.classList.toggle('on', !!t && t.getBoundingClientRect().bottom < 40);
+}
+window.addEventListener('scroll', showBar, { passive: true });
+window.addEventListener('resize', showBar);
 export function render(force) {
   if (!force && isFormScreen()) return; // don't wipe what someone is typing
   let view = route().flat(Infinity).filter(Boolean);
@@ -138,7 +149,7 @@ export function render(force) {
     }
   }
   tickCountdowns();
-  fitHeader();
+  drawBar();
   setTimeout(autoMergeRoster, 0);
 }
 
@@ -189,7 +200,7 @@ function route() {
 export function header(kicker, title, withBack, right, cls) {
   return h('header', cls ? { class: cls } : null,
     withBack ? h('button', { class: 'iconbtn', 'aria-label': 'Back', onClick: back }, svgIcon('M15 6l-6 6 6 6')) : null,
-    h('div', { class: 'titles' }, h('div', { class: 'kicker' }, kicker), h('h1', { class: String(title).length > 24 ? 'long' : null }, title)), right || null);
+    h('div', { class: 'titles' }, h('div', { class: 'kicker' }, kicker), h('h1', null, title)), right || null);
 }
 // Admins see a red count on the Group tab while someone is waiting to be approved or there's new feedback.
 export function navBar(active) {
