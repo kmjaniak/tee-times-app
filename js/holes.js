@@ -6,6 +6,7 @@ import { coursePosition } from './weather.js';
 import { canScore, roundForScores } from './scores.js';
 import { satMap } from './satellite.js';
 import { holesOf, setHole, watchCards } from './live.js';
+import { cheerHole } from './celebrate.js';
 
 // ---------- Hole maps ----------
 // Hole-by-hole maps come from OpenStreetMap, where volunteers map golf courses: each hole's line from tee
@@ -216,6 +217,7 @@ export function screenHole() {
       card[hole.n] = Math.max(1, Math.min(15, v));
       const shared = holesOf(rid, uid);
       for (const [n, x] of Object.entries(card)) if (shared[n] !== x) setHole(rid, uid, Number(n), x);
+      cheerHole(rid, uid, hole);
       cur = card[hole.n]; num.textContent = cur; num.setAttribute('aria-label', cur + ' strokes');
       sum.textContent = sumText(card);
       keepMyHoles(c.id, rid, r.r.date, card);

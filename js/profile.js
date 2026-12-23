@@ -64,7 +64,9 @@ export function screenProfile(firstTime) {
   };
   return [header(firstTime ? 'One last step' : 'Profile', firstTime ? 'About you' : (m.name || 'You')), h('main', null,
     firstTime ? null : h('div', { class: 'list' }, h('button', { class: 'row hubrow', onClick: () => { S.standings = null; go('stats'); } },
-      h('div', { class: 'grow' }, h('div', { style: 'font-weight:600' }, 'My stats'), h('div', { class: 'muted small' }, 'Your average, best round and scoring')), svgIcon('M9 6l6 6-6 6'))),
+      h('div', { class: 'grow' }, h('div', { style: 'font-weight:600' }, 'My stats'), h('div', { class: 'muted small' }, 'Your average, best round and scoring')), svgIcon('M9 6l6 6-6 6')),
+      h('button', { class: 'row hubrow', onClick: () => { S.allRounds = null; go('trophies', { id: S.user.uid }); } },
+        h('div', { class: 'grow' }, h('div', { style: 'font-weight:600' }, 'My trophies'), h('div', { class: 'muted small' }, "What you've won, and what's left to win")), svgIcon('M9 6l6 6-6 6'))),
     h('div', { class: 'card' },
       photoBox, picker,
       h('label', null, 'Name', name),

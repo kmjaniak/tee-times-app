@@ -330,3 +330,60 @@ export function holeStats(rounds) {
   for (const [p, s] of Object.entries(sums)) out.byPar[p] = { n: s.n, avg: s.total / s.n, over: s.total / s.n - p };
   return out;
 }
+
+// ---------- Celebrations, winners and trophies ----------
+// What a good score on a hole is called, or null for par and worse. Without a par only a 1 is sure to be good.
+export function goodHole(v, par) {
+  if (v === 1) return 'ace';
+  if (!v || !par || v >= par) return null;
+  return ['birdie', 'eagle'][par - v - 1] || 'albatross';
+}
+
+// Best ball once it's settled: every foursome has a score on every hole. Null until then. Rows are bestBall()'s.
+export function bestBallFinal(teams, holes, net = false) {
+  const rows = bestBall(teams, holes, net);
+  return teams.length > 1 && rows.length === teams.length && rows.every((x) => x.thru === holes.length) ? rows : null;
+}
+
+// The trophies a golfer has earned. rounds is their own rounds, oldest first:
+//   [{ date, courseId, gross (18-hole total or null), card: { hole: strokes } or null, holes: [{ n, par }],
+//      won (their foursome won best ball), low (lowest score of the day), alone (holes where only they made the best ball) }]
+// Returns { id: { date, courseId, count, have } }: when it was first earned and how many times, or, for the ones that
+// count up (rounds and courses), how many so far. date is missing until it's earned.
+export function earnTrophies(rounds) {
+  const out = {};
+  const earn = (id, x) => { const t = out[id] ||= { count: 0 }; if (!t.count++) { t.date = x.date; t.courseId = x.courseId; } };
+  const reach = (id, goal, have, x) => { const t = out[id] ||= { count: 0 }; t.have = Math.min(goal, have); if (have >= goal && !t.count) earn(id, x); };
+  const courses = new Set(), totals = [];
+  let played = 0;
+  for (const x of rounds) {
+    const card = x.card || {}, scored = x.holes.filter((q) => card[q.n]);
+    if (x.gross || scored.length >= 9) {
+      played++; courses.add(x.courseId);
+      for (const n of [1, 10, 25, 50]) reach('rounds' + n, n, played, x);
+      for (const n of [5, 10]) reach('courses' + n, n, courses.size, x);
+    }
+    // Hole by hole. over is null where there's no score or no par, which also breaks a run of holes.
+    const kinds = x.holes.map((q) => goodHole(card[q.n], q.par)), over = x.holes.map((q) => (card[q.n] && q.par ? card[q.n] - q.par : null));
+    const run = (n, ok) => over.some((_, i) => i + n <= over.length && over.slice(i, i + n).every((d) => d != null && ok(d)));
+    if (kinds.includes('birdie')) earn('birdie', x);
+    if (kinds.includes('eagle') || kinds.includes('albatross')) earn('eagle', x);
+    if (kinds.includes('ace')) earn('ace', x);
+    if (kinds.filter(Boolean).length >= 3) earn('three', x);
+    if (run(2, (d) => d < 0)) earn('twice', x);
+    if (run(3, (d) => d <= 0)) earn('pars', x);
+    if (over.some((d, i) => i && d != null && d < 0 && over[i - 1] >= 2)) earn('bounce', x);
+    if (over.length === 18 && over.every((d) => d != null && d <= 1)) earn('clean', x);
+    // Totals. A short course (par 67 or less) doesn't count for breaking 100, 90, 80 or 70.
+    if (x.gross) {
+      const par = x.holes.every((q) => q.par) ? x.holes.reduce((t, q) => t + q.par, 0) : null;
+      if (x.holes.length === 18 && (par == null || par >= 68)) for (const n of [100, 90, 80, 70]) if (x.gross < n) earn('under' + n, x);
+      if (totals.length >= 3 && x.gross < Math.min(...totals)) earn('best', x);
+      totals.push(x.gross);
+    }
+    if (x.won) earn('won', x);
+    if (x.low) earn('low', x);
+    if (x.alone >= 5) earn('carry', x);
+  }
+  return out;
+}

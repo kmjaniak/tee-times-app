@@ -42,9 +42,11 @@ function roundsSheet(uid, m) {
     return { label, cls: inIt ? 'danger' : 'ghost', run: () => inIt ? leave(r, uid) : join(r, uid) };
   }));
 }
+const openTrophies = (uid) => { S.allRounds = null; go('trophies', { id: uid }); };
 function memberSheet(uid, m) {
   const roster = isRoster(uid), twin = roster ? rosterTwin(uid) : null;
   sheet(m.name || 'Golfer', [
+    { label: 'Trophy case', run: () => openTrophies(uid) },
     { label: 'Sign up for rounds', run: () => roundsSheet(uid, m) },
     roster && twin ? { label: 'Merge with their new login', run: () => { if (confirm('Move ' + (m.name || 'this golfer') + "'s upcoming rounds to their new login and remove the hand-added entry?")) mergeRoster(uid, twin); } } : null,
     roster && !twin && !isInvited(m) ? { label: 'Invite to the app', run: () => inviteGolfer(uid, m) } : null,
@@ -66,8 +68,8 @@ export function screenGroup() {
         h('div', { style: 'font-weight:600' }, m.name || 'Golfer', uid === S.user.uid ? h('span', { class: 'muted small' }, ' (you)') : null, role !== 'member' ? h('span', { class: 'orgtag' }, role === 'admin' ? 'Admin' : 'Organizer') : null),
         facts ? h('div', { class: 'muted small' }, facts) : null,
         st ? h('div', { class: 'mstat ' + st.tone }, st.text) : null),
-      org ? svgIcon('M9 6l6 6-6 6') : null];
-    return org ? h('button', { class: 'row hubrow', onClick: () => memberSheet(uid, m) }, inner) : h('div', { class: 'row' }, inner);
+      svgIcon('M9 6l6 6-6 6')];
+    return h('button', { class: 'row hubrow', onClick: () => (org ? memberSheet(uid, m) : openTrophies(uid)) }, inner);
   });
   const logo = S.settings.logo ? h('img', { class: 'grouplogo', style: 'align-self:center', src: S.settings.logo, alt: '' }) : null;
   const fresh = S.feedback.filter((f) => !f.done).length;

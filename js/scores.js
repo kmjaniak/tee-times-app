@@ -112,12 +112,30 @@ async function fetchStandings() {
   try {
     const d = new Date(); d.setFullYear(d.getFullYear() - 1);
     const from = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-    const snap = await getDocs(query(collection(db, 'rounds'), where('date', '>=', from), where('date', '<=', todayStr()), orderBy('date', 'desc')));
-    const rounds = await Promise.all(snap.docs.map(async (x) => { const r = { id: x.id, ...x.data() }; const [scores, cs] = await Promise.all([loadScores(r.id), getDocs(collection(db, 'rounds', r.id, 'cards'))]);
-      const cards = {}; cs.forEach((d) => { cards[d.id] = d.data().holes; }); return { r, scores, cards }; }));
-    S.standings = { loading: false, rounds };
+    const rounds = await roundsWithScores(where('date', '>=', from), where('date', '<=', todayStr()));
+    S.standings = { loading: false, rounds, from };
     fillHistory(rounds);
   } catch (e) { console.error(e); S.standings = { loading: false, rounds: [], error: true }; }
+}
+async function roundsWithScores(...when) {
+  const snap = await getDocs(query(collection(db, 'rounds'), ...when, orderBy('date', 'desc')));
+  return Promise.all(snap.docs.map(async (x) => { const r = { id: x.id, ...x.data() }; const [scores, cs] = await Promise.all([loadScores(r.id), getDocs(collection(db, 'rounds', r.id, 'cards'))]);
+      const cards = {}; cs.forEach((d) => { cards[d.id] = d.data().holes; }); return { r, scores, cards }; }));
+}
+// Every round there has ever been, for the trophy case: the past year's, plus the older ones Standings leaves out.
+let olderRounds = null;
+export async function loadAllRounds() {
+  S.allRounds = { loading: true }; render(true);
+  const me = S.user.uid;
+  await fetchStandings();
+  let all = { loading: false, rounds: [], error: true };
+  if (!S.standings.error) try {
+    olderRounds ||= await roundsWithScores(where('date', '<', S.standings.from));
+    all = { loading: false, rounds: S.standings.rounds.concat(olderRounds) };
+  } catch (e) { console.error(e); }
+  if (S.user?.uid !== me) return;
+  S.allRounds = all;
+  if (S.screen === 'trophies') render(true);
 }
 // Fills in what older rounds are missing, once, from an admin's phone, so later changes leave them alone: the
 // tees and handicap each golfer has now, and which login a hand-added golfer from back then has today.
