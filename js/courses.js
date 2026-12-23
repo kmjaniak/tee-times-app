@@ -1,6 +1,6 @@
 // Courses: the list, a course page, editing, and course details from OpenGolfAPI.
 import {
-  addDoc, collection, deleteDoc, doc, getDocs, limit, query, serverTimestamp, updateDoc, where, writeBatch
+  addDoc, arrayRemove, arrayUnion, collection, deleteDoc, doc, getDocs, limit, query, serverTimestamp, updateDoc, where, writeBatch
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import {
   db, digits, firstOf, fmtDay, fmtTime, h, hcpRaw, isIOS, isAdmin, me, S, safely, sheet, svgIcon, TEE_COLOR, teeOf, TEES, toast
@@ -196,6 +196,18 @@ function teesAndScorecard(c) {
         h('span', { class: 'muted small' }, yds(t.yardage) + ' yds' + (t.rating ? ' · ' + t.rating.toFixed(1) + ' / ' + (t.slope ?? '–') : '')))))) : null];
 }
 
+// ---------- Favorites ----------
+// Courses a golfer starred, on their own profile. They go first on the Courses page.
+const isFavorite = (id) => (me()?.favorites || []).includes(id);
+function favoriteButton(c) {
+  if (!me() || c.hidden) return null;
+  const on = isFavorite(c.id);
+  return h('button', { class: 'iconbtn', 'aria-label': 'Favorite', 'aria-pressed': String(on),
+    onClick: () => safely(() => updateDoc(doc(db, 'members', S.user.uid), { favorites: on ? arrayRemove(c.id) : arrayUnion(c.id) }),
+      on ? 'Removed from your favorites.' : 'Added to your favorites, at the top of your Courses page.') },
+  svgIcon('M12 3.2l2.7 5.6 6.1.8-4.5 4.3 1.1 6.1-5.4-3-5.4 3 1.1-6.1-4.5-4.3 6.1-.8z', on ? 'starred' : ''));
+}
+
 // ---------- Courses ----------
 let finding = false;
 // Nearest first needs your location, and a position for each course. Until both are in, the list stays A to Z.
@@ -214,11 +226,15 @@ export function screenCourses() {
     h('div', { class: 'grow' }, h('div', { class: 'title' }, c.name), c.address ? h('div', { class: 'muted small' }, c.address) : null),
     isFinite(miles) ? h('span', { class: 'muted small miles' }, milesText(miles)) : null,
     svgIcon('M9 6l6 6-6 6'));
+  // Favorites come first, in the same order as the rest, and aren't listed twice.
+  const sorted = (cs) => (cs.length ? sortCourses(cs, list.length > 1 ? how : 'az', from) : []);
+  const favs = list.filter((c) => isFavorite(c.id)), rest = sorted(list.filter((c) => !isFavorite(c.id)));
+  const groups = !favs.length ? rest : [{ title: 'Favorites', items: sorted(favs).flatMap((g) => g.items) }, ...rest.map((g) => ({ ...g, title: g.title || 'Other courses' }))];
   return [header('Where we play', 'Courses'), h('main', null,
     list.length > 1 ? h('div', { class: 'pills', role: 'group', 'aria-label': 'Sort courses' }, SORTS.map(([key, label]) => h('button', { class: 'pill' + (how === key ? ' on' : ''), 'aria-pressed': String(how === key),
       onClick: () => { localStorage.setItem('courseSort', key); if (key === 'near') findNearest(); render(true); } }, label))) : null,
     how === 'near' && !from && list.length > 1 ? h('div', { class: 'muted small', role: 'status' }, 'Finding you…') : null,
-    list.length ? sortCourses(list, list.length > 1 ? how : 'az', from).map((g) => [g.title ? h('h2', null, g.title) : null, h('div', { class: 'list' }, g.items.map(row))])
+    list.length ? groups.map((g) => [g.title ? h('h2', null, g.title) : null, h('div', { class: 'list' }, g.items.map(row))])
       : h('div', { class: 'card' }, h('div', { class: 'muted' }, isAdmin() ? 'Add the courses your group plays.' : 'No courses added yet.')),
     isAdmin() ? h('button', { class: 'btn dashed', onClick: () => go('editCourse', {}) }, '+ Add a course') : null), navBar('courses')];
 }
@@ -229,7 +245,7 @@ export function screenCourse() {
   const site = c.website && /^https?:\/\//i.test(c.website) ? c.website : (c.website ? 'https://' + c.website : '');
   if (!fullCard(c.og)) setTimeout(() => autoMatchCourse(c), 0);
   const link = (label, href, out) => h('a', { class: 'smallbtn', style: 'display:flex;align-items:center;justify-content:center;text-decoration:none', href, target: out ? '_blank' : null, rel: out ? 'noopener' : null }, label);
-  return [header('Course', c.name, true), h('main', null,
+  return [header('Course', c.name, true, favoriteButton(c)), h('main', null,
     h('div', { class: 'card' },
       c.address ? h('div', null, c.address) : null,
       c.phone ? h('div', { class: 'muted' }, c.phone) : null,

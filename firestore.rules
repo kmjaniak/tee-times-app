@@ -103,7 +103,7 @@ service cloud.firestore {
       // can only be your own confirmed email (the app matches people and admins by it).
       function ownProfileOk() {
         let d = request.resource.data;
-        return onlyChanges(['name', 'phone', 'handicap', 'tee', 'tees', 'partner', 'partners', 'photo', 'email', 'alerts', 'seen'])
+        return onlyChanges(['name', 'phone', 'handicap', 'tee', 'tees', 'partner', 'partners', 'photo', 'email', 'alerts', 'seen', 'favorites'])
           && (!('seen' in d) || d.seen == request.time || (resource != null && 'seen' in resource.data && d.seen == resource.data.seen))
           && shortText(d, 'name', 80) && shortText(d, 'phone', 30) && shortText(d, 'tee', 20) && shortText(d, 'partner', 128)
           && (!('partners' in d) || (d.partners is list && d.partners.size() <= 3))
@@ -111,7 +111,9 @@ service cloud.firestore {
           && (!('alerts' in d) || d.alerts is map)
           // Which tees they play at each course: { courseId: 'silver|male' }.
           && (!('tees' in d) || (d.tees is map && d.tees.size() <= 100))
-          && (onlyChanges(['name', 'phone', 'handicap', 'tee', 'tees', 'partner', 'partners', 'photo', 'alerts', 'seen'])
+          // Ids of the courses they starred.
+          && (!('favorites' in d) || (d.favorites is list && d.favorites.size() <= 100))
+          && (onlyChanges(['name', 'phone', 'handicap', 'tee', 'tees', 'partner', 'partners', 'photo', 'alerts', 'seen', 'favorites'])
               || d.email == ''
               || (request.auth.token.email_verified == true && d.email == request.auth.token.email.lower()));
       }
