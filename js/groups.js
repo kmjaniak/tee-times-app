@@ -1,8 +1,8 @@
 // More than one group: which one is open, switching, starting one, and joining with an invite code.
 // Switching reloads the app, so nothing from the last group can be left on screen or still listening.
 import { sendEmailVerification, signOut } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
-import { arrayUnion, doc, getDoc, serverTimestamp, setDoc, writeBatch } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
-import { auth, CODE_LETTERS, db, friendlyError, gdoc, h, isAdmin, readCode, S, safely, sheet, svgIcon, toast } from './core.js';
+import { arrayRemove, arrayUnion, deleteField, doc, getDoc, serverTimestamp, setDoc, updateDoc, writeBatch } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
+import { auth, CODE_LETTERS, db, friendlyError, gdoc, h, isAdmin, isClosed, isRoster, me, readCode, roleOf, runsRound, S, safely, sheet, svgIcon, toast } from './core.js';
 import { confirmAdminCard } from './data.js';
 import { appUrl, groupName, newCode, shareText } from './invites.js';
 import { qrSvg } from './qr.js';
@@ -65,8 +65,8 @@ export async function bringProfile() {
 const nameFor = (id) => (id === S.groupId && S.settings ? S.settings.groupName : S.groupNames[id]) || 'Our golf group';
 // The names of your other groups. One you were removed from can't be read, so it isn't offered.
 async function loadNames() {
-  await Promise.all(otherGroups().filter((id) => !(id in S.groupNames)).map(async (id) => {
-    try { const g = await getDoc(doc(db, 'groups', id)); if (g.exists()) S.groupNames[id] = g.data().groupName || ''; }
+  await Promise.all(otherGroups().filter((id) => !(id in S.groupNames) && !(id in S.deleted)).map(async (id) => {
+    try { const g = await getDoc(doc(db, 'groups', id)); if (g.data()?.deletedAt) S.deleted[id] = g.data(); else if (g.exists()) S.groupNames[id] = g.data().groupName || ''; }
     catch (e) { if (!String(e.code).includes('permission-denied')) throw e; }
   }));
 }
@@ -77,11 +77,75 @@ async function groupSheet() {
     ...others.map((id) => ({ label: 'Switch to ' + nameFor(id), cls: '', run: () => openGroup(id) })),
     { label: 'Join with an invite code', run: () => go('joinGroup') },
     { label: 'Create a group', run: () => go('createGroup') },
+    ...Object.entries(S.deleted).map(([id, g]) => ({ label: 'Bring back ' + (g.groupName || 'your deleted group'), run: () => bringBack(id, g) })),
   ], h('div', null, "You're in ", h('b', null, nameFor(S.groupId)), '.'));
 }
 // The open group's name at the top of Home, Courses and Group. Tapping it switches.
 export const groupSwitch = () => h('button', { class: 'switch', 'aria-label': groupTitle() + ', switch groups', onClick: groupSheet }, h('span', null, groupTitle()), svgIcon('M6 9l6 6 6-6'));
 const groupTitle = () => S.settings.groupName || 'Our golf group';
+
+// ---------- Leaving ----------
+export async function leaveGroup() {
+  const uid = S.user.uid, email = (S.user.email || '').toLowerCase(), name = groupTitle();
+  if (isAdmin() && !Object.keys(S.members).some((u) => u !== uid && !isRoster(u) && roleOf(u) === 'admin')) {
+    sheet("You're the only admin", [
+      { label: 'Choose another admin', cls: '', run: () => go('organizers', { section: 'roles' }) },
+      { label: 'Delete the group instead', run: () => go('organizers', { section: 'delete' }) },
+    ], h('div', null, 'A group needs an admin. Make someone else one before you leave.'));
+    return;
+  }
+  if (S.rounds.some((r) => !S.signups[r.id])) { toast('Still loading. Try again in a moment.'); return; }
+  const mine = S.rounds.map((r) => ({ r, ids: S.signups[r.id].map((x) => x.uid).filter((u) => u === uid || S.guests[u]?.host === uid) }));
+  if (mine.some(({ r, ids }) => ids.length && isClosed(r) && !runsRound(r))) { toast("You're signed up for a round that's already closed. Ask its organizer to take you out, then leave."); return; }
+  if (!confirm('Leave ' + name + "? You'll be taken off its upcoming rounds and won't see it any more. Past scores stay. To come back you'll need a new invite.")) return;
+  S.leaving = true;
+  try {
+    const b = writeBatch(db);
+    b.update(gdoc(), { ['former.' + uid]: { name: me()?.name || 'Golfer', left: true }, roundOrganizers: arrayRemove(uid, email), ...(isAdmin() ? { organizers: arrayRemove(email) } : {}) }); // past rounds keep their name
+    b.delete(gdoc('members', uid)); b.delete(gdoc('access', uid));
+    if (S.user.emailVerified && email) b.delete(gdoc('invites', email)); // or it would let them straight back in
+    for (const { r, ids } of mine) {
+      ids.forEach((u) => b.delete(gdoc('rounds', r.id, 'signups', u)));
+      if ((S.maybes[r.id] || []).includes(uid)) b.delete(gdoc('rounds', r.id, 'maybes', uid));
+      if ((S.outs[r.id] || []).includes(uid)) b.delete(gdoc('rounds', r.id, 'outs', uid));
+    }
+    await b.commit();
+  } catch (e) { S.leaving = false; console.error(e); toast(friendlyError(e)); return; }
+  try { await setDoc(personDoc(uid), { group: otherGroups()[0] || S.groupId, groups: arrayRemove(S.groupId) }, { merge: true }); } catch (e) { console.error(e); }
+  closeAndSay('You left ' + name + '.');
+}
+function closeAndSay(msg) { localStorage.removeItem(groupKey(S.user.uid)); sayLater(msg); location.reload(); }
+
+// ---------- Deleting (admins) ----------
+// Deleting only marks the group, which closes it to everyone. The alerts job erases it after 30 days (scripts/alerts.mjs).
+const plain = (s) => s.trim().toLowerCase().replace(/[\u2018\u2019]/g, "'").replace(/[\u201c\u201d]/g, '"').replace(/\s+/g, ' '); // iPhones type curly quotes
+export function deleteSection() {
+  if (!isAdmin()) return null;
+  const name = groupTitle(), box = h('input', { autocomplete: 'off', autocapitalize: 'off', placeholder: name, onInput: () => { err.textContent = ''; } });
+  const err = h('div', { class: 'err', role: 'alert' });
+  const count = Object.keys(S.members).filter((u) => u !== S.user.uid).length;
+  const btn = h('button', { class: 'btn', style: 'background:#B3261E', type: 'submit' }, 'Delete this group');
+  return h('form', { class: 'card', onSubmit: async (e) => {
+    e.preventDefault(); err.textContent = '';
+    if (plain(box.value) !== plain(name)) { err.textContent = 'Type the group\'s name exactly: ' + name; box.focus(); return; }
+    btn.disabled = true; S.leaving = true;
+    try {
+      const uid = S.user.uid, b = writeBatch(db);
+      b.update(gdoc(), { deletedAt: serverTimestamp(), deletedBy: uid });
+      if (S.person?.created?.includes(S.groupId)) b.update(personDoc(uid), { created: arrayRemove(S.groupId) }); // makes room for another
+      await b.commit();
+      closeAndSay(name + ' was deleted.');
+    } catch (e2) { S.leaving = false; console.error(e2); err.textContent = friendlyError(e2); btn.disabled = false; }
+  } },
+  h('div', null, h('b', null, name), ' closes for everyone right away' + (count ? ', including the ' + (count === 1 ? 'other golfer' : count + ' other golfers') + ' in it' : '') + '. Its rounds, scores and golfers go with it.'),
+  h('div', null, 'If it was a mistake, any of its admins can bring it back for 30 days. After that it\'s erased for good.'),
+  h('label', null, "To be sure, type the group's name", box), err, btn);
+}
+async function bringBack(id, g) {
+  const name = g.groupName || 'Your group';
+  try { await updateDoc(doc(db, 'groups', id), { deletedAt: deleteField(), deletedBy: deleteField() }); openGroup(id, name + ' is back, with everyone and everything in it.'); }
+  catch (e) { console.error(e); toast(friendlyError(e)); }
+}
 
 // ---------- Joining with a code ----------
 export const NO_CODE = "That invite code doesn't work. It may have been changed or turned off, so ask for a new one.";
@@ -162,9 +226,13 @@ function createCard() {
 }
 
 // ---------- Signed in, but not in a group ----------
+const eraseDay = (g) => new Date(g.deletedAt.toMillis() + 30 * 864e5).toLocaleDateString('en-US', { month: 'long', day: 'numeric' });
 export function screenWelcome() {
   return [header('Welcome', 'Join your group'), h('main', null,
     S.why ? h('div', { class: 'notice', role: 'status' }, S.why) : null,
+    Object.entries(S.deleted).map(([id, g]) => h('div', { class: 'card' }, h('div', { class: 'title' }, (g.groupName || 'Your group') + ' was deleted'),
+      h('div', null, 'You can bring it back until ' + eraseDay(g) + ', with everyone and everything in it.'),
+      h('button', { class: 'btn ghost', onClick: () => bringBack(id, g) }, 'Bring it back'))),
     codeCard(),
     h('div', { class: 'card' }, h('div', { class: 'title' }, 'Were you invited by email or text?'),
       h('div', null, 'Open the link they sent you. If it was to an email address, sign in with that same address.')),

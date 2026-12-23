@@ -7,6 +7,7 @@ import { bestBallPct, setBestBallPct } from '../logic.js';
 import { infoBtn } from './help.js';
 import { go, header, render, tab } from './render.js';
 import { invitesSection } from './invites.js';
+import { deleteSection } from './groups.js';
 import { logoCard } from './rounds.js';
 import { mapboxKeyCard, placesKeyCard } from './courses.js';
 import { feedbackSection } from './profile.js';
@@ -24,7 +25,7 @@ function ballCard() {
 }
 
 // The ••• menu on the Group tab. Each part opens on its own page.
-const SECTIONS = { feedback: 'Feedback', invites: 'Invites', roles: 'Roles', group: 'Name and photo', settings: 'Settings' };
+const SECTIONS = { feedback: 'Feedback', invites: 'Invites', roles: 'Roles', group: 'Name and photo', settings: 'Settings', delete: 'Delete this group' };
 export function groupMenu() {
   const open = (section) => () => go('organizers', { section });
   const fresh = S.feedback.filter((f) => !f.done).length;
@@ -33,6 +34,7 @@ export function groupMenu() {
     { label: 'Roles', run: open('roles') },
     { label: 'Feedback from golfers' + (fresh ? ' (' + fresh + ' new)' : ''), run: open('feedback') },
     { label: 'Settings', run: open('settings') },
+    { label: 'Delete this group', cls: 'danger', run: open('delete') },
   ]);
 }
 
@@ -83,6 +85,7 @@ export function screenOrganizers() {
   let body;
   if (section === 'invites') body = invitesSection();
   else if (section === 'feedback') body = feedbackSection();
+  else if (section === 'delete') body = deleteSection();
   else if (section === 'settings') body = [ballCard(), mapboxKeyCard(), placesKeyCard()];
   else if (section === 'group') {
     const groupName = h('input', { value: S.settings.groupName || '' });

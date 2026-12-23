@@ -14,6 +14,8 @@ rules_version = '2';
 //    one-time invite link; whoever opens it first approves themselves (the number stays admin-only).
 //  - A group has at most one invite code (the QR code holds the same one). Only its admins can see it, change it or turn
 //    it off. Someone an admin removed from the group can't use it to come back.
+//  - Anyone can leave a group, except its last admin. Any admin can delete one: from then on nobody can see or change
+//    anything in it. Its admins can bring it back for 30 days, and then the alerts job erases it.
 //  - Each golfer edits only their own profile and their own sign-up (until the deadline),
 //    and can add or remove guests they bring (until the deadline).
 //  - Admins (organizers on the group, by email) manage golfers, courses, settings, roles and every round.
@@ -46,7 +48,8 @@ service cloud.firestore {
       return signedIn()
         && request.auth.token.email != null
         && request.auth.token.email_verified == true
-        && request.auth.token.email.lower() in get(/databases/$(database)/documents/groups/$(id)).data.organizers;
+        && request.auth.token.email.lower() in get(/databases/$(database)/documents/groups/$(id)).data.organizers
+        && !('deletedAt' in get(/databases/$(database)/documents/groups/$(id)).data);
     }
     // Ids are put into paths above, so they can't hold a slash.
     function isGroupId(id) {
@@ -55,7 +58,8 @@ service cloud.firestore {
 
     // Which groups a login is in, and which one it has open. It only tells the app where to look: being listed here
     // gives no access, because every group checks its own members and approvals.
-    // "created" lists the groups they started. It can only grow, one real new group at a time, so it caps how many.
+    // "created" lists the groups they started, which caps how many. It grows by one real new group at a time, and
+    // shrinks only by one that's deleted.
     match /people/{uid} {
       allow get: if signedIn() && request.auth.uid == uid;
       allow create, update: if signedIn() && request.auth.uid == uid
@@ -67,7 +71,10 @@ service cloud.firestore {
         let before = resource == null ? [] : resource.data.get('created', []);
         let now = request.resource.data.get('created', []);
         let id = request.resource.data.group;
+        let gone = before.removeAll(now);
         return now == before
+          || (gone.size() == 1 && now == before.removeAll(gone)
+              && 'deletedAt' in getAfter(/databases/$(database)/documents/groups/$(gone[0])).data)
           || (now == before.concat([id]) && now.size() <= 3
               && !exists(/databases/$(database)/documents/groups/$(id))
               && existsAfter(/databases/$(database)/documents/groups/$(id)));
@@ -146,12 +153,19 @@ service cloud.firestore {
         return /databases/$(database)/documents/groups/$(groupId);
       }
 
-      function isAdmin() {
+      // Deleted groups stay for 30 days, closed to everyone. Only an admin can still see the name, and bring it back.
+      function isOpen() {
+        return !('deletedAt' in get(groupPath()).data);
+      }
+      function isListedAdmin() {
         return signedIn()
           && request.auth.token.email != null
           && request.auth.token.email_verified == true
           && exists(groupPath())
           && request.auth.token.email.lower() in get(groupPath()).data.organizers;
+      }
+      function isAdmin() {
+        return isListedAdmin() && isOpen();
       }
 
       // Picked by an admin, and listed by uid, or by email if it was before they joined (then that email has to be
@@ -175,7 +189,7 @@ service cloud.firestore {
       }
 
       function isApproved() {
-        return signedIn() && (
+        return signedIn() && isOpen() && (
           exists(/databases/$(database)/documents/groups/$(groupId)/access/$(request.auth.uid))
           || exists(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid))
           || isAdmin());
@@ -183,9 +197,9 @@ service cloud.firestore {
 
       // Admins' emails are in 'organizers' (its name from before there were roles) and organizers' uids (or emails,
       // before they join) in 'roundOrganizers'.
-      allow get: if isApproved();
+      allow get: if isApproved() || isListedAdmin();
       // Starting a group: you're its only admin, and it goes on your own list of groups you started (see people),
-      // which is what stops it at 3. Nobody can list or delete groups.
+      // which is what stops it at 3. Nobody can list groups.
       allow create: if signedIn()
         && request.auth.token.email != null && request.auth.token.email_verified == true
         && groupId.matches('[A-Za-z0-9_-]{16,40}')
@@ -197,7 +211,20 @@ service cloud.firestore {
         && request.resource.data.createdBy == request.auth.uid
         && request.resource.data.createdAt == request.time
         && groupId in getAfter(/databases/$(database)/documents/people/$(request.auth.uid)).data.created;
-      allow update: if isAdmin()
+      // Deleting is a mark on the group, so a mistake can be undone.
+      allow update: if isAdmin() && onlyChanges(['deletedAt', 'deletedBy'])
+        && request.resource.data.deletedAt == request.time && request.resource.data.deletedBy == request.auth.uid;
+      allow update: if isListedAdmin() && !isOpen() && onlyChanges(['deletedAt', 'deletedBy'])
+        && !('deletedAt' in request.resource.data) && !('deletedBy' in request.resource.data);
+      // Leaving: a golfer puts their own name in 'former', so past rounds still show it, and gives up being an organizer.
+      allow update: if isApproved() && onlyChanges(['former', 'roundOrganizers'])
+        && request.resource.data.former.diff(resource.data.get('former', {})).affectedKeys().hasOnly([request.auth.uid])
+        && request.resource.data.former[request.auth.uid].keys().hasOnly(['name', 'left'])
+        && request.resource.data.former[request.auth.uid].left == true
+        && shortText(request.resource.data.former[request.auth.uid], 'name', 80)
+        && request.resource.data.get('roundOrganizers', []) == resource.data.get('roundOrganizers', []).removeAll([request.auth.uid, request.auth.token.get('email', '').lower()])
+        && !existsAfter(/databases/$(database)/documents/groups/$(groupId)/members/$(request.auth.uid));
+      allow update: if isAdmin() && !('deletedAt' in request.resource.data)
         && request.resource.data.organizers.size() > 0
         && (!('roundOrganizers' in request.resource.data)
             || (request.resource.data.roundOrganizers is list && request.resource.data.roundOrganizers.size() <= 200))
@@ -218,7 +245,7 @@ service cloud.firestore {
         allow update: if signedIn()
           && ((request.auth.uid == uid && ownProfileOk()) || (isAdmin() && request.auth.uid != uid))
           && photoOk();
-        allow delete: if isAdmin();
+        allow delete: if isAdmin() || (signedIn() && request.auth.uid == uid);
 
         // Your own profile: only the fields the profile screen saves, sensible lengths, and the email
         // can only be your own confirmed email (the app matches people and admins by it).
@@ -253,24 +280,25 @@ service cloud.firestore {
       match /access/{uid} {
         allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
         allow create: if isAdmin()
-          || (signedIn() && request.auth.uid == uid
+          || (isOpen() && signedIn() && request.auth.uid == uid
               && request.auth.token.email_verified == true
               && exists(/databases/$(database)/documents/groups/$(groupId)/invites/$(request.auth.token.email.lower()))
               && request.resource.data.keys().hasOnly(['via', 'at']))
           // ...or by someone who opened a one-time invite link, in the same write that marks it used.
-          || (signedIn() && request.auth.uid == uid
+          || (isOpen() && signedIn() && request.auth.uid == uid
               && request.resource.data.keys().hasOnly(['via', 'code', 'at'])
               && request.resource.data.code is string
               && !('usedBy' in get(/databases/$(database)/documents/groups/$(groupId)/linkInvites/$(request.resource.data.code)).data)
               && getAfter(/databases/$(database)/documents/groups/$(groupId)/linkInvites/$(request.resource.data.code)).data.usedBy == uid)
-          // ...or by someone with the group's invite code, unless an admin removed them from the group before.
-          || (signedIn() && request.auth.uid == uid
+          // ...or by someone with the group's invite code, unless an admin removed them from the group before (leaving is fine).
+          || (isOpen() && signedIn() && request.auth.uid == uid
               && request.resource.data.keys().hasOnly(['via', 'code', 'at'])
               && request.resource.data.via == 'code'
               && request.resource.data.at == request.time
               && request.resource.data.code == get(/databases/$(database)/documents/groups/$(groupId)/joinCode/current).data.code
-              && !(uid in get(groupPath()).data.get('former', {})));
-        allow update, delete: if isAdmin();
+              && (!(uid in get(groupPath()).data.get('former', {})) || get(groupPath()).data.former[uid].get('left', false) == true));
+        allow update: if isAdmin();
+        allow delete: if isAdmin() || (signedIn() && request.auth.uid == uid);
       }
 
       // Invites: emails an admin added ahead of time, keyed by lower-case email.
@@ -278,6 +306,8 @@ service cloud.firestore {
         allow read: if isAdmin()
           || (signedIn() && request.auth.token.email != null && request.auth.token.email.lower() == email);
         allow write: if isAdmin();
+        // Leaving takes your own invite with you, or it would let you straight back in.
+        allow delete: if signedIn() && request.auth.token.email_verified == true && request.auth.token.email.lower() == email;
       }
 
       // Invite links: an admin adds a name and cell number and texts the person a link with this

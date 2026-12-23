@@ -2,7 +2,7 @@
 import { after, before, beforeEach, test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { assertFails as no, assertSucceeds as yes, initializeTestEnvironment } from '@firebase/rules-unit-testing';
-import { arrayUnion, collection, collectionGroup, deleteDoc, doc, getDoc, getDocs, orderBy, query, serverTimestamp, setDoc, Timestamp, updateDoc, where, writeBatch } from 'firebase/firestore';
+import { arrayUnion, collection, collectionGroup, deleteDoc, doc, getDoc, getDocs, orderBy, query, serverTimestamp, setDoc, Timestamp, updateDoc, where, writeBatch, arrayRemove, deleteField } from 'firebase/firestore';
 
 let env;
 const later = Timestamp.fromMillis(Date.now() + 864e5);
@@ -208,4 +208,45 @@ test('anyone with a confirmed email can start up to 3 groups, and is the only ad
   await yes(start(cy, 2)); await yes(start(cy, 3)); await no(start(cy, 4));
   // Someone else can't put a group on another person's list.
   await no(start(as('red', 'ann'), 5));
+});
+
+const leave = (db, g, id, { name = 'Me', left = true, extra = {}, keep = false } = {}) => {
+  const b = writeBatch(db); b.update(doc(db, 'groups/' + g), { ['former.' + id]: { name, left }, ...extra });
+  if (!keep) b.delete(doc(db, 'groups/' + g + '/members/' + id)); b.delete(doc(db, 'groups/' + g + '/access/' + id)); return b.commit();
+};
+test('leaving: only for yourself, and only for good', async () => {
+  const ann = as('red', 'ann'), org = as('red', 'org'), admin = as('red', 'admin');
+  await no(leave(ann, 'red', 'red-bob')); await no(leave(as('blue', 'ann'), 'red', 'blue-ann')); await no(leave(ann, 'red', 'red-ann', { keep: true })); await no(leave(ann, 'red', 'red-ann', { left: false }));
+  await no(leave(ann, 'red', 'red-ann', { extra: { groupName: 'x' } })); await no(leave(ann, 'red', 'red-ann', { extra: { roundOrganizers: ['red-ann'] } })); await no(leave(ann, 'red', 'red-ann', { extra: { roundOrganizers: [] } }));
+  await no(leave(ann, 'red', 'red-ann', { extra: { 'former.red-bob': { name: 'x', left: true } } })); await no(leave(ann, 'red', 'red-ann', { extra: { organizers: ['ann@red.com'] } }));
+  await yes(leave(ann, 'red', 'red-ann')); await no(getDocs(collection(ann, 'groups/red/members'))); await no(getDoc(doc(ann, 'groups/red')));
+  await yes(leave(org, 'red', 'red-org', { extra: { roundOrganizers: arrayRemove('red-org', 'org@red.com') } }));
+  // They can come back with the code, as a plain member.
+  await yes(join(org, 'red-org', 'red', CODE.red)); await yes(getDocs(collection(org, 'groups/red/members'))); await no(updateDoc(doc(org, 'groups/red/rounds/r1'), { notes: 'x' }));
+  // Their own emailed invite goes with them, and nobody else's.
+  const n = env.authenticatedContext('n', { email: 'new@red.com', email_verified: true }).firestore();
+  await no(deleteDoc(doc(n, 'groups/blue/invites/new@blue.com'))); await yes(deleteDoc(doc(n, 'groups/red/invites/new@red.com')));
+  // The last admin can't step down. With another one, they can.
+  await no(leave(admin, 'red', 'red-admin', { extra: { organizers: arrayRemove('admin@red.com') } }));
+  await yes(updateDoc(doc(admin, 'groups/red'), { organizers: arrayUnion('bob@red.com') })); await yes(leave(admin, 'red', 'red-admin', { extra: { organizers: arrayRemove('admin@red.com') } }));
+  await no(getDocs(collection(admin, 'groups/red/members')));
+});
+test('deleting: admins only, it closes the group to everyone, and an admin can bring it back', async () => {
+  const mark = (db, id, more = {}) => updateDoc(doc(db, 'groups/red'), { deletedAt: serverTimestamp(), deletedBy: id, ...more }), admin = as('red', 'admin');
+  for (const w of ['ann', 'org', 'bob']) await no(mark(as('red', w), 'red-' + w)); await no(mark(as('blue', 'admin'), 'blue-admin'));
+  await no(mark(admin, 'red-ann')); await no(mark(admin, 'red-admin', { groupName: 'x' })); await no(updateDoc(doc(admin, 'groups/red'), { deletedAt: later, deletedBy: 'red-admin' })); await no(deleteDoc(doc(admin, 'groups/red')));
+  await yes(mark(admin, 'red-admin'));
+  for (const w of PEOPLE) { const db = as('red', w); for (const c of ['members', 'rounds', 'rounds/r1/signups', 'courses']) await no(getDocs(collection(db, 'groups/red/' + c))); await no(setDoc(doc(db, 'groups/red/rounds/r1/maybes/red-' + w), { createdAt: serverTimestamp() })); }
+  await no(getDoc(doc(as('red', 'ann'), 'groups/red'))); await yes(getDoc(doc(admin, 'groups/red'))); await no(updateDoc(doc(admin, 'groups/red'), { groupName: 'x' })); await no(updateDoc(doc(admin, 'courseLibrary/red-course'), { phone: '1' }));
+  const n = env.authenticatedContext('n', { email: 'new@red.com', email_verified: true }).firestore();
+  await no(join(n, 'n', 'red', CODE.red)); await no(setDoc(doc(n, 'groups/red/access/n'), { via: 'invite', at: serverTimestamp() }));
+  const back = (db) => updateDoc(doc(db, 'groups/red'), { deletedAt: deleteField(), deletedBy: deleteField() });
+  await no(back(as('red', 'ann'))); await no(back(as('blue', 'admin'))); await yes(back(admin)); await yes(getDocs(collection(as('red', 'ann'), 'groups/red/rounds'))); await yes(join(n, 'n', 'red', CODE.red));
+});
+test('a deleted group no longer counts toward the 3', async () => {
+  await env.withSecurityRulesDisabled(async (ctx) => { await setDoc(doc(ctx.firestore(), 'people/red-admin'), { group: 'red', groups: ['red'], created: ['red', 'blue'] }); });
+  const db = as('red', 'admin'), me = doc(db, 'people/red-admin');
+  await no(updateDoc(me, { created: arrayRemove('red') })); await no(updateDoc(me, { created: arrayRemove('blue') }));
+  const b = writeBatch(db); b.update(doc(db, 'groups/red'), { deletedAt: serverTimestamp(), deletedBy: 'red-admin' }); b.update(me, { created: arrayRemove('red') }); await yes(b.commit());
+  await no(updateDoc(me, { created: arrayRemove('blue') }));
 });

@@ -5,6 +5,7 @@
 //  - a new round was posted
 //  - the evening before you play (after 4 pm in the group's time zone)
 // Each alert is titled with the group's name. It also posts the first group's new feedback from the app as GitHub issues (without the sender's name).
+// It erases groups 30 days after an admin deleted them.
 // What it saw last time is kept in groups/{id}/alertState/{roundId}, which the app can't read or write.
 // On its very first run it only records the current state, so nobody gets a pile of old news.
 import admin from 'firebase-admin';
@@ -42,10 +43,25 @@ let filed = 0;
 
 // One group at a time, looking only at that group's own golfers and rounds. A problem in one doesn't stop the others.
 for (const group of (await db.collection('groups').get()).docs) {
-  try { await runGroup(group); }
+  try { if (group.data().deletedAt) await eraseIfDue(group); else await runGroup(group); }
   catch (e) { console.error('A group failed:', e.code || e.name); process.exitCode = 1; }
 }
 process.exit();
+
+// A deleted group gets no alerts. Its admins can bring it back for 30 days; then everything in it is erased.
+async function eraseIfDue(group) {
+  if (now - group.data().deletedAt.toMillis() < 30 * 864e5 || DRY) return;
+  // Look again right before erasing, in case it was just brought back. The door stays shut: it's still marked.
+  if (!(await group.ref.get()).data()?.deletedAt) return;
+  const remove = admin.firestore.FieldValue.arrayRemove(group.id), b = db.batch();
+  (await db.collection('joinCodes').where('group', '==', group.id).get()).forEach((d) => b.delete(d.ref));
+  for (const list of ['groups', 'created']) (await db.collection('people').where(list, 'array-contains', group.id).get()).forEach((d) => b.update(d.ref, { [list]: remove }));
+  await b.commit();
+  // The group itself goes last, so if this is cut short the next run finishes it.
+  for (const part of await group.ref.listCollections()) await db.recursiveDelete(part);
+  await group.ref.delete();
+  console.log('Erased a group deleted 30 days ago.');
+}
 
 async function runGroup(group) {
   const settings = group.data(), groupRef = group.ref;

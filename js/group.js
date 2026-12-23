@@ -8,7 +8,7 @@ import {
 import { roundState } from './data.js';
 import { back, go, header, navBar, render } from './render.js';
 import { newCode, shareInvite } from './invites.js';
-import { groupSwitch } from './groups.js';
+import { groupSwitch, leaveGroup } from './groups.js';
 import { join, leave } from './rounds.js';
 import { confirmAdmin, groupMenu, mergeRoster, ROLE_NAMES, roleChange, rosterTwin } from './organizer.js';
 
@@ -84,7 +84,8 @@ export function screenGroup() {
     h('div', { class: 'list' }, h('button', { class: 'row hubrow', onClick: () => { S.standings = null; go('standings'); } },
       h('div', { class: 'grow' }, h('div', { class: 'title' }, 'Standings'), h('div', { class: 'muted small' }, "Everyone's average score this year")), svgIcon('M9 6l6 6-6 6'))),
     h('h2', null, list.length + (list.length === 1 ? ' golfer' : ' golfers') + (counts ? ' · ' + counts.on + ' on the app' : '')),
-    h('div', { class: 'list' }, rows)), navBar('group')];
+    h('div', { class: 'list' }, rows),
+    h('button', { class: 'btn quiet', onClick: leaveGroup }, 'Leave this group')), navBar('group')];
 }
 
 // Golfer actions.
