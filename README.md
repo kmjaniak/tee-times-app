@@ -61,7 +61,7 @@ When a change edits cached files, bump `CACHE` in `sw.js` so phones pick it up.
 
 ## Database rules
 
-`firestore.rules` is published with the app, through the Firebase Rules API. It uses the repo secret `FIREBASE_SERVICE_ACCOUNT`, a Google service account key with the Firebase Rules Admin role. Pull requests run the tests in `tests/` too. To run them yourself (needs Java 21): `npm install --prefix scripts && npm install --prefix tests && npm test --prefix tests`.
+`firestore.rules` is published with the app, through the Firebase Rules API. It uses the repo secret `FIREBASE_SERVICE_ACCOUNT`, a Google service account key with the Firebase Rules Admin role. Pull requests run the tests in `tests/` too. To run them yourself (needs Java 21): `npm install --prefix tests && npm test --prefix tests`.
 
 ## Alerts job
 
