@@ -8,7 +8,7 @@ import {
 } from './core.js';
 import { go, header, render } from './render.js';
 import { canScore, roundForScores } from './scores.js';
-import { currentGroups, foursomesSet } from './pairings.js';
+import { canScoreFor, currentGroups, foursomesSet } from './pairings.js';
 import { hasMap, holeMapsButton, keepMyHoles } from './holes.js';
 import { myTeesRow, pickRoundTees, scorecardOf, strokesAt, strokesInfo, strokesText, teeStamp } from './courses.js';
 import { infoBtn } from './help.js';
@@ -117,7 +117,7 @@ async function saveCard(r, uid, sent) {
   } catch (e) {
     console.error(e);
     if (S.user?.uid !== me) return;
-    if (String(e.code).includes('permission-denied')) { settle(); toast("Couldn't save that score. Only golfers in this round can enter scores."); }
+    if (String(e.code).includes('permission-denied')) { settle(); toast("Couldn't save that score. You can only enter scores for your own foursome."); }
     else toast(friendlyError(e));
   } finally {
     clearTimeout(slowTimer); sending.delete(key); slow = false;
@@ -178,8 +178,8 @@ export function screenCard() {
   watchCards(r.id);
   if (!S.cards[r.id]) return [header(courseName(r.courseId), 'Scores', true), h('main', null, h('div', { class: 'center' }, 'Loading…'))];
   if (!canScore(r) || !(st.inRound || org)) return [header(courseName(r.courseId), 'Scores', true), h('main', null, h('div', { class: 'card' }, h('div', { class: 'muted' }, canScore(r) ? "You weren't in this round, so there's no score to enter." : 'You can enter scores on the day of the round.')))];
-  // Your foursome first; other groups are a tap away. While foursomes are a draft, golfers just see everyone.
-  const groups = foursomesSet(r) || org ? currentGroups(r, st).filter((g) => g.players.length) : [{ time: null, players: st.playing }];
+  // Whoever runs the round can score every group, their own first. Golfers score their own foursome, or everyone while it's a draft.
+  const groups = org ? currentGroups(r, st).filter((g) => g.players.length) : [{ time: null, players: canScoreFor(r, st) }];
   const own = groups.findIndex((g) => g.players.includes(uid));
   const gi = groups[S.params.g] ? S.params.g : Math.max(0, own);
   const people = groups[gi]?.players || [];
