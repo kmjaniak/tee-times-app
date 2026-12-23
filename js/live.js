@@ -194,11 +194,14 @@ export function screenCard() {
     h('button', { class: (x.n === hole.n ? 'on' : '') + (done(x.n) ? ' done' : ''), role: 'tab', 'aria-selected': x.n === hole.n ? 'true' : 'false', 'aria-label': 'Hole ' + x.n + (done(x.n) ? ', scored' : ''), onClick: () => to(x.n) }, x.n)));
   setTimeout(() => { const on = strip.querySelector('.on'); if (on) strip.scrollLeft = on.offsetLeft - strip.offsetLeft - strip.clientWidth / 2 + on.offsetWidth / 2; }, 0);
   const bump = (u, d) => { const v = holesOf(r.id, u)[hole.n]; setHole(r.id, u, hole.n, v ? v + d : hole.par || 4); cheerHole(r.id, u, hole); render(true); };
+  // Like on a paper scorecard, a dot by the name for each handicap stroke a golfer gets on this hole. Scores stay gross.
+  const gets = Object.fromEntries(people.map((u) => [u, strokesByHole(strokesAt(S.courses[r.courseId], u, hcpFor(r, u), holes.length, 1, playedTee(r, u)), holes) || {}]));
+  const dots = (u) => { const n = gets[u][hole.n] || 0; return n > 0 ? h('span', { class: 'strokedot', role: 'img', 'aria-label': ', gets ' + (n === 1 ? 'a stroke' : n + ' strokes') }, '•'.repeat(n)) : null; };
   const rows = people.map((u) => {
     const card = holesOf(r.id, u), v = card[hole.n], up = pickedUp(r.id, u)[hole.n];
     const [row] = leaderboard([{ u, holes: card }], holes, false);
     return h('div', { class: 'row' }, avatar(u),
-      h('div', { class: 'grow' }, h('div', { style: 'font-weight:' + (u === uid ? 700 : 600) }, nameOf(u)),
+      h('div', { class: 'grow' }, h('div', { style: 'font-weight:' + (u === uid ? 700 : 600) }, nameOf(u), dots(u)),
         h('div', { class: 'muted small' }, row ? (row.toPar != null ? toParText(row.toPar) + ' · ' : '') + row.gross + ' thru ' + row.thru : 'No scores yet'),
         h('div', { class: 'holeacts' },
           up ? h('span', { class: 'small', style: 'font-weight:600' }, 'Picked up')
@@ -216,6 +219,7 @@ export function screenCard() {
     strip,
     groups.length > 1 ? h('div', { class: 'pills' }, groups.map((g, k) => h('button', { class: 'pill' + (k === gi ? ' on' : ''), 'aria-pressed': k === gi ? 'true' : 'false', onClick: () => { S.params = { id: r.id, g: k }; render(true); } }, fmtTime(g.time) + (k === own ? ' (yours)' : '')))) : null,
     h('div', { class: 'list' }, rows),
+    people.some((u) => Object.values(gets[u]).some((n) => n > 0)) ? h('div', { class: 'muted small' }, h('span', { class: 'strokedot', 'aria-hidden': 'true' }, '•'), ' gets a handicap stroke on this hole. Enter the actual score.', infoBtn('strokes')) : null,
     blanks.length ? h('div', { class: 'notice', role: 'status', style: 'display:flex;flex-direction:column;gap:10px' },
       h('div', null, 'A total is saved once every hole is filled in. Still blank: ' + blanks.map((x) => firstOf(x.u) + ' on ' + x.ns.join(', ')).join('; ') + '.'),
       h('button', { class: 'smallbtn', style: 'align-self:flex-start', onClick: () => to(blanks[0].ns[0]) }, 'Go to hole ' + blanks[0].ns[0])) : null,
