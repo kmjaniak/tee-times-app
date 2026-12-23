@@ -45,6 +45,13 @@ export const foursomesSet = (r) => !!r.pairings?.published;
 export function myGroup(r, st, uid = S.user.uid) {
   return foursomesSet(r) ? currentGroups(r, st).find((x) => x.players.includes(uid)) || null : null;
 }
+// Whose scores you can enter: anyone's if you run the round, otherwise your own foursome's. Until foursomes
+// are approved nobody knows theirs, so anyone in the round can keep score. The database rules check the same.
+export function canScoreFor(r, st) {
+  if (runsRound(r)) return st.playing;
+  if (!st.inRound) return [];
+  return foursomesSet(r) ? myGroup(r, st)?.players || [S.user.uid] : st.playing;
+}
 // Shared since the last change? sharedAt is null for a moment while the server stamps it, which counts as just now.
 const millis = (t) => t ? t.toMillis() : Date.now();
 export const foursomesShared = (r) => foursomesSet(r) && 'sharedAt' in r.pairings && millis(r.pairings.sharedAt) >= millis(r.pairings.updatedAt);

@@ -12,10 +12,10 @@ import { back, go, header, render } from './render.js';
 import { myTeesRow, strokesAt, teeFor, teeStamp } from './courses.js';
 import { cappedTotal, cardTotal, roundTeesRow, watchCards } from './live.js';
 import { infoBtn } from './help.js';
-import { currentGroups, foursomesSet } from './pairings.js';
+import { canScoreFor, currentGroups, foursomesSet } from './pairings.js';
 
 // ---------- Scores and standings ----------
-// After a round, golfers enter their own score (organizers can enter anyone's). Scores are kept per round
+// After a round, golfers enter scores for their foursome (organizers can enter anyone's in their round). Scores are kept per round
 // in rounds/{id}/scores/{uid}, with the golfer's handicap at the time, so standings can show net scores.
 // The app also estimates a handicap from recent scores, using each course's tee ratings from the open
 // course database (looked up automatically) and the World Handicap System's "best of your last 20" table.
@@ -45,7 +45,7 @@ export function screenScores() {
   if (!S.scores[r.id] || !S.cards[r.id]) { if (!S.scores[r.id]) loadScores(r.id).then(() => { if (S.screen === 'scores') render(true); }, (e) => { console.error(e); toast(friendlyError(e)); }); return [header('Scores', courseName(r.courseId), true), h('main', null, h('div', { class: 'center' }, 'Loading…'))]; }
   const org = runsRound(r), uid = S.user.uid, have = scoresOf(r.id);
   const order = currentGroups(r, st).flatMap((g) => g.players);
-  const people = order.filter((u) => org || u === uid);
+  const allowed = new Set(canScoreFor(r, st)), people = order.filter((u) => allowed.has(u));
   const inputs = {};
   const rows = people.map((u) => {
     // Every hole is on the card, so the total comes from there. Changing it means changing the hole.
@@ -55,10 +55,10 @@ export function screenScores() {
     inputs[u] = inp;
     return h('div', { class: 'row' }, avatar(u), h('span', { class: 'grow', style: u === uid ? 'font-weight:700' : '' }, nameOf(u), isGuest(u) ? h('span', { class: 'muted small' }, ' (guest)') : null), inp);
   });
-  const others = org ? [] : order.filter((u) => u !== uid && have[u]);
+  const others = order.filter((u) => !allowed.has(u) && have[u]);
   return [header('Scores', fmtDay(r.date) + ' · ' + courseName(r.courseId), true), h('main', null,
     !playing.includes(uid) && !org ? h('div', { class: 'card' }, h('div', { class: 'muted' }, "You weren't in this round, so there's no score to enter.")) : null,
-    people.length ? [people.every((u) => cardTotal(r, u)) ? h('div', { class: 'muted small' }, 'To change ' + (org ? 'a' : 'your') + ' score, change it on the hole where it\'s wrong. The total follows.') : h('div', { class: 'muted small' }, org ? 'Enter 18-hole scores (the total strokes). Leave a box empty if you don\'t know it.' : 'Your 18-hole score: the total strokes.'),
+    people.length ? [people.every((u) => cardTotal(r, u)) ? h('div', { class: 'muted small' }, 'To change a score, change it on the hole where it\'s wrong. The total follows.') : h('div', { class: 'muted small' }, 'Enter 18-hole scores (the total strokes)' + (org || !foursomesSet(r) ? '.' : ' for your foursome.') + ' Leave a box empty if you don\'t know it.'),
       h('div', { class: 'list' }, rows),
       playing.includes(uid) ? roundTeesRow(r) : null,
       canScore(r) ? h('button', { class: Object.keys(inputs).length ? 'btn ghost' : 'btn', onClick: () => go('card', { id: r.id }) }, people.some((u) => cardTotal(r, u)) ? 'Change scores hole by hole' : 'Enter hole by hole') : null,
@@ -243,7 +243,7 @@ export function screenHistory() {
         : h('div', { class: 'muted' }, playing.length ? playing.map(nameOf).join(', ') : 'Nobody signed up.'),
       scoresSummary(r.id) ? h('div', null, h('b', null, 'Scores: '), scoresSummary(r.id)) : null,
       (st.inRound || runsRound(r)) && playing.length ? h('button', { class: 'smallbtn', style: 'align-self:flex-start', onClick: () => go('scores', { id: r.id }) },
-        runsRound(r) ? 'Enter 18-hole totals' : (scoresOf(r.id)[S.user.uid] ? 'Change my score' : 'Enter my score')) : null,
+        'Enter 18-hole totals') : null,
       playing.length ? h('div', { class: 'btns' },
         st.inRound || runsRound(r) ? h('button', { class: 'smallbtn', onClick: () => go('card', { id: r.id }) }, 'Hole by hole') : null,
         h('button', { class: 'smallbtn', onClick: () => go('live', { id: r.id }) }, 'Leaderboard')) : null);
