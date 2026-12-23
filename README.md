@@ -5,7 +5,7 @@ A golf group app: who's playing, where, and with whom. Plain JavaScript with no 
 ## What it does
 
 - **Rounds**: organizers post rounds and run the ones they post; golfers sign up, with a waitlist when a round is full. Organizers follow three steps on each round: watch sign-ups (adding golfers who don't use the app) and close them, check and approve the foursomes, then share them in a group text. Foursomes are balanced by handicap and mixed up so people don't keep playing with the same golfers, golfers can ask to play with partners, and golfers see their tee time once the foursomes are approved. The home card shows the next round with its weather forecast.
-- **Courses**: the group's courses by state, nearest first (using the phone's location), or A to Z. Golfers can star their favorites, which are listed first. Admins add one by typing its name or tapping "Find courses near me"; one search covers Google Places and OpenGolfAPI, nearest first, and fills in the address, phone, scorecard and tees. Admins can tap "Find hole maps" to pull each hole (tees, greens, bunkers, water) from OpenStreetMap.
+- **Courses**: the group's courses by state, nearest first (using the phone's location), or A to Z. Golfers can star their favorites, which are listed first. A course's page has a photo (from Google, or a satellite view), upcoming rounds there, your own scores there, the scorecard, tees and hole maps, and the admins' notes. Admins add one by typing its name or tapping "Find courses near me"; one search covers Google Places and OpenGolfAPI, nearest first, and fills in the address, phone, scorecard and tees. Admins can tap "Find hole maps" to pull each hole (tees, greens, bunkers, water) from OpenStreetMap.
 - **Hole maps**: satellite photos of each hole from Mapbox, rotated so the tee is at the bottom, with yards to the front, middle and back of the green from where you stand, and how much the hole plays uphill or downhill. Without a Mapbox token the app draws the hole instead.
 - **Scores**: enter a gross score, or score hole by hole for your whole foursome. Members enter scores for their own foursome, organizers for anyone in their round, and admins for anyone. "Picked up" puts down net double bogey so the round still counts. Golfers pick which of a course's tees they play, for handicap estimates. Scores are saved on the phone until there's signal.
 - **Live leaderboard**: on round day everyone sees best ball (foursome against foursome) and individual standings, with or without handicaps (course handicaps from each golfer's tees, given on the hardest holes; best ball uses 75% of them or all, as an admin sets), update as holes are entered. Each golfer can keep private notes on any hole and see their past scores on it.
@@ -20,7 +20,7 @@ A golf group app: who's playing, where, and with whom. Plain JavaScript with no 
 
 - `index.html`: the page and all of the app's styles
 - `app.js`: the starting point; it loads the files in `js/`
-- `js/`: the app's code, one file per area: `core.js` (Firebase, the DOM helper, shared state and helpers), `data.js` (live data), `render.js` (routing, header, tab bar), and `signin`, `invites`, `rounds`, `pairings`, `courses`, `find` (course search, distance and states), `weather`, `scores`, `profile`, `organizer`, `group`, `holes`, `satellite`, `live` (scorecards and the leaderboard), `stats` (My stats), `help`, `jokes` and `joke-list`
+- `js/`: the app's code, one file per area: `core.js` (Firebase, the DOM helper, shared state and helpers), `data.js` (live data), `render.js` (routing, header, tab bar), and `signin`, `invites`, `rounds`, `pairings`, `courses`, `find` (course search, distance and states), `photo` (the picture on a course's page), `weather`, `scores`, `profile`, `organizer`, `group`, `holes`, `satellite`, `live` (scorecards and the leaderboard), `stats` (My stats), `help`, `jokes` and `joke-list`
 - `logic.js`: sign-up/waitlist order and handicap-balanced foursomes, kept separate so the app and the alerts job can share it
 - `config.js`: Firebase web settings (not secret; they ship to every phone)
 - `firestore.rules`: database rules
@@ -34,7 +34,7 @@ None of these need a paid account.
 
 - **Firebase**: sign-in and data.
 - **OpenGolfAPI**: course search, scorecards and tees. No key needed.
-- **Google Places** (optional): more course search results, with street addresses, phones and websites. An admin pastes an API key under Group > ••• > Settings.
+- **Google Places** (optional): more course search results, with street addresses, phones and websites, and the photo on each course's page (1,000 photo views a month are free). An admin pastes an API key under Group > ••• > Settings.
 - **OpenStreetMap** (Nominatim and Overpass): course outlines and hole maps. Fetched once by an admin and saved to Firestore.
 - **Open-Meteo**: weather forecasts and elevation for uphill/downhill.
 - **Mapbox**: satellite photos. An admin pastes a public token (it starts with `pk.`) under Group > ••• > Settings. The token is stored in Firestore, not in this repo.
