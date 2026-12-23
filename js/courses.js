@@ -9,69 +9,52 @@ import { roundState } from './data.js';
 import { courseHandicap, strokesByHole } from '../logic.js';
 import { back, go, header, navBar, render, tab } from './render.js';
 import { infoIcon } from './help.js';
-import { newCode } from './invites.js';
+import { courseFinder, courseSort, findSpots, lastSpot, locate, locateError, milesText, SORTS, sortCourses } from './find.js';
 import { myTime } from './rounds.js';
 import { courseWords, findHoleMaps, hasMap, holeMapsButton } from './holes.js';
 
 // ---------- Course details from OpenGolfAPI ----------
 // OpenGolfAPI is a free, open database of US golf courses (OpenStreetMap data, ODbL license), no key
-// needed. When adding or editing a course, an admin can look the course up and the app saves its
+// needed. When an admin picks a course in the search on the course form (js/find.js), the app saves its
 // tees (rating, slope, yardage), par, hole-by-hole scorecard and a few facts on the course.
 const OG = 'https://api.opengolfapi.org';
 const OG_CREDIT = 'Course data © OpenStreetMap contributors (ODbL) via OpenGolfAPI';
-const ogSearch = async (q, near) => (await (await fetch(OG + '/v1/courses/search?q=' + encodeURIComponent(q) + (near ? '&lat=' + near.lat + '&lng=' + near.lng : ''))).json()).courses || [];
+export async function ogSearch(q, near, more = {}) {
+  const res = await fetch(OG + '/v1/courses/search?' + new URLSearchParams({ ...(q ? { q } : {}), ...(near ? { lat: near.lat, lng: near.lng } : {}), ...more }));
+  if (!res.ok) throw new Error('course database ' + res.status);
+  return (await res.json()).courses || [];
+}
 // Keep just what the app shows, without empty values.
 function ogTrim(d) {
   const num = (v) => (typeof v === 'number' && isFinite(v) ? v : null);
   return {
     id: d.id, name: d.course_name || d.club_name || '', par: num(d.par), holes: num(d.holes), yardage: num(d.yardage),
-    type: d.type || null, architect: d.architect || null, yearBuilt: num(d.year_built),
+    state: d.state || null, type: d.type || null, architect: d.architect || null, yearBuilt: num(d.year_built),
     tees: (d.tees || []).filter((t) => t.tee_name).map((t) => ({ name: t.tee_name, color: (t.tee_color || '').toLowerCase(), gender: t.gender || '', rating: num(t.course_rating), slope: num(t.slope), par: num(t.par), yardage: num(t.yardage) })),
     scorecard: (d.holes_data || []).map((x) => ({ n: x.number, par: num(x.par), hcp: num(x.handicap_index), yards: x.yardages || {} })),
     facilities: Object.entries(d.facilities || {}).filter(([, v]) => v === true).map(([k]) => k.replace(/_/g, ' ')),
   };
 }
-async function ogDetail(id) {
-  const d = await (await fetch(OG + '/api/v1/courses/' + encodeURIComponent(id))).json();
+export async function ogDetail(id) {
+  const res = await fetch(OG + '/api/v1/courses/' + encodeURIComponent(id));
+  if (!res.ok) throw new Error('course database ' + res.status);
+  const d = await res.json();
   return { og: ogTrim(d), lat: d.lat ?? null, lng: d.lng ?? null, phone: d.phone || '', website: d.website || '', city: d.city || '', state: d.state || '' };
 }
 // The database has some half-filled courses: missing holes, or every hole down as par 4. Those cards are worse
 // than none, so the app only uses one that covers 9, 18 or 27 holes with a believable mix of pars.
-const fullCard = (og) => { const x = og?.scorecard || []; return x.length > 0 && x.length % 9 === 0 && x.every((q) => q.par) && new Set(x.map((q) => q.par)).size > 1; };
+export const fullCard = (og) => { const x = og?.scorecard || []; return x.length > 0 && x.length % 9 === 0 && x.every((q) => q.par) && new Set(x.map((q) => q.par)).size > 1; };
 export const scorecardOf = (c) => (fullCard(c?.og) ? c.og.scorecard : []);
 const kmApart = (a, b) => Math.hypot((a.lat - b.lat) * 111, (a.lng - b.lng) * 111 * Math.cos(a.lat * Math.PI / 180));
 // Some courses are listed twice, once half-filled. When this entry has no usable scorecard, look for the other one:
 // within 3 km, with the same words in its name.
-async function fullerEntry(det) {
+export async function fullerEntry(det) {
   const words = courseWords(det.og.name);
   if (fullCard(det.og) || det.lat == null || !words.length) return det;
   const list = (await ogSearch(words.join(' '), det)).filter((x) => x.id !== det.og.id && kmApart(det, { lat: x.latitude, lng: x.longitude }) < 3
     && words.every((w) => courseWords(x.course_name || x.name).includes(w)));
   for (const x of list.slice(0, 3)) { const other = await ogDetail(x.id); if (fullCard(other.og)) return other; }
   return det;
-}
-// The lookup box on the course form. onPick gets the saved details.
-function ogLookup(nameInput, onPick) {
-  const box = h('div', { style: 'display:flex;flex-direction:column;gap:8px' });
-  const results = h('div', { class: 'list' }); results.hidden = true;
-  const btn = h('button', { class: 'btn ghost', type: 'button', onClick: async () => {
-    const q = nameInput.value.trim();
-    if (q.length < 3) { toast('Type the course name first.'); return; }
-    btn.disabled = true; btn.textContent = 'Looking…';
-    try {
-      const list = await ogSearch(q);
-      results.replaceChildren(...(list.length ? list.slice(0, 6).map((x) => h('button', { type: 'button', class: 'row hubrow', onClick: async () => {
-        results.hidden = true;
-        try { const det = await fullerEntry(await ogDetail(x.id)); onPick(det); }
-        catch (e) { console.error(e); toast("Couldn't get that course's scorecard. Try again later."); }
-      } }, h('div', { class: 'grow' }, h('div', { style: 'font-weight:600' }, x.course_name || x.name), h('div', { class: 'muted small' }, [x.city, x.state].filter(Boolean).join(', ') + (x.par ? ' · par ' + x.par : ''))))) 
-        : [h('div', { class: 'row muted small' }, 'No match in the open course database. Try a shorter name, like just "Baytowne".')]));
-      results.hidden = false;
-    } catch (e) { console.error(e); toast("The course database isn't answering right now. Try again later."); }
-    btn.disabled = false; btn.textContent = 'Get scorecard and tees';
-  } }, 'Get scorecard and tees');
-  box.append(btn, results);
-  return box;
 }
 // Looks a course up in the course database by itself (admins' phones, once per course) and saves the
 // match when it's clearly the same course: close to its map position, or the only result in its state.
@@ -214,12 +197,28 @@ function teesAndScorecard(c) {
 }
 
 // ---------- Courses ----------
+let finding = false;
+// Nearest first needs your location, and a position for each course. Until both are in, the list stays A to Z.
+async function findNearest() {
+  if (finding) return;
+  finding = true;
+  try { await locate(); await findSpots(Object.values(S.courses).filter((c) => !c.hidden)); }
+  catch (e) { console.error(e); localStorage.setItem('courseSort', 'state'); toast(locateError(e)); }
+  finally { finding = false; if (S.screen === 'courses') render(true); }
+}
 export function screenCourses() {
-  const list = Object.values(S.courses).filter((c) => !c.hidden).sort((a, b) => a.name.localeCompare(b.name));
+  const list = Object.values(S.courses).filter((c) => !c.hidden);
+  const how = courseSort(), from = lastSpot();
+  if (how === 'near' && !from && list.length > 1) setTimeout(findNearest, 0);
+  const row = ({ c, miles }) => h('button', { class: 'row hubrow', onClick: () => go('course', { id: c.id }) },
+    h('div', { class: 'grow' }, h('div', { class: 'title' }, c.name), c.address ? h('div', { class: 'muted small' }, c.address) : null),
+    isFinite(miles) ? h('span', { class: 'muted small miles' }, milesText(miles)) : null,
+    svgIcon('M9 6l6 6-6 6'));
   return [header('Where we play', 'Courses'), h('main', null,
-    list.length ? h('div', { class: 'list' }, list.map((c) => h('button', { class: 'row', style: 'width:100%;background:none;border-left:0;border-right:0;border-bottom:0;text-align:left', onClick: () => go('course', { id: c.id }) },
-      h('div', { class: 'grow' }, h('div', { class: 'title' }, c.name), c.address ? h('div', { class: 'muted small' }, c.address) : null),
-      svgIcon('M9 6l6 6-6 6'))))
+    list.length > 1 ? h('div', { class: 'pills', role: 'group', 'aria-label': 'Sort courses' }, SORTS.map(([key, label]) => h('button', { class: 'pill' + (how === key ? ' on' : ''), 'aria-pressed': String(how === key),
+      onClick: () => { localStorage.setItem('courseSort', key); if (key === 'near') findNearest(); render(true); } }, label))) : null,
+    how === 'near' && !from && list.length > 1 ? h('div', { class: 'muted small', role: 'status' }, 'Finding you…') : null,
+    list.length ? sortCourses(list, list.length > 1 ? how : 'az', from).map((g) => [g.title ? h('h2', null, g.title) : null, h('div', { class: 'list' }, g.items.map(row))])
       : h('div', { class: 'card' }, h('div', { class: 'muted' }, isAdmin() ? 'Add the courses your group plays.' : 'No courses added yet.')),
     isAdmin() ? h('button', { class: 'btn dashed', onClick: () => go('editCourse', {}) }, '+ Add a course') : null), navBar('courses')];
 }
@@ -258,7 +257,7 @@ function upcomingAt(courseId) {
 export function screenEditCourse() {
   const c = S.params.id ? S.courses[S.params.id] : null;
   const f = (ph, v, type) => h('input', { placeholder: ph, value: v || '', type: type || 'text' });
-  const name = f(S.settings?.placesKey ? 'Start typing to search Google' : 'Oak Ridge Country Club', c?.name), address = f('Street, city', c?.address), phone = f('Pro shop phone', c?.phone, 'tel'), website = f('Website', c?.website, 'url');
+  const name = f('Start typing to search', c?.name), address = f('Street, city', c?.address), phone = f('Pro shop phone', c?.phone, 'tel'), website = f('Website', c?.website, 'url');
   const notes = h('textarea', { placeholder: 'Green fees, cart rules, dress code' }, c?.notes || '');
   const geo = { lat: c?.lat ?? null, lng: c?.lng ?? null, address: c?.address || '' }; // map position, for the weather
   let og = c?.og || null;
@@ -268,34 +267,44 @@ export function screenEditCourse() {
   };
   const err = h('div', { class: 'err' });
   drawOg();
+  // Picking a search result fills in the form. A second pick replaces what the first one filled in, but on a course
+  // that's already saved, only Google's details replace what's there.
+  const filled = {};
+  const fill = (key, input, v, sure) => {
+    if (input.value && input.value !== filled[key] && !(sure && v)) return;
+    input.value = filled[key] = v;
+  };
+  const onPick = (d) => {
+    name.value = d.name;
+    const sure = d.google || !c;
+    fill('address', address, d.address, sure); fill('phone', phone, d.phone, sure); fill('website', website, d.website, sure);
+    Object.assign(geo, { lat: d.lat, lng: d.lng, address: address.value.trim() });
+    // No scorecard for this one: keep the old card only if it's the same course.
+    if (d.og) og = d.og; else if (og && courseWords(og.name).join(' ') !== courseWords(d.name).join(' ')) og = null;
+    drawOg();
+    toast((fullCard(d.og) ? 'Filled in, with the scorecard' + (og.tees.length ? ' and ' + og.tees.length + ' tees' : '') : "Filled in. This course's hole-by-hole scorecard isn't on file") + '. Check it over, then tap Save course.');
+  };
+  const save = h('button', { class: 'btn' }, 'Save course');
+  save.addEventListener('click', () => {
+    if (!name.value.trim()) { err.textContent = 'Give the course a name.'; return; }
+    const moved = address.value.trim() !== geo.address; // typed a new address by hand: look the position up again later
+    const data = { name: name.value.trim(), address: address.value.trim(), phone: phone.value.trim(), website: website.value.trim(), notes: notes.value.trim(),
+      lat: moved ? null : geo.lat, lng: moved ? null : geo.lng, og };
+    safely(async () => {
+      let id = c?.id;
+      if (c) await updateDoc(doc(db, 'courses', c.id), data); else id = (await addDoc(collection(db, 'courses'), data)).id;
+      if (!data.og) autoMatchCourse({ id, ...data });
+      if (!S.maps[id]) findHoleMaps({ id, ...data }, true);
+      back();
+    }, 'Course saved.');
+  });
+  const finder = courseFinder(name, { nearby: !c, onPick, busy: (on) => { save.disabled = on; } });
   return [header(c ? 'Edit course' : 'New course', c ? c.name : 'Add a course', true), h('main', null,
     h('div', { class: 'card' },
-      h('label', null, 'Name', name), S.settings?.placesKey ? courseSearch(name, { name, address, phone, website, geo }) : null, h('label', null, 'Address', address), h('label', null, 'Phone', phone), h('label', null, 'Website', website), h('label', null, 'Notes', notes),
-      ogLookup(name, (det) => {
-        og = det.og;
-        if (!phone.value && det.phone) phone.value = det.phone;
-        if (!website.value && det.website) website.value = det.website;
-        if (!address.value && det.city) address.value = [det.city, det.state].filter(Boolean).join(', ');
-        if (geo.lat == null && det.lat != null) Object.assign(geo, { lat: det.lat, lng: det.lng, address: address.value });
-        drawOg();
-        toast((fullCard(og) ? 'Got the scorecard' + (og.tees.length ? ' and ' + og.tees.length + ' tees' : '') : 'Got the course, but its hole-by-hole scorecard isn\'t in the database') + '. Tap Save course to keep it.');
-      }),
+      h('label', null, 'Name', name), finder, h('label', null, 'Address', address), h('label', null, 'Phone', phone), h('label', null, 'Website', website), h('label', null, 'Notes', notes),
       ogNote,
-
       err,
-      h('button', { class: 'btn', onClick: () => {
-        if (!name.value.trim()) { err.textContent = 'Give the course a name.'; return; }
-        const moved = address.value.trim() !== geo.address; // typed a new address by hand: look the position up again later
-        const data = { name: name.value.trim(), address: address.value.trim(), phone: phone.value.trim(), website: website.value.trim(), notes: notes.value.trim(),
-          lat: moved ? null : geo.lat, lng: moved ? null : geo.lng, og };
-        safely(async () => {
-          let id = c?.id;
-          if (c) await updateDoc(doc(db, 'courses', c.id), data); else id = (await addDoc(collection(db, 'courses'), data)).id;
-          if (!data.og) autoMatchCourse({ id, ...data });
-          if (!S.maps[id]) findHoleMaps({ id, ...data }, true);
-          back();
-        }, 'Course saved.');
-      } }, 'Save course'),
+      save,
       c ? h('button', { class: 'btn danger', onClick: () => { if (confirm('Delete ' + c.name + '?')) safely(() => removeCourse(c)); } }, 'Delete course') : null),
     c ? holeMapsCard(c) : null)];
 }
@@ -318,57 +327,6 @@ function holeMapsCard(c) {
     h('div', { class: 'muted small' }, (S.maps[c.id] ? S.maps[c.id].holes.length + ' holes saved. ' : '') + 'They come from OpenStreetMap, where volunteers draw them. Look again to pick up changes.'), btn);
 }
 
-// Course search: suggestions from Google Places as you type a name; picking one fills in the details.
-// The key is pasted by an admin in the group's Settings (kept in the database, not in the code), and only
-// works from this site. Google bills per request, so searches wait for a pause in typing and need 3+ letters.
-const PLACES = 'https://places.googleapis.com/v1/';
-function courseSearch(input, fields) {
-  const box = h('div', { class: 'list', style: 'margin-top:-6px' });
-  box.hidden = true;
-  let timer = 0, seq = 0, session = newCode(), picked = false;
-  const placesFetch = async (path, opts = {}) => {
-    const r = await fetch(PLACES + path, { ...opts, headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': S.settings.placesKey, ...(opts.headers || {}) } });
-    if (!r.ok) throw new Error('places ' + r.status);
-    return r.json();
-  };
-  const show = (rows) => { box.replaceChildren(...rows); box.hidden = !rows.length; };
-  const pick = async (p) => {
-    show([]); picked = true; input.value = p.structuredFormat?.mainText?.text || p.text?.text || input.value;
-    try {
-      const d = await placesFetch('places/' + encodeURIComponent(p.placeId) + '?sessionToken=' + session, { headers: { 'X-Goog-FieldMask': 'displayName,formattedAddress,nationalPhoneNumber,websiteUri,location' } });
-      if (d.displayName?.text) fields.name.value = d.displayName.text;
-      if (d.formattedAddress) fields.address.value = d.formattedAddress.replace(/, (USA|United States)$/, '');
-      if (d.nationalPhoneNumber) fields.phone.value = d.nationalPhoneNumber;
-      if (d.websiteUri) fields.website.value = d.websiteUri;
-      if (d.location && fields.geo) Object.assign(fields.geo, { lat: d.location.latitude, lng: d.location.longitude, address: fields.address.value });
-      toast('Filled in from Google. Check it over, then tap Save course.');
-    } catch (e) { console.error(e); toast("Couldn't get that course's details. You can type them in."); }
-    session = newCode(); // a new search session after each pick
-  };
-  input.addEventListener('input', () => {
-    clearTimeout(timer); picked = false;
-    const q = input.value.trim();
-    if (q.length < 3) { show([]); return; }
-    timer = setTimeout(async () => {
-      const mine = ++seq;
-      try {
-        const res = await placesFetch('places:autocomplete', { method: 'POST', body: JSON.stringify({ input: q, includedRegionCodes: ['us'], sessionToken: session }) });
-        if (mine !== seq || picked) return;
-        // Any matching place (many country clubs aren't filed as golf courses), golf-related ones first.
-        const golfy = (p) => (p.types || []).some((t) => /golf|country_club|sports_club/.test(t)) || /golf|country club|\bcc\b|links/i.test(p.text?.text || '');
-        const list = (res.suggestions || []).map((x) => x.placePrediction).filter(Boolean)
-          .sort((a, b) => golfy(b) - golfy(a)).slice(0, 5);
-        show(list.map((p) => h('button', { type: 'button', class: 'row', style: 'width:100%;background:none;border-left:0;border-right:0;border-bottom:0;text-align:left', onClick: () => pick(p) },
-          h('div', { class: 'grow' }, h('div', { style: 'font-weight:600' }, p.structuredFormat?.mainText?.text || p.text?.text || ''),
-            p.structuredFormat?.secondaryText?.text ? h('div', { class: 'muted small' }, p.structuredFormat.secondaryText.text) : null))));
-      } catch (e) {
-        console.error(e);
-        if (mine === seq) show([h('div', { class: 'row muted small' }, "Course search isn't working right now (it may have hit today's limit). Type the details in instead.")]);
-      }
-    }, 400);
-  });
-  return box;
-}
 // Satellite photos for hole maps come from Mapbox. Its public key (starts with pk.) is safe to keep in the
 // database; it should be limited to this site in the Mapbox account.
 export function mapboxKeyCard() {
@@ -389,7 +347,7 @@ export function placesKeyCard() {
   const key = h('input', { autocomplete: 'off', placeholder: 'Paste the Google API key', value: S.settings.placesKey || '' });
   return [h('h2', null, 'Course search'),
     h('div', { class: 'card' },
-      h('div', { class: 'muted small' }, 'With a Google Places API key, typing a course name when adding a course suggests matches and fills in the address, phone and website.'),
+      h('div', { class: 'muted small' }, 'Searching for a course works without a key. With a Google Places API key it also finds places the open course database misses, and fills in the street address, phone and website.'),
       h('label', null, 'Google API key', key),
-      h('button', { class: 'btn ghost', onClick: () => safely(() => updateDoc(doc(db, 'settings', 'app'), { placesKey: key.value.trim() }), key.value.trim() ? 'Saved. Try it under Courses › Add a course.' : 'Course search turned off.') }, 'Save key'))];
+      h('button', { class: 'btn ghost', onClick: () => safely(() => updateDoc(doc(db, 'settings', 'app'), { placesKey: key.value.trim() }), key.value.trim() ? 'Saved. Try it under Courses › Add a course.' : 'Google results turned off.') }, 'Save key'))];
 }

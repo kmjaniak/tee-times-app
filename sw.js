@@ -2,7 +2,7 @@
 // Data always comes live from Firebase; only the app's own files are cached.
 const CACHE = 'tee-times-v44';
 const FILES = ['./', './index.html', './app.js', './logic.js', './config.js', './manifest.webmanifest', './icons/icon-192.png',
-  './js/core.js', './js/courses.js', './js/data.js', './js/group.js', './js/help.js', './js/holes.js', './js/invites.js', './js/joke-list.js', './js/live.js', './js/jokes.js', './js/organizer.js',
+  './js/core.js', './js/courses.js', './js/data.js', './js/find.js', './js/group.js', './js/help.js', './js/holes.js', './js/invites.js', './js/joke-list.js', './js/live.js', './js/jokes.js', './js/organizer.js',
   './js/pairings.js', './js/profile.js', './js/render.js', './js/rounds.js', './js/satellite.js', './js/scores.js', './js/signin.js', './js/stats.js', './js/weather.js'];
 
 self.addEventListener('install', (e) => {
