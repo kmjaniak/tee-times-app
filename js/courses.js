@@ -15,6 +15,7 @@ import { courseFinder, courseSort, findSpots, lastSpot, locate, locateError, mil
 import { myTime } from './rounds.js';
 import { courseWords, findHoleMaps, hasMap } from './holes.js';
 import { coursePhoto } from './photo.js';
+import { groupSwitch } from './groups.js';
 
 // ---------- Course details from OpenGolfAPI ----------
 // OpenGolfAPI is a free, open database of US golf courses (OpenStreetMap data, ODbL license), no key
@@ -297,7 +298,7 @@ export function screenCourses() {
   const sorted = (cs) => (cs.length ? sortCourses(cs, list.length > 1 ? how : 'az', from) : []);
   const favs = list.filter((c) => isFavorite(c.id)), rest = sorted(list.filter((c) => !isFavorite(c.id)));
   const groups = !favs.length ? rest : [{ title: 'Favorites', items: sorted(favs).flatMap((g) => g.items) }, ...rest.map((g) => ({ ...g, title: g.title || 'Other courses' }))];
-  return [header('Where we play', 'Courses'), h('main', null,
+  return [header(groupSwitch(), 'Courses'), h('main', null,
     list.length > 1 ? h('div', { class: 'pills', role: 'group', 'aria-label': 'Sort courses' }, SORTS.map(([key, label]) => h('button', { class: 'pill' + (how === key ? ' on' : ''), 'aria-pressed': String(how === key),
       onClick: () => { localStorage.setItem('courseSort', key); if (key === 'near') findNearest(); render(true); } }, label))) : null,
     how === 'near' && !from && list.length > 1 ? h('div', { class: 'muted small', role: 'status' }, 'Finding you…') : null,
