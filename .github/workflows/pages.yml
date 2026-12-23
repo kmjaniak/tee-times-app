@@ -12,71 +12,13 @@ permissions:
   id-token: write
 concurrency:
   group: pages
-  cancel-in-progress: false # never stop halfway through the move below
-env:
-  PROJECT: golf-group-d0f21
+  cancel-in-progress: false
 jobs:
-  # The one-time move to a section per group: rehearse on a copy, lock the old data with the new rules, copy it for
-  # real, then publish the app. If the rehearsal fails, nothing has changed.
-  # Once it has run, delete "rehearse" and "move" here, scripts/move-to-groups.mjs, tests/rehearse.mjs and tests/move.test.mjs.
-  rehearse:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - uses: google-github-actions/auth@v2
-        with:
-          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 21
-      - run: npm ci --prefix scripts --no-audit --no-fund && npm ci --prefix tests --no-audit --no-fund
-      - id: check
-        shell: bash # so a failed check isn't hidden by tee
-        run: |
-          node scripts/move-to-groups.mjs check | tee "$RUNNER_TEMP/check.txt"
-          if grep -q "Already moved" "$RUNNER_TEMP/check.txt"; then echo "moved=yes" >> "$GITHUB_OUTPUT"; fi
-      - if: steps.check.outputs.moved != 'yes'
-        run: node tests/rehearse.mjs save "$RUNNER_TEMP/copy.json"
-      - if: steps.check.outputs.moved != 'yes'
-        env:
-          RULES_WAIT: 0
-        run: >
-          tests/node_modules/.bin/firebase emulators:exec --project "$PROJECT" --only firestore
-          "node tests/rehearse.mjs load $RUNNER_TEMP/copy.json && node scripts/move-to-groups.mjs && node tests/rehearse.mjs same $RUNNER_TEMP/copy.json"
   rules:
-    needs: rehearse
     uses: ./.github/workflows/firestore-rules.yml
     secrets: inherit
-  move:
-    needs: rules
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 2
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - uses: google-github-actions/auth@v2
-        with:
-          credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-      - uses: google-github-actions/setup-gcloud@v2
-      - run: npm ci --prefix scripts --no-audit --no-fund
-      - id: copy
-        run: node scripts/move-to-groups.mjs
-      # The old app is still online if the copy stopped, so give it its old rules back.
-      - if: failure() && steps.copy.outcome == 'failure'
-        run: |
-          git show HEAD^:firestore.rules > /tmp/before.rules
-          bash scripts/publish-rules.sh /tmp/before.rules
   deploy:
-    needs: move
+    needs: rules
     runs-on: ubuntu-latest
     environment:
       name: github-pages
