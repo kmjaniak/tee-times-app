@@ -102,6 +102,14 @@ function restoreFocus(k) {
   const el = [...app.querySelectorAll(k.sig.split('|')[0])].filter((x) => focusSig(x) === k.sig)[k.n];
   el?.focus({ preventScroll: true });
 }
+// The header is frozen at the top (index.html). With very large text or a phone on its side it could cover too much
+// of the page, so there it scrolls away instead. --head keeps a field or answer we jump to out from under it.
+function fitHeader() {
+  const tall = app.querySelector('header')?.offsetHeight || 0, root = document.documentElement, frozen = tall <= window.innerHeight * 0.28;
+  root.classList.toggle('tallhead', !frozen);
+  root.style.setProperty('--head', (frozen ? tall : 0) + 'px');
+}
+window.addEventListener('resize', fitHeader);
 export function render(force) {
   if (!force && isFormScreen()) return; // don't wipe what someone is typing
   let view = route().flat(Infinity).filter(Boolean);
@@ -130,6 +138,7 @@ export function render(force) {
     }
   }
   tickCountdowns();
+  fitHeader();
   setTimeout(autoMergeRoster, 0);
 }
 
@@ -180,7 +189,7 @@ function route() {
 export function header(kicker, title, withBack, right, cls) {
   return h('header', cls ? { class: cls } : null,
     withBack ? h('button', { class: 'iconbtn', 'aria-label': 'Back', onClick: back }, svgIcon('M15 6l-6 6 6 6')) : null,
-    h('div', { class: 'titles' }, h('div', { class: 'kicker' }, kicker), h('h1', null, title)), right || null);
+    h('div', { class: 'titles' }, h('div', { class: 'kicker' }, kicker), h('h1', { class: String(title).length > 24 ? 'long' : null }, title)), right || null);
 }
 // Admins see a red count on the Group tab while someone is waiting to be approved or there's new feedback.
 export function navBar(active) {
