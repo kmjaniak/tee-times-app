@@ -222,13 +222,13 @@ export function screenCard() {
     landed = null;
   };
   // Like on a paper scorecard, a dot by the name for each handicap stroke a golfer gets on this hole. Scores stay gross.
-  // When best ball gives golfers only part of their strokes, a solid dot counts there and a ring counts only in their own score.
-  const pct = groupsToCompare(r, st).length > 1 ? ballPct(r) : 100;
-  const fall = (u, share) => strokesByHole(strokesAt(S.courses[r.courseId], u, hcpFor(r, u), holes.length, share, playedTee(r, u)), holes) || {};
-  const gets = Object.fromEntries(people.map((u) => [u, fall(u, 1)])), inBall = pct === 100 ? gets : Object.fromEntries(people.map((u) => [u, fall(u, pct / 100)]));
+  // The dots: strokes each golfer gets on this hole. While foursomes compete, they're the strokes that count in best ball,
+  // which can be only part of everyone's.
+  const bet = groupsToCompare(r, st).length > 1;
+  const gets = Object.fromEntries(people.map((u) => [u, strokesByHole(strokesAt(S.courses[r.courseId], u, hcpFor(r, u), holes.length, bet ? ballPct(r) / 100 : 1, playedTee(r, u)), holes) || {}]));
   const dots = (u) => {
-    const n = gets[u][hole.n] || 0, ball = Math.min(n, Math.max(0, inBall[u][hole.n] || 0));
-    return n > 0 ? h('span', { class: 'strokedots', role: 'img', 'aria-label': ', gets ' + (n === 1 ? 'a stroke' : n + ' strokes') + (pct === 100 ? '' : ball === n ? ', counted in best ball' : ', ' + (ball || 'none') + ' in best ball') }, Array.from({ length: n }, (_, k) => h('i', { class: k < ball ? '' : 'ring' }))) : null;
+    const n = gets[u][hole.n] || 0;
+    return n > 0 ? h('span', { class: 'strokedots', role: 'img', 'aria-label': ', gets ' + (n === 1 ? 'a stroke' : n + ' strokes') + (bet ? ' in best ball' : '') }, Array.from({ length: n }, () => h('i'))) : null;
   };
   // "Tom W.", so every golfer fits on one line beside the buttons. The full name if two would look the same.
   const short = (u) => { const w = nameOf(u).split(/\s+/).filter(Boolean); return w.length > 1 ? w[0] + ' ' + w[w.length - 1][0] + '.' : nameOf(u); };
@@ -277,7 +277,7 @@ export function screenCard() {
     h('div', { class: 'list' }, rows),
     gapText ? h('button', { class: 'linkbtn gapline', onClick: () => to(gaps[0].n) }, gapText + ' ›') : null,
     slow ? h('div', { class: 'notice', role: 'status' }, 'Weak signal. Your scores are safe on this phone.')
-      : people.some((u) => Object.values(gets[u]).some((n) => n > 0)) ? h('div', { class: 'muted small' }, h('span', { class: 'strokedots', 'aria-hidden': 'true' }, h('i')), pct === 100 ? ' = handicap stroke on this hole' : [' stroke in best ball', h('span', { class: 'strokedots second', 'aria-hidden': 'true' }, h('i', { class: 'ring' })), ' own score only'], infoBtn('strokes')) : null,
+      : people.some((u) => Object.values(gets[u]).some((n) => n > 0)) ? h('div', { class: 'muted small' }, h('span', { class: 'strokedots', 'aria-hidden': 'true' }, h('i')), bet ? ' = gets 1 stroke off here in best ball' : ' = gets 1 stroke off here', infoBtn('strokes')) : null,
     st.inRound ? roundTeesRow(r) : null,
     started ? h('div', { class: 'muted small' }, 'How scoring works', infoBtn('scores'))
       : h('div', { class: 'muted small' }, 'Tap the number of strokes, and it moves on to the next golfer. Tap a golfer to change their score. One person can keep score for the foursome, and the whole group can see it. "Picked up" fills in a score for the hole.', infoBtn('pickup')),

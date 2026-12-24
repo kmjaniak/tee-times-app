@@ -16,7 +16,7 @@ import { screenCard, screenLive } from './live.js';
 import { screenStats } from './stats.js';
 import { screenTrophies } from './trophies.js';
 import { cheerWinner } from './celebrate.js';
-import { pauseGps } from './satellite.js';
+import { resumeGps } from './satellite.js';
 
 // Tapping a phone alert opens ...?round=ID&group=ID, which goes straight to that round once everything has loaded.
 let openRound = arrival.round;
@@ -143,7 +143,7 @@ export function render(force) {
   let view = route().flat(Infinity).filter(Boolean);
   matchHistory();
   setTimeout(cheerWinner, 0);
-  if (S.screen !== 'hole' && S.gps.watch != null) pauseGps();
+  if (S.screen === 'card') resumeGps(); // so yards are ready when they open the map
   const key = S.screen + '|' + (S.params?.id || S.params?.section || S.params?.topic || '');
   if (key === lastScreenKey) {
     const probe = document.createElement('div');

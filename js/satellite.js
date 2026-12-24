@@ -1,5 +1,5 @@
 // Satellite hole view with GPS yardages (Mapbox tiles).
-import { h, S, svgIcon, toast, todayStr } from './core.js';
+import { h, S, svgIcon, toast } from './core.js';
 import { render } from './render.js';
 import { holeLength, svgEl } from './holes.js';
 
@@ -42,15 +42,14 @@ function holeElevation(key, tee, green, done) {
   return undefined;
 }
 const elevText = (dy) => dy == null ? '' : Math.abs(dy) < 2 ? 'Plays flat' : 'Plays ' + Math.round(Math.abs(dy)) + ' yds ' + (dy > 0 ? 'uphill' : 'downhill');
-// GPS: one watch while the hole screen is open. Once turned on it's on for the day: it pauses off the map, to save the
-// battery, and starts again by itself. A spot from a moment ago shows until the new one is in.
-const gpsWanted = () => localStorage.getItem('gps') === todayStr();
+// GPS: one watch for the whole app. Once a golfer turns it on, this phone remembers: it starts by itself with the first
+// scoring page or hole map, and stays on through every page until the app closes or they turn it off.
+export function resumeGps() { if (localStorage.getItem('gps')) startGps(); }
 function startGps() {
   if (S.gps.watch != null || !navigator.geolocation) return;
-  S.gps.on = true; localStorage.setItem('gps', todayStr());
-  if (Date.now() - (S.gps.at || 0) > 20000) S.gps.pos = null;
+  S.gps.on = true; localStorage.setItem('gps', 'on');
   S.gps.watch = navigator.geolocation.watchPosition((p) => {
-    S.gps.pos = [p.coords.latitude, p.coords.longitude]; S.gps.acc = p.coords.accuracy; S.gps.at = Date.now();
+    S.gps.pos = [p.coords.latitude, p.coords.longitude]; S.gps.acc = p.coords.accuracy;
     S.gps.listeners.forEach((f) => f());
   }, (e) => {
     if (e.code !== 1) return; // no fix for a moment, like under trees: the watch keeps trying
@@ -58,8 +57,10 @@ function startGps() {
   },
   { enableHighAccuracy: true, maximumAge: 3000, timeout: 20000 });
 }
-export function pauseGps() { if (S.gps.watch != null) navigator.geolocation.clearWatch(S.gps.watch); S.gps.watch = null; S.gps.on = false; }
-function stopGps() { pauseGps(); S.gps.pos = null; localStorage.removeItem('gps'); }
+function endWatch() { if (S.gps.watch != null) navigator.geolocation.clearWatch(S.gps.watch); S.gps.watch = null; }
+function stopGps() { endWatch(); S.gps.on = false; S.gps.pos = null; localStorage.removeItem('gps'); }
+// Back from the lock screen or another app, a phone can leave the old watch silent, and the last spot is out of date.
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.gps.on) { endWatch(); S.gps.pos = null; S.gps.listeners.forEach((f) => f()); startGps(); } });
 
 // card is the hole's length on the scorecard from your tees, { yards, tee }, or null.
 export function satMap(map, hole, key, courseId, card) {
@@ -208,7 +209,7 @@ export function satMap(map, hole, key, courseId, card) {
     h('button', { 'aria-label': 'Zoom in', onClick: () => zoomAt(1.4, box.clientWidth / 2, box.clientHeight / 2) }, '+'),
     h('button', { 'aria-label': 'Zoom out', onClick: () => zoomAt(1 / 1.4, box.clientWidth / 2, box.clientHeight / 2) }, '−'),
     h('button', { 'aria-label': 'Show the whole hole', onClick: fit }, svgIcon('M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5'))));
-  if (gpsWanted()) startGps();
+  resumeGps();
   const gpsBtn = h('button', { class: 'satgps' + (S.gps.on ? ' on' : ''), onClick: () => { if (S.gps.on) { stopGps(); } else startGps(); gpsBtn.classList.toggle('on', S.gps.on); gpsBtn.lastChild.textContent = S.gps.on ? 'GPS on' : 'Use my location'; draw(); info.update(); } },
     h('span', { class: 'gdot' }), S.gps.on ? 'GPS on' : 'Use my location');
   box.append(gpsBtn, h('div', { class: 'satcredit' }, '© Mapbox © OpenStreetMap'));
