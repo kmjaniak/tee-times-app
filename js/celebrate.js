@@ -1,6 +1,7 @@
 // Celebrations: birdies and better as they're entered, the winner's moment when a round is over, and the
 // picture of the results for the group text.
 import { goodHole } from '../logic.js';
+import { flyPast, loadBird, soarIn } from './birds.js';
 import { avatar, courseName, fmtDay, firstOf, h, initialsOf, nowIs, S, sheet, toast, todayStr } from './core.js';
 import { roundState } from './data.js';
 import { go } from './render.js';
@@ -42,11 +43,13 @@ function confetti(el, n, burst) {
 // ---------- Birdies and better ----------
 // Scores are typed with + and −, so a birdie can be on its way to an eagle or just a slip. Wait until the number
 // has stopped changing, and celebrate each one once.
-const GOOD = { birdie: ['Birdie!', '🐦'], eagle: ['Eagle!', '🦅'], albatross: ['Albatross!', '🦅'], ace: ['Hole-in-one!', '⛳'] };
+const GOOD = { birdie: ['Birdie!'], eagle: ['Eagle!'], albatross: ['Albatross!'], ace: ['Hole-in-one!', '⛳'] };
 const settling = {}, cheered = new Set(), line = [];
 export function cheerHole(rid, uid, hole) {
   const key = [rid, uid, hole.n].join('|');
   clearTimeout(settling[key]);
+  const soon = goodHole(holesOf(rid, uid)[hole.n], hole.par);
+  if (soon && soon !== 'ace') loadBird(soon === 'birdie' ? 'bluebird' : 'eagle').catch(() => {});
   settling[key] = setTimeout(() => {
     delete settling[key];
     if (!S.user) return;
@@ -64,17 +67,18 @@ function nextCheer() {
 }
 // A birdie: a bird flies past and the next score can be entered meanwhile.
 function smallCheer(kind, uid, hole, done) {
-  const [title, bird] = GOOD[kind];
+  const [title] = GOOD[kind];
   const el = h('div', { class: 'cheer small-cheer', role: 'status' });
   document.body.append(el);
   confetti(el, 60, true);
-  el.append(h('div', { class: 'flyby', 'aria-hidden': 'true' }, bird), h('div', { class: 'cheerpill' }, h('b', null, title), h('span', null, firstOf(uid) + ' on hole ' + hole.n)));
+  el.append(h('div', { class: 'cheerpill' }, h('b', null, title), h('span', null, firstOf(uid) + ' on hole ' + hole.n)));
+  if (!calm()) flyPast(el);
   setTimeout(() => { el.remove(); done(); }, 2600);
 }
 // An eagle or a hole-in-one takes over the screen until it's tapped, or for a few seconds.
 function bigCheer(kind, uid, hole, done) {
-  const [title, icon] = GOOD[kind];
-  const d = dialog(title, 'bigcheer', [h('div', { class: 'cheericon ' + (kind === 'ace' ? 'drop' : 'swoop'), 'aria-hidden': 'true' }, icon),
+  const [title, icon] = GOOD[kind], spot = icon ? null : h('div', { class: 'eaglespot' });
+  const d = dialog(title, 'bigcheer', [spot || h('div', { class: 'cheericon drop', 'aria-hidden': 'true' }, icon),
     h('div', { class: 'cheertitle', tabindex: '-1' }, title), avatar(uid, 'lg'),
     h('div', { class: 'cheersub' }, firstOf(uid) + ' on hole ' + hole.n + (hole.par ? ', a par ' + hole.par : '')),
     h('button', { class: 'btn cheerbtn' }, 'Keep playing')], () => { clearTimeout(timer); done(); });
@@ -82,6 +86,7 @@ function bigCheer(kind, uid, hole, done) {
   const timer = setTimeout(d.close, kind === 'ace' ? 9000 : 6000);
   confetti(d.el, kind === 'ace' ? 260 : 160, true);
   if (kind === 'ace') confetti(d.el, 200);
+  if (spot) soarIn(d.el, spot, calm());
 }
 // A full-screen message. It has the menus' class too, so the phone's Back closes it the same way.
 function dialog(label, cls, kids, onClose) {
