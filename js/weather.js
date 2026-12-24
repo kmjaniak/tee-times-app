@@ -56,9 +56,8 @@ export function wxChip(r, time) {
     const d = weatherCache[key];
     const i = d ? d.time.indexOf(r.date + 'T' + (time || '08:00').slice(0, 2) + ':00') : -1;
     if (i < 0) { box.replaceChildren(); return; }
-    const [, icon, label] = wxLabel(d.code[i]);
-    box.setAttribute('aria-label', label + ', ' + Math.round(d.temp[i]) + ' degrees');
-    box.replaceChildren(h('span', { 'aria-hidden': 'true' }, icon), h('span', { 'aria-hidden': 'true' }, Math.round(d.temp[i]) + '°'));
+    const [, , label] = wxLabel(d.code[i]);
+    box.replaceChildren(Math.round(d.temp[i]) + '° and ' + label.toLowerCase());
   };
   if (key in weatherCache) show(); else loadWeather(r, c, () => { if (box.isConnected) show(); });
   return box;
