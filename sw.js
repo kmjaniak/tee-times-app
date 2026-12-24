@@ -1,7 +1,7 @@
 // Minimal service worker: lets phones install the app and opens it quickly.
 // Data always comes live from Firebase; only the app's own files are cached.
-const CACHE = 'tee-times-v61';
-const FILES = ['./', './index.html', './app.js', './logic.js', './config.js', './manifest.webmanifest', './icons/icon-192.png', './fonts/libre-franklin.woff2',
+const CACHE = 'tee-times-v63';
+const FILES = ['./', './index.html', './app.js', './logic.js', './config.js', './manifest.webmanifest', './icons/icon-192.png',
   './js/celebrate.js', './js/core.js', './js/courses.js', './js/data.js', './js/find.js', './js/group.js', './js/groups.js', './js/help.js', './js/holes.js', './js/invites.js', './js/joke-list.js', './js/live.js', './js/jokes.js', './js/organizer.js',
   './js/pairings.js', './js/photo.js', './js/profile.js', './js/qr.js', './js/render.js', './js/rounds.js', './js/satellite.js', './js/scores.js', './js/signin.js', './js/stats.js', './js/trophies.js', './js/weather.js'];
 

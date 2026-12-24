@@ -1,24 +1,13 @@
 // Weather forecasts for rounds (Open-Meteo).
 import { doc, updateDoc } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
-import { db, fmtTime, h, ownsCourse, parseDay, S, STATES, svgIcon, todayStr } from './core.js';
+import { db, fmtTime, h, ownsCourse, parseDay, S, STATES, todayStr } from './core.js';
 import { render } from './render.js';
 
 // ---------- Weather ----------
 // The forecast for the tee time, from Open-Meteo (free, no key). Forecasts go about 16 days ahead.
 // A course's map position comes from Google when it was picked in course search; otherwise the town in
 // its address is looked up once (and an admin's phone saves the result on the course).
-const CLOUD = 'M7 15a4 4 0 01-.4-8A5.5 5.5 0 0117 5.7a4.7 4.7 0 01.3 9.3z';
-const ICONS = {
-  sun: 'M12 7.8a4.2 4.2 0 100 8.4 4.2 4.2 0 000-8.4zM12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M18.7 5.3l-1.4 1.4M6.7 17.3l-1.4 1.4',
-  partly: 'M8 20a3.6 3.6 0 01-.3-7.2 4.9 4.9 0 019.2-.8A4 4 0 0117.2 20zM4.7 10.6a4 4 0 016.6-4.1M8.4 1.8v1.5M2.9 4.1L4 5.2M1.2 9.6h1.5M13.9 4.1l-1.1 1.1',
-  cloud: 'M7 18.5a4 4 0 01-.4-8A5.5 5.5 0 0117 9.2a4.7 4.7 0 01.3 9.3z',
-  fog: 'M4 7h16M6 11h14M4 15h12M8 19h10',
-  rain: CLOUD + 'M8 18l-1 3M12.5 18l-1 3M17 18l-1 3',
-  snow: CLOUD + 'M8 18.5h.01M12 18.5h.01M16 18.5h.01M10 21.5h.01M14 21.5h.01',
-  storm: CLOUD + 'M12.8 11l-2.8 4.5h4L11.2 21',
-};
-const wxIcon = (name) => svgIcon(ICONS[name], 'wxi ' + name);
-const WX = [[0, 'sun', 'Clear'], [2, 'partly', 'Partly cloudy'], [3, 'cloud', 'Cloudy'], [48, 'fog', 'Fog'], [57, 'rain', 'Drizzle'], [67, 'rain', 'Rain'], [77, 'snow', 'Snow'], [82, 'rain', 'Showers'], [86, 'snow', 'Snow showers'], [99, 'storm', 'Thunderstorms']];
+const WX = [[0, '☀️', 'Clear'], [2, '⛅', 'Partly cloudy'], [3, '☁️', 'Cloudy'], [48, '🌫️', 'Fog'], [57, '🌦️', 'Drizzle'], [67, '🌧️', 'Rain'], [77, '🌨️', 'Snow'], [82, '🌧️', 'Showers'], [86, '🌨️', 'Snow showers'], [99, '⛈️', 'Thunderstorms']];
 const wxLabel = (code) => WX.find(([max]) => code <= max) || WX[WX.length - 1];
 const weatherCache = {}, weatherInflight = new Set();
 export async function coursePosition(c) {
@@ -56,7 +45,7 @@ function loadWeather(r, c, done) {
     }
   })();
 }
-// A small sun or cloud and "72°" on the home screen's next-round card, for that tee time. Empty until the forecast is in.
+// A small "☀️ 72°" on the home screen's next-round card, for that tee time. Empty until the forecast is in.
 export function wxChip(r, time) {
   const c = S.courses[r.courseId];
   const days = (parseDay(r.date) - parseDay(todayStr())) / 864e5;
@@ -69,13 +58,14 @@ export function wxChip(r, time) {
     if (i < 0) { box.replaceChildren(); return; }
     const [, icon, label] = wxLabel(d.code[i]);
     box.setAttribute('aria-label', label + ', ' + Math.round(d.temp[i]) + ' degrees');
-    box.replaceChildren(h('span', { 'aria-hidden': 'true' }, wxIcon(icon)), h('span', { 'aria-hidden': 'true' }, Math.round(d.temp[i]) + '°'));
+    box.replaceChildren(h('span', { 'aria-hidden': 'true' }, icon), h('span', { 'aria-hidden': 'true' }, Math.round(d.temp[i]) + '°'));
   };
   if (key in weatherCache) show(); else loadWeather(r, c, () => { if (box.isConnected) show(); });
   return box;
 }
 // The weather card on a round: big icon and temperature at your tee time, rain and wind, and the
-// next few hours of the round.
+// next few hours of the round. Its colors follow the sky.
+const wxSky = (code) => code <= 1 ? 'clear' : code <= 3 ? 'cloudy' : code <= 48 ? 'fog' : code >= 95 ? 'storm' : (code >= 71 && code <= 77) || code === 85 || code === 86 ? 'snow' : 'rain';
 const hourLabel = (hh) => ((hh + 11) % 12 + 1) + (hh >= 12 ? 'pm' : 'am');
 export function weatherCard(r, time) {
   const c = S.courses[r.courseId];
@@ -92,12 +82,12 @@ export function weatherCard(r, time) {
     const [, icon, label] = wxLabel(d.code[i]);
     const hours = [1, 2, 3, 4, 5].map((k) => start + k).filter((hh) => hh < 24 && at(hh) >= 0).map((hh) => {
       const j = at(hh);
-      return h('div', { class: 'wx-hour' }, h('div', { class: 'muted small' }, hourLabel(hh)), h('div', { class: 'wx-hicon', 'aria-hidden': 'true' }, wxIcon(wxLabel(d.code[j])[1])),
+      return h('div', { class: 'wx-hour' }, h('div', { class: 'muted small' }, hourLabel(hh)), h('div', { class: 'wx-hicon', 'aria-hidden': 'true' }, wxLabel(d.code[j])[1]),
         h('div', { style: 'font-weight:600' }, Math.round(d.temp[j]) + '°'), h('div', { class: 'muted small' }, (d.rain[j] ?? 0) + '%'));
     });
-    box.replaceChildren(h('div', { class: 'card wx', role: 'group', 'aria-label': 'Weather at your tee time' },
+    box.replaceChildren(h('div', { class: 'card wx sky-' + wxSky(d.code[i]), role: 'group', 'aria-label': 'Weather at your tee time' },
       h('div', { class: 'wx-top' },
-        h('div', { class: 'wx-icon', 'aria-hidden': 'true' }, wxIcon(icon)),
+        h('div', { class: 'wx-icon', 'aria-hidden': 'true' }, icon),
         h('div', { class: 'grow' }, h('div', { class: 'wx-temp' }, Math.round(d.temp[i]) + '°', h('span', { class: 'wx-label' }, label)),
           h('div', { class: 'muted' }, 'At ' + fmtTime(time) + ' · ' + (d.rain[i] ?? 0) + '% rain · wind ' + Math.round(d.wind[i]) + ' mph'))),
       hours.length > 1 ? h('div', { class: 'wx-hours' }, hours) : null));

@@ -5,7 +5,7 @@ import { behind, go, header, render, switchTo } from './render.js';
 import { coursePosition } from './weather.js';
 import { canScore, roundForScores } from './scores.js';
 import { satMap } from './satellite.js';
-import { holesFor, holesOf, playedTee, scoringGroup, watchCards } from './live.js';
+import { cardStrip, holeCell, holesFor, holesOf, playedTee, scoringGroup, watchCards } from './live.js';
 import { holeYards } from './courses.js';
 
 // ---------- Hole maps ----------
@@ -204,8 +204,9 @@ export function screenHole() {
   let sx = null;
   if (!satPic) pic.addEventListener('touchstart', (e) => { sx = e.touches[0].clientX; }, { passive: true });
   if (!satPic) pic.addEventListener('touchend', (e) => { if (sx == null) return; const dx = e.changedTouches[0].clientX - sx; sx = null; if (Math.abs(dx) > 50) to(i + (dx < 0 ? 1 : -1)); });
+  const parOf = (x) => holesFor(c.id).find((y) => y.n === x.n)?.par || x.par;
   const strip = h('div', { class: 'holestrip', role: 'tablist', 'aria-label': 'Holes' }, holes.map((x, k) =>
-    h('button', { class: k === i ? 'on' : '', role: 'tab', 'aria-selected': k === i ? 'true' : 'false', 'aria-label': 'Hole ' + x.n, onClick: () => to(k) }, x.n)));
+    h('button', { class: k === i ? 'on' : '', role: 'tab', 'aria-selected': k === i ? 'true' : 'false', 'aria-label': 'Hole ' + x.n + (parOf(x) ? ', par ' + parOf(x) : ''), onClick: () => to(k) }, holeCell(x.n, parOf(x)))));
   setTimeout(() => strip.querySelector('.on')?.scrollIntoView({ inline: 'center', block: 'nearest' }), 0);
   const mine = S.mine[c.id];
   // During a round, the Score buttons open the scoring page. They name the hole: this one, unless you came from a hole that
@@ -236,7 +237,7 @@ export function screenHole() {
     notes = h('div', { class: 'card' }, h('label', null, 'My notes', box), h('div', { class: 'muted small' }, 'Only you can see these.'));
   }
   return [header(holeFacts(c, { n: hole.n, hcp }, played) || c.name, 'Hole ' + hole.n + (par ? ' · Par ' + par : ''), true, score, 'holehead'), h('main', null,
-    strip,
+    cardStrip(strip),
     satInfo,
     pic,
     scoreBig,

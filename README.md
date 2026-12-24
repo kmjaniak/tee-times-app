@@ -22,7 +22,6 @@ A golf group app: who's playing, where, and with whom. Plain JavaScript with no 
 ## Files
 
 - `index.html`: the page and all of the app's styles
-- `fonts/`: the app's font, Libre Franklin (free, open license)
 - `app.js`: the starting point; it loads the files in `js/`
 - `js/`: the app's code, one file per area: `core.js` (Firebase, the DOM helper, shared state and helpers), `data.js` (live data), `render.js` (routing, header, tab bar), and `signin`, `groups` (switching, creating and joining groups, and the invite code), `qr` (draws the QR code), `invites`, `rounds`, `pairings`, `courses`, `find` (course search, distance and states), `photo` (the picture on a course's page), `weather`, `scores`, `profile`, `organizer`, `group`, `holes`, `satellite`, `live` (scorecards and the leaderboard), `celebrate` (birdies, the winner and the results picture), `trophies`, `stats` (My stats), `help`, `jokes` and `joke-list`
 - `logic.js`: sign-up/waitlist order and handicap-balanced foursomes, kept separate so the app and the alerts job can share it
