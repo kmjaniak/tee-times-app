@@ -286,7 +286,8 @@
   .pm { width: 44px; height: 52px; border: 0; padding: 0; background: none; display: flex; align-items: center; justify-content: center; touch-action: manipulation; }
   .pm span { width: 32px; height: 32px; border-radius: 50%; background: color-mix(in srgb, var(--tint) 55%, #fff); color: #6A7870; font-size: 20px; font-weight: 500; line-height: 31px; text-align: center; }
   .pm:active span { background: var(--tint); color: var(--ink); } .pm:disabled { opacity: .35; }
-  .holeacts { display: flex; gap: 18px; } .holeacts .linkbtn { font-size: min(0.92rem, 20px); white-space: nowrap; }
+  @media (max-width: 360px) { .scorer .avatar { display: none; } }
+  .holeacts { display: flex; flex-wrap: wrap; gap: 0 18px; } .holeacts .linkbtn { font-size: min(0.92rem, 20px); white-space: nowrap; }
   .underlist { display: flex; justify-content: space-between; gap: 12px; margin: -8px 0; } .underlist .linkbtn { font-size: min(0.92rem, 20px); }
   .holescore { flex-shrink: 0; width: 52px; display: flex; justify-content: center; position: relative; border: 0; padding: 0; background: none; color: var(--ink); min-height: 52px; align-items: center; }
   .holescore b { width: 44px; height: 44px; line-height: 41px; border: 1.5px solid transparent; text-align: center; font-size: 28px; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
