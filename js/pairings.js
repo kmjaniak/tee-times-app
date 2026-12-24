@@ -270,7 +270,7 @@ export function screenEditRound() {
     h('div', { class: 'card' },
       h('label', null, 'Date', date),
       h('label', null, 'Course', course),
-      h('div', { style: 'font-size:14px;font-weight:600' }, 'Tee times you booked'),
+      h('div', { style: 'font-size:0.94rem;font-weight:600' }, 'Tee times you booked'),
       timesBox,
       h('button', { class: 'btn dashed', type: 'button', onClick: () => addTime('') }, '+ Add a tee time'),
       h('div', { class: 'muted small' }, 'Each tee time holds 4 players. Extra sign-ups go on the waitlist.'),

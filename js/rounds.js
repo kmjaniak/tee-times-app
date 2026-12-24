@@ -22,6 +22,7 @@ import { livePeek, roundResult, roundTeesRow } from './live.js';
 import { mapUrl, myTeesRow, teeDot, teeFor, teeNames } from './courses.js';
 import { pushKey, turnOnAlerts } from './profile.js';
 import { holeMapsButton } from './holes.js';
+import { coursePic, courseTile, holePic } from './art.js';
 
 // ---------- Rounds ----------
 // "What changed since you last looked": compares each round with what this phone saw last time.
@@ -108,10 +109,10 @@ export function screenRounds() {
         h('div', { class: 'title' }, courseName(r.courseId)),
         h('div', { class: 'muted small', style: 'margin-top:2px' }, times.length + ' tee time' + (times.length === 1 ? '' : 's') + ' · ' + st.playing.length + ' of ' + st.spots + ' playing'),
         h('div', { class: 'rstat' + tone }, status)),
-      chev());
+      courseTile(r.courseId));
   });
-  // Top of the home screen: the group (and its logo), a greeting, and a white card floating over the
-  // header with your next tee time, or the next round you could sign up for, or a note that nothing is posted.
+  // Top of the home screen: the group (and its logo), a greeting, and a picture of the course, and
+  // your next tee time, or the next round you could sign up for, or a note that nothing is posted.
   const mine = S.rounds.find((r) => roundState(r).inRound);
   const next = mine || S.rounds[0];
   let nextCard, todayBtns = null;
@@ -138,7 +139,7 @@ export function screenRounds() {
         h('span', { class: clock ? 'day' : '' }, d.toLocaleDateString('en-US', { weekday: 'long' }) + (open ? ' ' + open : '') + (mine ? '' : ', ' + d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })))),
       h('div', { class: 'where' }, courseName(next.courseId)),
       h('div', { class: 'foot' },
-        h('span', { style: 'display:contents' }, mine ? (mates.length ? [faces(mates), h('span', null, listNames(mates.map(firstOf)))] : h('span', null, st.playing.length + ' of ' + st.spots + ' playing'))
+        h('span', { style: 'display:contents' }, mine ? (mates.length ? h('span', null, listNames(mates.map(firstOf))) : h('span', null, st.playing.length + ' of ' + st.spots + ' playing'))
           : h('span', { style: 'color:var(--green);font-weight:600' }, isClosed(next) ? 'Sign-ups closed' : st.full ? 'Full · join the waitlist' : left + (left === 1 ? ' spot' : ' spots') + ' left · tap to sign up')),
         wxChip(next, first)));
   } else nextCard = S.roundsLoaded ? emptyNextCard() : h('div', { class: 'nextcard empty', style: 'min-height:200px' });
@@ -148,7 +149,8 @@ export function screenRounds() {
   if (!next && S.lastRound === undefined) setTimeout(loadLastRound, 0);
   const last = !next && S.lastRound ? S.lastRound : null;
   const pastRow = h('button', { class: 'round', onClick: () => { S.past = null; go('history'); } }, h('div', { style: 'flex:1;min-width:0' }, h('div', { class: 'title' }, 'Past rounds')), chev());
-  return [header(groupSwitch(), hello, false, logo, 'overlap'), h('main', null,
+  return [header(groupSwitch(), hello, false, logo, 'home'), h('main', null,
+    S.roundsLoaded ? coursePic(next?.courseId) : h('div', { class: 'pic', style: 'aspect-ratio:560 / 290' }),
     nextCard,
     todayBtns,
     banner,
@@ -168,8 +170,7 @@ export function screenRounds() {
 // Nothing posted yet: say so, and offer what helps. Organizers get "Add a round"; golfers can turn on
 // an alert for new rounds (or, on an iPhone, learn to put the app on the Home Screen first).
 function emptyNextCard() {
-  const body = [h('div', { class: 'caltile', 'aria-hidden': 'true' }, h('div', null, 'TEE'), h('div', null, '?')),
-    h('div', { class: 'big' }, 'Nothing on the calendar')];
+  const body = [h('div', { class: 'big' }, 'Nothing on the calendar')];
   const can = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
   const on = can && localStorage.getItem(pushKey()) === '1' && Notification.permission === 'granted';
   const bell = svgIcon('M6 8a6 6 0 0112 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 003.4 0');
@@ -291,7 +292,7 @@ export function screenRound() {
     org && !isGuest(u) ? answerBtn(r, u, st) : org || (isGuest(u) && S.guests[u]?.host === uid && !closed) ? h('button', { class: 'iconbtn', 'aria-label': 'Remove ' + nameOf(u), onClick: () => { if (confirm('Remove ' + nameOf(u) + ' from this round?')) leave(r, u); } }, svgIcon('M6 6l12 12M18 6L6 18')) : null);
 
   const maybes = (S.maybes[r.id] || []).filter((u) => !st.playing.includes(u) && !st.waiting.includes(u));
-  const menu = org ? h('button', { class: 'iconbtn', 'aria-label': 'Organizer menu', style: 'font-size:1.3rem;font-weight:700;letter-spacing:1px;color:var(--green)', onClick: () => roundMenu(r, st) }, '•••') : null;
+  const menu = org ? h('button', { class: 'iconbtn', 'aria-label': 'Organizer menu', style: 'font-size:1.3rem;font-weight:700;letter-spacing:1px', onClick: () => roundMenu(r, st) }, '•••') : null;
   let leaveBtn = null;
   if ((st.inRound || st.onWait) && (!closed || org)) leaveBtn = h('button', { class: 'smallbtn red', onClick: () => {
     const msg = st.inRound
@@ -305,6 +306,7 @@ export function screenRound() {
     h('div', { class: 'grow' }, st.waiting.length + ' people are on the waitlist. Book another tee time?'),
     h('button', { class: 'smallbtn', onClick: () => go('editRound', { id: r.id }) }, 'Add a tee time')) : null;
   return [header(fmtDay(r.date, { weekday: 'long', month: 'short', day: 'numeric' }), courseName(r.courseId), true, menu), h('main', null,
+    holePic(r.courseId, 1),
     status,
     nudge,
     closedNote,
