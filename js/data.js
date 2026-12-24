@@ -37,7 +37,7 @@ function closeGroup() {
 }
 onAuthStateChanged(auth, async (user) => {
   closeGroup();
-  Object.assign(S, { user, person: null, groupNames: {}, why: null });
+  Object.assign(S, { user, person: null, groupNames: {}, deleted: {}, why: null });
   tried.clear(); invitedTo = null;
   const mine = ++turn;
   render(true);
@@ -113,8 +113,21 @@ async function claimInvite() {
   if (inviteClaimed) return;
   inviteClaimed = true;
   try { await setDoc(gdoc('access', u.uid), { via: 'invite', at: serverTimestamp() }); }
-  catch (e) { inviteClaimed = false; console.error(e); toast(friendlyError(e)); }
+  catch (e) {
+    console.error(e);
+    if (!denied(e)) { inviteClaimed = false; toast(friendlyError(e)); return; }
+    // Refused with an invite in hand: the group has been deleted.
+    if (invitedTo === S.groupId) { sayLater('That invite no longer works. Ask whoever sent it.'); dropInvite(); invitedTo = null; }
+    S.myInvite = null; checkGate();
+  }
 }
+// This golfer was removed, or the group was deleted, while they had it open: start over, in another of their groups if
+// they have one. S.leaving is when they did it themselves, and groups.js takes it from there.
+function putOut(why) {
+  if (S.leaving) return;
+  S.leaving = true; sayLater(why); location.reload();
+}
+const notIn = () => "You're no longer in " + (S.settings.groupName || 'that group') + '.';
 // An admin whose email isn't confirmed yet (a password account) confirms it once to unlock admin tools.
 export function confirmAdminCard(maybe) {
   return h('div', { class: 'notice', style: 'display:flex;flex-direction:column;gap:10px' },
@@ -138,6 +151,7 @@ function watchSettings() {
   // Skip the gate check while our own first save is still on its way, so data loads only once the server has it.
   unsubs.push(onSnapshot(gdoc(), (snap) => {
     S.settings = snap.exists() ? snap.data() : null;
+    if (S.gate.started && S.settings?.deletedAt && !snap.metadata.hasPendingWrites) { putOut((S.settings.groupName || 'The group') + ' was deleted.'); return; }
     if (!snap.metadata.hasPendingWrites) checkGate(); else render();
     // The alerts job sends day-before reminders in the group's time zone; an admin's phone tells it which one.
     const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -145,29 +159,35 @@ function watchSettings() {
   },
     (e) => {
       if (!denied(e)) { onErr(e); return; }
-      // Refused after it was working: an admin just removed this golfer. Their approval's own listener can miss that.
-      if (S.gate.started && S.settings) { location.reload(); return; }
+      // Refused after it was working: they were just removed, or the group was deleted. Their approval's own listener can
+      // miss that.
+      if (S.gate.started && S.settings) { putOut(notIn()); return; }
       S.gate.settingsDenied = true; checkGate();
     }));
 }
 export function checkGate() {
   const g = S.gate;
   if (g.started) {
-    // An admin removed this golfer from the group: start over, in another of their groups if they have one.
-    if (g.access === false && g.self === false && S.settings && !isAdmin()) { location.reload(); return; }
+    if (g.access === false && g.self === false && S.settings && !isAdmin()) { putOut(notIn()); return; }
     render(); return;
   }
   if (g.access === undefined || g.self === undefined || S.myInvite === undefined || (S.settings === undefined && !g.settingsDenied)) { render(); return; }
+  const shut = () => { if (!tried.has(S.groupId)) tryNextGroup(); else render(); }; // already on "Join your group": don't wipe what they're typing
+  // Deleted, but this admin can still bring it back.
+  if (S.settings?.deletedAt) { S.deleted[S.groupId] = S.settings; shut(); return; }
+  if ((g.access || g.self) && g.settingsDenied) {
+    // Just let in, so the settings can be read now. Refused again, the group has been deleted.
+    if (g.retried) shut(); else { g.retried = true; watchSettings(); }
+    return;
+  }
   if (!(g.access || g.self || isAdmin())) {
     if (S.myInvite) { claimInvite(); render(true); }
-    else if (!tried.has(S.groupId)) tryNextGroup();
-    else render(true);
+    else shut();
     return;
   }
   g.started = true;
   dropInvite(); // already in the group, so a leftover invite isn't needed
   if (S.screen !== 'rounds') { S.screen = 'rounds'; S.params = {}; S.history = []; }
-  if (g.settingsDenied) watchSettings(); // just let in: settings are readable now
   const { user } = S, mine = turn;
   // Which group is open has to be saved before anything else loads: the rules look there before showing shared courses.
   (async () => {
@@ -258,7 +278,7 @@ function startData() {
     render();
   }, onErr));
 }
-function onErr(e) { console.error(e); if (String(e.code).includes('permission-denied')) toast('Check that the Firestore rules from the setup guide are published.'); }
+function onErr(e) { if (S.leaving) return; console.error(e); if (String(e.code).includes('permission-denied')) toast('Check that the Firestore rules from the setup guide are published.'); }
 
 export function roundState(r) {
   const spots = (r.teeTimes || []).length * 4;

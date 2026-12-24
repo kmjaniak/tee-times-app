@@ -82,14 +82,14 @@ export const TEES = ['Black', 'Blue', 'White', 'Gold', 'Red'];
 export const TEE_COLOR = { Black: '#1B1B1B', Blue: '#2B5FAA', White: '#FFFFFF', Gold: '#C9A227', Red: '#B3261E', Silver: '#B4BAC0', Ivory: '#EFE6CC', Green: '#2E7D4F', Yellow: '#E3C53A', Orange: '#D9772B' };
 export const STATES = { AL: 'Alabama', AK: 'Alaska', AZ: 'Arizona', AR: 'Arkansas', CA: 'California', CO: 'Colorado', CT: 'Connecticut', DE: 'Delaware', FL: 'Florida', GA: 'Georgia', HI: 'Hawaii', ID: 'Idaho', IL: 'Illinois', IN: 'Indiana', IA: 'Iowa', KS: 'Kansas', KY: 'Kentucky', LA: 'Louisiana', ME: 'Maine', MD: 'Maryland', MA: 'Massachusetts', MI: 'Michigan', MN: 'Minnesota', MS: 'Mississippi', MO: 'Missouri', MT: 'Montana', NE: 'Nebraska', NV: 'Nevada', NH: 'New Hampshire', NJ: 'New Jersey', NM: 'New Mexico', NY: 'New York', NC: 'North Carolina', ND: 'North Dakota', OH: 'Ohio', OK: 'Oklahoma', OR: 'Oregon', PA: 'Pennsylvania', RI: 'Rhode Island', SC: 'South Carolina', SD: 'South Dakota', TN: 'Tennessee', TX: 'Texas', UT: 'Utah', VT: 'Vermont', VA: 'Virginia', WA: 'Washington', WV: 'West Virginia', WI: 'Wisconsin', WY: 'Wyoming', DC: 'District of Columbia' };
 export const S = {
-  user: null, groupId: null, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], signups: {}, maybes: {}, outs: {}, scores: {}, cards: {}, standings: null, allRounds: null, guests: {}, past: null, gate: {}, person: null, groupNames: {}, joinCode: undefined, invites: [], linkInvites: [], feedback: [], myInvite: undefined, claiming: false,
+  user: null, groupId: null, settings: undefined, members: {}, membersLoaded: false, courses: {}, rounds: [], signups: {}, maybes: {}, outs: {}, scores: {}, cards: {}, standings: null, allRounds: null, guests: {}, past: null, gate: {}, person: null, groupNames: {}, deleted: {}, leaving: false, joinCode: undefined, invites: [], linkInvites: [], feedback: [], myInvite: undefined, claiming: false,
   screen: 'rounds', params: {}, history: [], pick: null, rosterOpen: {}, installPrompt: null,
   maps: {}, mapLoading: {}, mapBusy: {}, mine: {}, mineLoading: {}, satState: {},
   gps: { watch: null, on: false, pos: null, listeners: new Set() }
 };
 const FORM_SCREENS = new Set(['scores', 'feedback', 'editGolfer', 'profile', 'editRound', 'editCourse', 'guest', 'pending', 'joinGroup', 'createGroup', 'hole']);
 // The admins' group pages with text boxes are protected too; feedback updates live.
-export const isFormScreen = () => FORM_SCREENS.has(S.screen) || (S.screen === 'organizers' && ['invites', 'roles', 'settings', 'group'].includes(S.params.section));
+export const isFormScreen = () => FORM_SCREENS.has(S.screen) || (S.screen === 'organizers' && ['invites', 'roles', 'settings', 'group', 'delete'].includes(S.params.section));
 
 window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); S.installPrompt = e; });
 
