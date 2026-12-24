@@ -28,7 +28,7 @@ jobs:
       - name: Collect the app's files
         run: |
           mkdir _site
-          cp -r index.html calendar.html app.js js logic.js config.js sw.js manifest.webmanifest icons fonts _site/
+          cp -r index.html calendar.html app.js js logic.js config.js sw.js manifest.webmanifest icons _site/
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site

@@ -166,7 +166,7 @@ function toCheer() {
 }
 
 // ---------- The results picture ----------
-const FONT = '"Libre Franklin", -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif';
+const FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif';
 let made = { sig: null, file: null };
 function makePicture(w) {
   const sig = JSON.stringify({ ...w, r: w.r.id });
@@ -188,15 +188,15 @@ async function drawPicture(w) {
   };
   const circle = async (u, x, y, r) => {
     const src = S.members[nowIs(u)]?.photo;
-    g.save(); g.beginPath(); g.arc(x, y, r, 0, 7); g.fillStyle = '#E4F0D8'; g.fill(); g.clip();
+    g.save(); g.beginPath(); g.arc(x, y, r, 0, 7); g.fillStyle = '#E4EEE8'; g.fill(); g.clip();
     const img = src ? await new Promise((ok) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = src; }) : null;
     if (img) g.drawImage(img, x - r, y - r, r * 2, r * 2);
-    else { g.fillStyle = '#1D6A3C'; font(r * 0.8, 700); g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(initialsOf(u), x, y + r * 0.04); }
+    else { g.fillStyle = '#1F5A3E'; font(r * 0.8, 700); g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(initialsOf(u), x, y + r * 0.04); }
     g.restore();
     g.beginPath(); g.arc(x, y, r, 0, 7); g.lineWidth = 6; g.strokeStyle = '#E0B65A'; g.stroke();
   };
   g.textBaseline = 'alphabetic';
-  g.fillStyle = '#C6E3B4'; font(38, 500);
+  g.fillStyle = '#A9C8B6'; font(38, 500);
   let y = text(fmtDay(w.r.date, { weekday: 'long', month: 'long', day: 'numeric' }), W / 2, 110, W - pad * 2, 50);
   g.fillStyle = '#fff'; font(54, 700); y = text(courseName(w.r.courseId), W / 2, y + 16, W - pad * 2, 64, 'center', 2);
   font(130); g.textAlign = 'center'; g.fillText('🏆', W / 2, y + 90); y += 130;
@@ -224,7 +224,7 @@ async function drawPicture(w) {
     if (extras.length) at += 6;
     for (const [k, v] of extras) {
       if (draw) { g.fillStyle = '#EEECE6'; g.fillRect(x0 + 40, at, x1 - x0 - 80, 2); g.fillStyle = '#5F6A64'; }
-      font(34, 500); if (draw) { g.textAlign = 'left'; g.fillText(k, x0 + 40, at + 52); g.fillStyle = '#1D6A3C'; }
+      font(34, 500); if (draw) { g.textAlign = 'left'; g.fillText(k, x0 + 40, at + 52); g.fillStyle = '#1F5A3E'; }
       font(36, 700);
       const max = x1 - x0 - 80 - 300;
       if (!draw) g.fillStyle = 'transparent';
@@ -235,11 +235,11 @@ async function drawPicture(w) {
   const bottom = paint(false);
   g.fillStyle = '#fff'; g.beginPath(); g.roundRect(x0, top, x1 - x0, bottom - top, 40); g.fill();
   paint(true);
-  g.fillStyle = '#C6E3B4'; font(34, 500); text(S.settings.groupName || 'Our golf group', W / 2, bottom + 74, W - pad * 2, 40, 'center', 1);
+  g.fillStyle = '#A9C8B6'; font(34, 500); text(S.settings.groupName || 'Our golf group', W / 2, bottom + 74, W - pad * 2, 40, 'center', 1);
   // The finished picture: just as tall as what's on it, on green with a little confetti.
   const out = document.createElement('canvas'); out.width = W; out.height = Math.ceil(bottom + 120);
   const o = out.getContext('2d');
-  o.fillStyle = '#12402C'; o.fillRect(0, 0, W, out.height);
+  o.fillStyle = '#0E2F21'; o.fillRect(0, 0, W, out.height);
   for (let i = 0; i < 70; i++) { // the same scatter every time, kept to the top
     const a = (i * 0.618) % 1, b = (i * 0.381 + 0.13) % 1;
     o.save(); o.globalAlpha = 0.75 - b * 0.55; o.translate(a * W, b * 620); o.rotate(i * 1.9); o.fillStyle = COLORS[i % COLORS.length]; if (Math.abs(a - 0.5) > 0.33 || b < 0.08) o.fillRect(-7, -11, 14, 22); o.restore();

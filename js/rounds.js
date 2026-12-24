@@ -110,8 +110,8 @@ export function screenRounds() {
         h('div', { class: 'rstat' + tone }, status)),
       chev());
   });
-  // Top of the home screen: the group (and its logo), and a greeting, then on the same green,
-  // your next tee time, or the next round you could sign up for, or a note that nothing is posted.
+  // Top of the home screen: the group (and its logo), a greeting, and a white card floating over the
+  // header with your next tee time, or the next round you could sign up for, or a note that nothing is posted.
   const mine = S.rounds.find((r) => roundState(r).inRound);
   const next = mine || S.rounds[0];
   let nextCard, todayBtns = null;
@@ -138,8 +138,8 @@ export function screenRounds() {
         h('span', { class: clock ? 'day' : '' }, d.toLocaleDateString('en-US', { weekday: 'long' }) + (open ? ' ' + open : '') + (mine ? '' : ', ' + d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })))),
       h('div', { class: 'where' }, courseName(next.courseId)),
       h('div', { class: 'foot' },
-        h('span', { style: 'display:contents' }, mine ? (mates.length ? h('span', null, listNames(mates.map(firstOf))) : h('span', null, st.playing.length + ' of ' + st.spots + ' playing'))
-          : h('span', { class: 'spots' }, isClosed(next) ? 'Sign-ups closed' : st.full ? 'Full · join the waitlist' : left + (left === 1 ? ' spot' : ' spots') + ' left · tap to sign up')),
+        h('span', { style: 'display:contents' }, mine ? (mates.length ? [faces(mates), h('span', null, listNames(mates.map(firstOf)))] : h('span', null, st.playing.length + ' of ' + st.spots + ' playing'))
+          : h('span', { style: 'color:var(--green);font-weight:600' }, isClosed(next) ? 'Sign-ups closed' : st.full ? 'Full · join the waitlist' : left + (left === 1 ? ' spot' : ' spots') + ' left · tap to sign up')),
         wxChip(next, first)));
   } else nextCard = S.roundsLoaded ? emptyNextCard() : h('div', { class: 'nextcard empty', style: 'min-height:200px' });
   const hr = new Date().getHours();
@@ -148,8 +148,9 @@ export function screenRounds() {
   if (!next && S.lastRound === undefined) setTimeout(loadLastRound, 0);
   const last = !next && S.lastRound ? S.lastRound : null;
   const pastRow = h('button', { class: 'round', onClick: () => { S.past = null; go('history'); } }, h('div', { style: 'flex:1;min-width:0' }, h('div', { class: 'title' }, 'Past rounds')), chev());
-  return [header(groupSwitch(), hello, false, logo, 'home'), h('main', null,
-    h('div', { class: 'hero' }, nextCard, todayBtns),
+  return [header(groupSwitch(), hello, false, logo, 'overlap'), h('main', null,
+    nextCard,
+    todayBtns,
     banner,
     newsBox,
     cards.length ? h('h2', null, 'Upcoming') : null,
@@ -167,7 +168,8 @@ export function screenRounds() {
 // Nothing posted yet: say so, and offer what helps. Organizers get "Add a round"; golfers can turn on
 // an alert for new rounds (or, on an iPhone, learn to put the app on the Home Screen first).
 function emptyNextCard() {
-  const body = [h('div', { class: 'big' }, 'Nothing on the calendar')];
+  const body = [h('div', { class: 'caltile', 'aria-hidden': 'true' }, h('div', null, 'TEE'), h('div', null, '?')),
+    h('div', { class: 'big' }, 'Nothing on the calendar')];
   const can = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
   const on = can && localStorage.getItem(pushKey()) === '1' && Notification.permission === 'granted';
   const bell = svgIcon('M6 8a6 6 0 0112 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.94 1.94 0 003.4 0');
@@ -175,7 +177,7 @@ function emptyNextCard() {
     h('button', { class: 'btn', onClick: () => go('editRound', {}) }, '+ Add a round'));
   else {
     body.push(h('div', { class: 'muted', style: 'margin-top:6px' }, 'When the organizer posts the next round, it shows up right here.'));
-    if (on && me()?.alerts?.newRound !== false) body.push(h('div', { class: 'small', style: 'margin-top:14px;font-weight:600' }, "You'll get an alert when it's posted."));
+    if (on && me()?.alerts?.newRound !== false) body.push(h('div', { class: 'small', style: 'margin-top:14px;font-weight:600;color:var(--green)' }, "You'll get an alert when it's posted."));
     else if (on) body.push(h('button', { class: 'btn', onClick: () => safely(() => updateDoc(gdoc('members', S.user.uid), { 'alerts.newRound': true }), "You'll get an alert when the next round is posted.") }, bell, "Notify me when it's posted"));
     else if (can && S.settings.vapidPublicKey && Notification.permission !== 'denied') body.push(h('button', { class: 'btn', onClick: () => safely(async () => {
       if (await turnOnAlerts()) { if (me()?.alerts?.newRound === false) await updateDoc(gdoc('members', S.user.uid), { 'alerts.newRound': true }); render(true); }
@@ -290,7 +292,7 @@ export function screenRound() {
     org && !isGuest(u) ? answerBtn(r, u, st) : org || (isGuest(u) && S.guests[u]?.host === uid && !closed) ? h('button', { class: 'iconbtn', 'aria-label': 'Remove ' + nameOf(u), onClick: () => { if (confirm('Remove ' + nameOf(u) + ' from this round?')) leave(r, u); } }, svgIcon('M6 6l12 12M18 6L6 18')) : null);
 
   const maybes = (S.maybes[r.id] || []).filter((u) => !st.playing.includes(u) && !st.waiting.includes(u));
-  const menu = org ? h('button', { class: 'iconbtn', 'aria-label': 'Organizer menu', style: 'font-size:1.3rem;font-weight:700;letter-spacing:1px', onClick: () => roundMenu(r, st) }, '•••') : null;
+  const menu = org ? h('button', { class: 'iconbtn', 'aria-label': 'Organizer menu', style: 'font-size:1.3rem;font-weight:700;letter-spacing:1px;color:var(--green)', onClick: () => roundMenu(r, st) }, '•••') : null;
   let leaveBtn = null;
   if (st.inRound || st.onWait) leaveBtn = h('button', { class: 'smallbtn red', onClick: () => {
     if (closed && !org) return cantDrop();

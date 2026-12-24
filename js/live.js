@@ -127,6 +127,9 @@ async function saveCard(r, uid, sent) {
   }
 }
 
+// The strip of holes on the scoring page and the hole maps, like the top of a paper scorecard: hole numbers over pars.
+export const holeCell = (n, par) => [h('b', null, n), h('span', null, par || '–')];
+export const cardStrip = (strip) => h('div', { class: 'cardstrip' }, h('div', { class: 'lab', 'aria-hidden': 'true' }, h('b', null, 'Hole'), h('span', null, 'Par')), strip);
 // The course's holes with par and handicap rank, from its scorecard, else its hole maps, else just numbers.
 export function holesFor(courseId) {
   const card = scorecardOf(S.courses[courseId]);
@@ -200,7 +203,7 @@ export function screenCard() {
   const done = (n) => people.length && people.every((u) => holesOf(r.id, u)[n]);
   const part = (n) => !done(n) && people.some((u) => holesOf(r.id, u)[n]);
   const strip = h('div', { class: 'holestrip', role: 'tablist', 'aria-label': 'Holes' }, holes.map((x) =>
-    h('button', { class: (x.n === hole.n ? 'on' : '') + (done(x.n) ? ' done' : part(x.n) ? ' part' : ''), role: 'tab', 'aria-selected': x.n === hole.n ? 'true' : 'false', 'aria-label': 'Hole ' + x.n + (done(x.n) ? ', scored' : part(x.n) ? ', some scores missing' : ''), onClick: () => to(x.n) }, x.n)));
+    h('button', { class: (x.n === hole.n ? 'on' : '') + (done(x.n) ? ' done' : part(x.n) ? ' part' : ''), role: 'tab', 'aria-selected': x.n === hole.n ? 'true' : 'false', 'aria-label': 'Hole ' + x.n + (x.par ? ', par ' + x.par : '') + (done(x.n) ? ', scored' : part(x.n) ? ', some scores missing' : ''), onClick: () => to(x.n) }, holeCell(x.n, x.par))));
   setTimeout(() => { const on = strip.querySelector('.on'); if (on) strip.scrollLeft = on.offsetLeft - strip.offsetLeft - strip.clientWidth / 2 + on.offsetWidth / 2; }, 0);
   const enter = (u, strokes, picked) => {
     setHole(r.id, u, hole.n, strokes, picked);
@@ -255,8 +258,8 @@ export function screenCard() {
   const started = people.some((u) => Object.keys(holesOf(r.id, u)).length);
   const map = hasMap(r.courseId) && S.maps[r.courseId].holes.some((x) => x.n === hole.n) ? h('button', { class: 'iconbtn textbtn', 'aria-label': 'Map of hole ' + hole.n, onClick: () => switchTo('hole', { course: r.courseId, n: hole.n, round: r.id }) }, 'Map') : null;
   return [header(holeFacts(S.courses[r.courseId], hole, playedTee(r, uid)) || courseName(r.courseId), 'Hole ' + hole.n + (hole.par ? ' · Par ' + hole.par : ''), true, map, 'holehead'), h('main', null,
-    strip,
-    groups.length > 1 ? h('div', { class: 'tabs' }, groups.map((g, k) => h('button', { class: 'pill' + (k === gi ? ' on' : ''), 'aria-pressed': k === gi ? 'true' : 'false', onClick: () => { S.params = { id: r.id, g: k, n: hole.n }; render(true); } }, fmtTime(g.time) + (k === own ? ' (yours)' : '')))) : null,
+    cardStrip(strip),
+    groups.length > 1 ? h('div', { class: 'pills' }, groups.map((g, k) => h('button', { class: 'pill' + (k === gi ? ' on' : ''), 'aria-pressed': k === gi ? 'true' : 'false', onClick: () => { S.params = { id: r.id, g: k, n: hole.n }; render(true); } }, fmtTime(g.time) + (k === own ? ' (yours)' : '')))) : null,
     h('div', { class: 'list' }, rows),
     people.length ? h('div', { class: 'underlist' }, h('button', { class: 'linkbtn', 'aria-expanded': more ? 'true' : 'false', onClick: () => { S.params = { ...S.params, more: !more }; render(true); } }, more ? 'Done' : 'Picked up or clear'), h('button', { class: 'linkbtn', onClick: board }, 'Leaderboard ›')) : null,
     gapText ? h('button', { class: 'linkbtn gapline', onClick: () => to(gaps[0].n) }, gapText + ' ›') : null,
@@ -351,7 +354,7 @@ function boardRow(key, x, holes, mine, pic, title, sub, card) {
   return h('details', { class: 'lbrow' + (mine ? ' me' : ''), open: S.rosterOpen[key] || null, onToggle: (e) => { S.rosterOpen[key] = e.target.open; } },
     h('summary', null, h('b', { class: 'pos' }, posText(x)), pic,
       h('div', { class: 'grow' }, h('div', { style: 'font-weight:' + (mine ? 700 : 600) }, title), h('div', { class: 'muted small' }, sub)),
-      h('div', { class: 'lbscore' }, h('b', { class: x.toPar < 0 ? 'under' : null }, scoreText(x)), x.toPar != null ? h('span', { class: 'muted small' }, x.score) : null)),
+      h('div', { class: 'lbscore' }, h('b', null, scoreText(x)), x.toPar != null ? h('span', { class: 'muted small' }, x.score) : null)),
     card);
 }
 export function screenLive() {
@@ -381,7 +384,7 @@ export function screenLive() {
     won ? winnerCard(won, [teamLine && !won.mine ? teamLine + '.' : null, ownLine && !(won.mine && !won.teams) ? 'On your own, ' + ownLine + '.' : null].filter(Boolean).join(' ')) : teamLine || ownLine ? h('div', { class: 'status', role: 'status' },
       h('div', { class: 'big' }, teamLine || ownLine[0].toUpperCase() + ownLine.slice(1)),
       teamLine && ownLine ? h('div', null, 'On your own, ' + ownLine + '.') : null) : null,
-    h('div', { class: 'tabs' }, pick('gross', 'No handicaps', !net), pick('net', 'With handicaps', net), infoBtn('strokes')),
+    h('div', { class: 'pills' }, pick('gross', 'No handicaps', !net), pick('net', 'With handicaps', net), infoBtn('strokes')),
     teams.length ? !teamRows.length ? null : [h('h2', null, 'Foursomes', infoBtn('leaderboard')),
       h('div', { class: 'muted small', style: 'margin:-4px 2px 0' }, 'Best ball: the lowest score in the group counts on each hole' + (net && ranked ? ', after ' + (ballPct(r) === 100 ? 'full' : ballPct(r) + '% of') + ' handicap strokes.' : '.')),
       h('div', { class: 'list' }, teamRows.map((x) => {
@@ -438,6 +441,6 @@ export function livePeek(r, st) {
   return [h('h2', null, 'Leaderboard'), h('button', { class: 'list peek', onClick: () => go('live', { id: r.id }) },
     top.map((x) => h('div', { class: 'row' }, h('b', { class: 'pos' }, posText(x)),
       h('span', { class: 'grow', style: isMine(x) ? 'font-weight:700' : '' }, teams.length ? firsts(teams[x.id].uids) : nameOf(x.u)),
-      h('span', { class: 'muted small', style: 'white-space:nowrap' }, thruText(x, holes)), h('b', { class: 'num' + (x.toPar < 0 ? ' under' : '') }, scoreText(x)))),
+      h('span', { class: 'muted small', style: 'white-space:nowrap' }, thruText(x, holes)), h('b', { class: 'num' }, scoreText(x)))),
     h('div', { class: 'row more' }, teams.length ? 'Best ball · See everyone' : 'See everyone'))];
 }
