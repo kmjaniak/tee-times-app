@@ -62,10 +62,13 @@ function rolesSection() {
   const people = Object.keys(S.members).filter((u) => !isRoster(u) || !rosterTwin(u)).sort((a, b) => nameOf(a).localeCompare(nameOf(b)));
   const known = new Set(people.map((u) => S.members[u].email));
   const early = (S.settings.organizers || []).filter((e) => !known.has(e)); // admins listed by an email nobody here uses
-  return [h('div', { class: 'card' },
-      h('div', null, h('b', null, 'Members'), ' sign up for rounds.'),
-      h('div', null, h('b', null, 'Organizers'), ' can also post rounds, and run the ones they post: foursomes, sign-ups and scores.'),
-      h('div', null, h('b', null, 'Admins'), ' run every round and the group: golfers, courses, settings and roles.')),
+  const can = (role, text) => h('div', { class: 'row' }, h('div', { class: 'grow' }, h('div', { style: 'font-weight:600' }, role), h('div', { class: 'muted small' }, text)));
+  return [h('h2', null, 'What each role can do'),
+    h('div', { class: 'list' },
+      can('Member', 'Sign up for rounds, bring guests, and enter scores for themselves and their foursome.'),
+      can('Organizer', "Everything a member can, plus post rounds. On their own rounds they set the foursomes, manage sign-ups and enter anyone's scores."),
+      can('Admin', 'Everything an organizer can, on every round. They also manage golfers, invites, courses, settings and these roles.')),
+    h('h2', null, "Everyone's role"),
     h('div', { class: 'list' }, people.map((u) => {
       const role = roleOf(u), noEmail = !S.members[u].email;
       const sel = h('select', { 'aria-label': 'Role for ' + nameOf(u), style: 'width:auto;flex-shrink:0' }, Object.entries(ROLE_NAMES).map(([k, label]) =>
