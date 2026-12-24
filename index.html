@@ -259,7 +259,7 @@
   main.enter > *:nth-child(4) { animation-delay: .12s; } main.enter > *:nth-child(5) { animation-delay: .16s; }
   main.enter > *:nth-child(n+6) { animation-delay: .2s; }
   header { transition: none; }
-  @media (prefers-reduced-motion: reduce) { #bar { transition: none; } main.enter > *, .nextcard .countdown::before, .holescore.landed b { animation: none; } .round, .nextcard { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { #bar { transition: none; } main.enter > *, .nextcard .countdown::before { animation: none; } .round, .nextcard { transition: none; } }
   /* Hole maps: one hole drawn like a yardage book page, tee at the bottom, green at the top. */
   .holestrip { display: flex; gap: 6px; overflow-x: auto; padding: 2px 2px 6px; margin: 0 -16px; padding-left: 16px; padding-right: 16px; scrollbar-width: none; }
   .holestrip::-webkit-scrollbar { display: none; }
@@ -279,35 +279,22 @@
   .h-flag line { stroke: var(--ink); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
   .h-flag path { fill: #D64535; } .h-flag circle { fill: var(--ink); }
   .teeline { display: flex; align-items: center; gap: 10px; }
-  /* Entering scores: a line per golfer with their score, and a number pad that stays at the bottom for the golfer being scored. */
-  .scorer { width: 100%; border-width: 1px 0 0; border-style: solid; border-color: var(--line); background: none; text-align: left; padding: 8px 14px 8px 16px; min-height: 60px; color: var(--ink); touch-action: manipulation; }
-  .scorer .grow > span { display: block; line-height: 1.3; } .scorer .who { display: flex !important; align-items: center; } .scorer .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .scorer.on { background: var(--tint); } .scorer.on .muted { color: #4C5A53; }
-  .holescore { flex-shrink: 0; width: 52px; display: flex; justify-content: center; position: relative; }
-  .holescore b { width: 42px; height: 42px; line-height: 39px; border: 1.5px solid transparent; text-align: center; font-size: 24px; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+  /* Entering scores: a line per golfer. The score is the loud part, so + and − are small and soft, though the tap area is full size. */
+  .scorer { padding: 8px 10px 8px 16px; min-height: 68px; }
+  .scorer .who { display: flex; align-items: center; line-height: 1.3; } .scorer .nm { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .stepper { display: flex; align-items: center; flex-shrink: 0; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+  .pm { width: 44px; height: 52px; border: 0; padding: 0; background: none; display: flex; align-items: center; justify-content: center; touch-action: manipulation; }
+  .pm span { width: 32px; height: 32px; border-radius: 50%; background: color-mix(in srgb, var(--tint) 55%, #fff); color: #6A7870; font-size: 20px; font-weight: 500; line-height: 31px; text-align: center; }
+  .pm:active span { background: var(--tint); color: var(--ink); } .pm:disabled { opacity: .35; }
+  .holeacts { display: flex; gap: 18px; } .holeacts .linkbtn { font-size: min(0.92rem, 20px); white-space: nowrap; }
+  .underlist { display: flex; justify-content: space-between; gap: 12px; margin: -8px 0; } .underlist .linkbtn { font-size: min(0.92rem, 20px); }
+  .holescore { flex-shrink: 0; width: 52px; display: flex; justify-content: center; position: relative; border: 0; padding: 0; background: none; color: var(--ink); min-height: 52px; align-items: center; }
+  .holescore b { width: 44px; height: 44px; line-height: 41px; border: 1.5px solid transparent; text-align: center; font-size: 28px; font-weight: 700; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
   .holescore .ci { border-color: var(--green); border-radius: 50%; } .holescore .sq { border-color: #6B665A; border-radius: 4px; }
   .holescore .two::after { content: ''; position: absolute; left: 50%; top: 50%; width: 34px; height: 34px; margin: -17px 0 0 -17px; border: 1.5px solid #6B665A; border-radius: 2px; } .holescore .ci.two::after { border-color: var(--green); border-radius: 50%; }
-  .holescore .two { font-size: 21px; }
-  .holescore.empty b { color: #6F7C75; font-weight: 500; }
-  .scorer.on .holescore.empty b { background: #fff; border: 2px solid var(--green); border-radius: 12px; width: 46px; height: 44px; }
-  .scorer.on .holescore.empty b::after { content: ''; display: block; width: 2px; height: 22px; margin: 9px auto 0; background: var(--green); border-radius: 1px; }
-  .holescore.landed b { animation: landed .28s ease-out; } @keyframes landed { from { transform: scale(1.35); } }
-  main:has(+ .dock) { padding-bottom: 24px; }
-  .dock { position: sticky; bottom: 0; z-index: 10; background: #fff; border-radius: 24px 24px 0 0; box-shadow: 0 -1px 0 rgba(8,30,20,.05), 0 -12px 32px -12px rgba(8,30,20,.2); padding: 10px 16px calc(env(safe-area-inset-bottom) + 6px); }
-  .dockhead { display: flex; align-items: center; gap: 18px; min-height: 44px; padding: 0 2px; } .dockhead h2 { flex: 1; min-width: 0; margin: 0; font-size: min(1.1rem, 26px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .dockhead .linkbtn { font-size: min(0.92rem, 20px); white-space: nowrap; }
-  .dockhint { text-align: center; padding: 4px 0 12px; }
-  .pad { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin-bottom: 12px; touch-action: manipulation; }
-  .key { height: 56px; border: 0; border-radius: 28px; padding: 0; background: var(--bg); color: var(--ink); font-size: 24px; font-weight: 600; line-height: 1; font-variant-numeric: tabular-nums; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
-  .key small { font-size: 12px; color: var(--green); } .key.par { background: var(--tint); } .key:active { background: #CFE0D6; }
-  .key.on { background: var(--hero); color: #fff; } .key.on small { color: #BFD8CA; } .key.back { grid-column: span 4; background: none; color: var(--green); font-size: 16px; }
-  .dock .next { min-height: 61px; }
+  .holescore .two { font-size: 22px; }
+  .holescore.empty b { border: 1.5px dashed #9AA49E; border-radius: 10px; color: var(--muted); font-size: 15px; font-weight: 600; letter-spacing: 0; } .holescore.empty:active b { background: var(--tint); }
   .next small { display: block; font-size: min(0.85rem, 20px); font-weight: 500; }
-  .boardlink { width: 100%; text-align: center; font-size: min(0.92rem, 20px); }
-  /* Messages show under the header here, so they never cover the pad. */
-  #app:has(.dock) ~ #toast { bottom: auto; top: calc(env(safe-area-inset-top) + 92px); }
-  /* No room to pin the pad on a phone held sideways. */
-  @media (max-height: 520px) { .dock { position: static; } }
-  @media (max-height: 700px) { .key { height: 48px; } .dock .boardlink { min-height: 40px; padding: 6px 0; } }
   .strokedots { display: inline-flex; gap: 4px; margin-left: 8px; flex-shrink: 0; vertical-align: .08em; } .strokedots i { width: 8px; height: 8px; border-radius: 50%; background: var(--green); }
   .muted > .strokedots { margin: 0 2px 0 0; }
   .gapline { font-size: 0.882rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: -10px 0 -14px; color: var(--warn); }
