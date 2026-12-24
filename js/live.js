@@ -186,6 +186,52 @@ export function scoringGroup(r, st, g) {
   const own = groups.findIndex((x) => x.players.includes(S.user.uid)), gi = groups[g] ? g : Math.max(0, own);
   return { groups, own, gi, people: groups[gi]?.players || [] };
 }
+// A foursome's scorecard: holes across, golfers down, like the paper one. It scrolls sideways when it's wider than the
+// phone, with the names staying put. head(x) and cell(u, x) fill in a hole's number and a golfer's score, and at is the
+// hole being played, which is kept in view.
+const cellMark = (v, par) => { const [cls] = markOf(v, par); return v ? h('b', { class: 'mk ' + (cls || '') }, v) : null; };
+const swiped = {}; // how far each card was scrolled by hand, so a score coming in from another phone doesn't move it
+function scoreGrid({ key, cls, holes, people, at, onHole, head, cell, name, tail }) {
+  const cur = (x) => (x.n === at ? 'cur' : '');
+  const box = h('div', { class: 'sgrid ' + cls, onClick: (e) => { const n = e.target.closest('[data-n]')?.dataset.n; if (n && !e.target.closest('button')) onHole(+n); } },
+    h('table', null,
+      h('thead', null,
+        h('tr', { class: 'holes' }, h('th', { scope: 'col' }, 'Hole'), holes.map((x) => h('th', { scope: 'col', class: cur(x), 'data-n': x.n }, head(x))), tail ? h('th', { scope: 'col', class: 'tot' }, tail.label) : null),
+        h('tr', { class: 'pars' }, h('th', { scope: 'row' }, 'Par'), holes.map((x) => h('td', { class: cur(x), 'data-n': x.n }, x.par || '–')), tail ? h('td', { class: 'tot' }, tail.par || '–') : null)),
+      h('tbody', null, people.map((u) => h('tr', { class: u === S.user.uid ? 'me' : null }, h('th', { scope: 'row' }, name(u)), holes.map((x) => cell(u, x, cur(x))), tail ? h('td', { class: 'tot' }, tail.sum(u) || '') : null)))));
+  key += '|' + at;
+  // Shows the hole being played with the two before it and the next one, or fewer when large text leaves less room. Where
+  // scores are entered, its column fills whatever is left (--cur), so no hole is cut off.
+  Promise.resolve().then(() => {
+    const on = box.querySelector('.holes .cur'), names = box.querySelector('th').offsetWidth, room = box.clientWidth - names;
+    const one = box.querySelector('.holes th:not(.cur):not(:first-child)')?.offsetWidth || 0;
+    const least = 158, beside = Math.max(0, Math.min(3, Math.floor((room - least) / one)));
+    if (cls === 'scoregrid') box.style.setProperty('--cur', Math.max(least, room - beside * one) + 'px');
+    if (swiped.key === key) box.scrollLeft = swiped.left;
+    else if (on) box.scrollLeft = Math.min(on.offsetLeft - names, on.offsetLeft + on.offsetWidth + (beside > 1 ? one : 0) - box.clientWidth);
+    box.addEventListener('scroll', () => { if (box.isConnected) { swiped.key = key; swiped.left = box.scrollLeft; } }, { passive: true });
+  });
+  return box;
+}
+// First names, like on a paper card. "Tom W." when two share one, and the full name if even that's the same.
+function cardNames(people) {
+  const short = (u) => { const w = nameOf(u).split(/\s+/).filter(Boolean); return w.length > 1 ? w[0] + ' ' + w[w.length - 1][0] + '.' : nameOf(u); };
+  const alone = (f, u) => !people.some((x) => x !== u && f(x) === f(u));
+  return (u) => (alone(firstOf, u) ? firstOf(u) : alone(short, u) ? short(u) : nameOf(u));
+}
+// Your foursome's scorecard on the home screen, the day you play: the nine you're on, with totals. Tap a hole to score it.
+export function homeCard(r, people) {
+  const all = holesFor(r.courseId), cards = Object.fromEntries(people.map((u) => [u, holesOf(r.id, u)]));
+  const open = roundSpot(all.map((x) => x.n), people.map((u) => ({ u, card: cards[u] }))).open;
+  const started = people.some((u) => Object.keys(cards[u]).length), back = all.length === 18 && started && (!open || open > 9);
+  const holes = all.length === 18 ? all.slice(back ? 9 : 0, back ? 18 : 9) : all;
+  const label = cardNames(people), sum = (get) => holes.reduce((t, x) => t + (get(x) || 0), 0);
+  const grid = scoreGrid({ key: 'home|' + r.id, cls: 'homegrid', holes, people, at: started ? open : null, onHole: (n) => go('card', { id: r.id, n }), head: (x) => x.n,
+    name: (u) => h('span', { class: 'nm' }, label(u)),
+    cell: (u, x, cls) => h('td', { class: cls, 'data-n': x.n }, cellMark(cards[u][x.n], x.par)),
+    tail: { label: all.length === 18 ? (back ? 'In' : 'Out') : 'Total', par: holes.every((x) => x.par) ? sum((x) => x.par) : null, sum: (u) => sum((x) => cards[u][x.n]) } });
+  return { grid, hole: started ? open : null };
+}
 export function screenCard() {
   const info = roundForScores(S.params.id);
   if (!info) return [header('Scores', 'Not found', true), h('main', null, h('div', { class: 'card' }, 'This round was removed.'))];
@@ -202,9 +248,6 @@ export function screenCard() {
   const to = (n) => { S.params = { ...S.params, n, more: false }; followHole(n); render(true); };
   const done = (n) => people.length && people.every((u) => holesOf(r.id, u)[n]);
   const part = (n) => !done(n) && people.some((u) => holesOf(r.id, u)[n]);
-  const strip = h('div', { class: 'holestrip', role: 'tablist', 'aria-label': 'Holes' }, holes.map((x) =>
-    h('button', { class: (x.n === hole.n ? 'on' : '') + (done(x.n) ? ' done' : part(x.n) ? ' part' : ''), role: 'tab', 'aria-selected': x.n === hole.n ? 'true' : 'false', 'aria-label': 'Hole ' + x.n + (x.par ? ', par ' + x.par : '') + (done(x.n) ? ', scored' : part(x.n) ? ', some scores missing' : ''), onClick: () => to(x.n) }, holeCell(x.n, x.par))));
-  setTimeout(() => { const on = strip.querySelector('.on'); if (on) strip.scrollLeft = on.offsetLeft - strip.offsetLeft - strip.clientWidth / 2 + on.offsetWidth / 2; }, 0);
   const enter = (u, strokes, picked) => {
     setHole(r.id, u, hole.n, strokes, picked);
     if (strokes && !picked) cheerHole(r.id, u, hole);
@@ -221,27 +264,31 @@ export function screenCard() {
     const n = gets[u][hole.n] || 0;
     return n > 0 ? h('span', { class: 'strokedots', role: 'img', 'aria-label': ', gets ' + (n === 1 ? 'a stroke' : n + ' strokes') + (bet ? ' in best ball' : '') }, Array.from({ length: n }, () => h('i'))) : null;
   };
-  // "Tom W.", so every golfer fits on one line beside the buttons. The full name if two would look the same.
-  const short = (u) => { const w = nameOf(u).split(/\s+/).filter(Boolean); return w.length > 1 ? w[0] + ' ' + w[w.length - 1][0] + '.' : nameOf(u); };
-  const label = (u) => (people.some((x) => x !== u && short(x) === short(u)) ? nameOf(u) : short(u));
+  const label = cardNames(people);
   const more = !!S.params.more; // showing Picked up and Clear for each golfer
-  const rows = people.map((u) => {
-    const card = holesOf(r.id, u), v = card[hole.n], up = pickedUp(r.id, u)[hole.n], [cls, word] = up ? [] : markOf(v, hole.par);
-    const [row] = leaderboard([{ u, holes: card }], holes, false);
+  const nameCell = (u) => {
+    const [row] = leaderboard([{ u, holes: holesOf(r.id, u) }], holes, false);
+    return [h('div', { class: 'who' }, h('span', { class: 'nm', 'aria-label': nameOf(u) }, label(u)), dots(u)),
+      row ? [row.toPar != null ? h('div', { class: 'sub' }, toParText(row.toPar)) : null, h('div', { class: 'sub' }, row.gross + ' thru ' + row.thru)] : h('div', { class: 'sub' }, 'No scores')];
+  };
+  const scoreCell = (u, cls) => {
+    const v = holesOf(r.id, u)[hole.n], up = pickedUp(r.id, u)[hole.n], [mark, word] = up ? [] : markOf(v, hole.par);
     // Tapping the blank box puts down par, and + or − from blank is one over or under it. Without a par on file they all start at 4.
     const start = hole.par || 4, step = (d) => enter(u, v ? v + d : hole.par ? start + d : start);
-    return h('div', { class: 'row scorer' }, avatar(u),
-      h('div', { class: 'grow' }, h('div', { class: 'who', style: 'font-weight:' + (u === uid ? 700 : 600) }, h('span', { class: 'nm', 'aria-label': nameOf(u) }, label(u)), dots(u)),
-        h('div', { class: 'muted small' }, (up ? 'Picked up · ' : '') + (row ? (row.toPar != null ? toParText(row.toPar) + ' · ' : '') + row.gross + ' thru ' + row.thru : 'No scores yet')),
-        more ? h('div', { class: 'holeacts' },
-          up ? null : h('button', { class: 'linkbtn', 'aria-label': nameOf(u) + ' picked up', onClick: () => enter(u, pickUpScore(r, u, hole), true) }, 'Picked up'),
-          v ? h('button', { class: 'linkbtn', 'aria-label': 'Clear the score for ' + nameOf(u), onClick: () => enter(u, 0) }, 'Clear') : null) : null),
+    return h('td', { class: cls },
       h('div', { class: 'stepper' },
         h('button', { class: 'pm', disabled: v === 1 || null, 'aria-label': 'One less for ' + nameOf(u), onClick: () => step(-1) }, h('span', null, '−')),
-        v ? h('div', { class: 'holescore' }, h('span', { class: 'sr' }, nameOf(u) + ': ' + v + ' strokes' + (word ? ', ' + word : '')), h('b', { class: cls || '', 'aria-hidden': 'true' }, v))
+        v ? h('div', { class: 'holescore' }, h('span', { class: 'sr' }, nameOf(u) + ': ' + v + ' strokes' + (word ? ', ' + word : '')), h('b', { class: mark || '', 'aria-hidden': 'true' }, v))
           : h('button', { class: 'holescore empty', 'aria-label': (hole.par ? 'Par' : start) + ' for ' + nameOf(u) + '. No score yet', onClick: () => enter(u, start) }, h('b', null, hole.par ? 'par' : '–')),
-        h('button', { class: 'pm', disabled: v === 15 || null, 'aria-label': 'One more for ' + nameOf(u), onClick: () => step(1) }, h('span', null, '+'))));
-  });
+        h('button', { class: 'pm', disabled: v === 15 || null, 'aria-label': 'One more for ' + nameOf(u), onClick: () => step(1) }, h('span', null, '+'))),
+      up ? h('div', { class: 'sub' }, 'Picked up') : null,
+      more ? h('div', { class: 'holeacts' },
+        up ? null : h('button', { class: 'linkbtn', 'aria-label': nameOf(u) + ' picked up', onClick: () => enter(u, pickUpScore(r, u, hole), true) }, 'Picked up'),
+        v ? h('button', { class: 'linkbtn', 'aria-label': 'Clear the score for ' + nameOf(u), onClick: () => enter(u, 0) }, 'Clear') : null) : null);
+  };
+  const grid = scoreGrid({ key: 'card|' + r.id, cls: 'scoregrid', holes, people, at: hole.n, onHole: (n) => n !== hole.n && to(n), name: nameCell,
+    head: (x) => h('button', { 'aria-current': x.n === hole.n ? 'true' : null, 'aria-label': 'Hole ' + x.n + (x.par ? ', par ' + x.par : '') + (done(x.n) ? ', scored' : part(x.n) ? ', some scores missing' : ''), onClick: () => to(x.n) }, x.n),
+    cell: (u, x, cls) => (x.n === hole.n ? scoreCell(u, cls) : h('td', { class: spot.gaps.some((g) => g.n === x.n && g.us.includes(u)) ? 'gap' : null, 'data-n': x.n }, pickedUp(r.id, u)[x.n] ? h('b', { class: 'mk' }, holesOf(r.id, u)[x.n]) : cellMark(holesOf(r.id, u)[x.n], x.par))) });
   const next = holes[i + 1];
   const names = (us) => { const f = us.map(firstOf); return f.length > 1 ? f.slice(0, -1).join(', ') + ' and ' + f[f.length - 1] : f[0]; };
   const out = people.filter((u) => !holesOf(r.id, u)[hole.n]);
@@ -257,15 +304,14 @@ export function screenCard() {
   const dest = next && !done(next.n) ? next.n : spot.open && spot.open !== hole.n ? spot.open : gaps[0]?.n || null;
   const started = people.some((u) => Object.keys(holesOf(r.id, u)).length);
   const map = hasMap(r.courseId) && S.maps[r.courseId].holes.some((x) => x.n === hole.n) ? h('button', { class: 'iconbtn textbtn', 'aria-label': 'Map of hole ' + hole.n, onClick: () => switchTo('hole', { course: r.courseId, n: hole.n, round: r.id }) }, 'Map') : null;
-  return [header(holeFacts(S.courses[r.courseId], hole, playedTee(r, uid)) || courseName(r.courseId), 'Hole ' + hole.n + (hole.par ? ' · Par ' + hole.par : ''), true, map, 'holehead'), h('main', null,
-    cardStrip(strip),
+  return [header(holeFacts(S.courses[r.courseId], hole, playedTee(r, uid)) || courseName(r.courseId), 'Hole ' + hole.n + (hole.par ? ' · Par ' + hole.par : ''), true, map, 'holehead flush'), h('main', null,
     groups.length > 1 ? h('div', { class: 'pills' }, groups.map((g, k) => h('button', { class: 'pill' + (k === gi ? ' on' : ''), 'aria-pressed': k === gi ? 'true' : 'false', onClick: () => { S.params = { id: r.id, g: k, n: hole.n }; render(true); } }, fmtTime(g.time) + (k === own ? ' (yours)' : '')))) : null,
-    h('div', { class: 'list' }, rows),
-    people.length ? h('div', { class: 'underlist' }, h('button', { class: 'linkbtn', 'aria-expanded': more ? 'true' : 'false', onClick: () => { S.params = { ...S.params, more: !more }; render(true); } }, more ? 'Done' : 'Picked up or clear'), h('button', { class: 'linkbtn', onClick: board }, 'Leaderboard ›')) : null,
+    grid,
     gapText ? h('button', { class: 'linkbtn gapline', onClick: () => to(gaps[0].n) }, gapText + ' ›') : null,
     slow ? h('div', { class: 'notice', role: 'status' }, 'Weak signal. Your scores are safe on this phone.')
       : people.some((u) => Object.values(gets[u]).some((n) => n > 0)) ? h('div', { class: 'muted small' }, h('span', { class: 'strokedots', 'aria-hidden': 'true' }, h('i')), bet ? ' = gets 1 stroke off here in best ball' : ' = gets 1 stroke off here', infoBtn('strokes')) : null,
     dest ? big('Hole ' + dest + ' ›', missing || (dest === next?.n ? null : dest === spot.open ? (dest < hole.n ? 'No scores there yet' : null) : gapText), () => to(dest)) : big('See the leaderboard', missing, board),
+    people.length ? h('div', { class: 'underlist' }, h('button', { class: 'linkbtn', 'aria-expanded': more ? 'true' : 'false', onClick: () => { S.params = { ...S.params, more: !more }; render(true); } }, more ? 'Done' : 'Picked up or clear'), h('button', { class: 'linkbtn', onClick: board }, 'Leaderboard ›')) : null,
     st.inRound ? roundTeesRow(r) : null,
     started ? h('div', { class: 'muted small' }, 'How scoring works', infoBtn('scores'))
       : h('div', { class: 'muted small' }, 'Tap "par", or + and − for more or less. Enter the actual score. One person can keep score for the foursome, and the whole group can see it.', infoBtn('scores')),
@@ -347,7 +393,8 @@ export function roundResult(r, st) {
   const mineT = teamRows.find((x) => teams[x.id].uids.includes(uid)), me = rows.find((x) => x.u === uid);
   const lines = [mineT && teamRows.length > 1 ? sentence('Your foursome', 'Your foursome is', standing(teamRows, mineT, (x) => 'the ' + fmtTime(teams[x.id].time) + ' group', true)) + '.' : null,
     me ? (me.thru === holes.length ? 'You shot ' + me.gross : 'You had ' + me.gross + ' through ' + me.thru + ' holes') + '.' : null].filter(Boolean);
-  return { any: players.length > 0, done: roundOver(r, st, players, holes), lines };
+  const now = mineT && teamRows.length > 1 ? sentence('Your foursome', 'Your foursome is', standing(teamRows, mineT, (x) => 'the ' + fmtTime(teams[x.id].time) + ' group')) + '.' : null;
+  return { any: players.length > 0, done: roundOver(r, st, players, holes), lines, now };
 }
 // One line of the leaderboard; tap it to open the card. Opened lines stay open when scores come in.
 function boardRow(key, x, holes, mine, pic, title, sub, card) {

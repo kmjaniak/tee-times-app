@@ -18,7 +18,7 @@ import { infoBtn } from './help.js';
 import { jokeCard } from './jokes.js';
 import { copyPairings, currentGroups, foursomesSet, myGroup, pairingsSection, roundStep, stepTrack, textPlayers } from './pairings.js';
 import { canScore } from './scores.js';
-import { livePeek, roundResult, roundTeesRow } from './live.js';
+import { homeCard, livePeek, roundResult, roundTeesRow } from './live.js';
 import { mapUrl, myTeesRow, teeDot, teeFor, teeNames } from './courses.js';
 import { pushKey, turnOnAlerts } from './profile.js';
 import { holeMapsButton } from './holes.js';
@@ -89,7 +89,9 @@ export function screenRounds() {
       h('div', { class: 'n' }, d.getDate()),
       h('div', { class: 'd' }, d.toLocaleDateString('en-US', { weekday: 'short' })));
   };
-  const cards = S.rounds.map((r) => {
+  const dayCol = (date) => h('div', { class: 'dcol' }, h('span', null, fmtDay(date, { weekday: 'short' })), h('b', null, fmtDay(date, { month: 'short', day: 'numeric' })));
+  const mine = S.rounds.find((r) => roundState(r).inRound), next = mine || S.rounds[0];
+  const cards = S.rounds.filter((r) => r !== next).map((r) => {
     const st = roundState(r);
     let status, tone = '';
     if (st.inRound) { const t = myTime(r, st); status = "You're in" + (t ? ' · ' + fmtTime(t) : ''); }
@@ -99,62 +101,73 @@ export function screenRounds() {
     else if (isOut(r)) { status = "You can't make it"; tone = ' closed'; }
     else if (st.full) { status = 'Full · ' + st.waiting.length + ' waiting'; tone = ' warn'; }
     else { const left = st.spots - st.playing.length; status = left + (left === 1 ? ' spot' : ' spots') + ' left'; tone = ' warn'; }
-    const d = parseDay(r.date);
-    const times = r.teeTimes || [];
     return h('button', { class: 'round', onClick: () => go('round', { id: r.id }) },
-      h('span', { class: 'sr' }, d.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric' }) + '. '),
-      dateCol(r.date),
-      h('div', { style: 'flex:1;min-width:0' },
-        h('div', { class: 'title' }, courseName(r.courseId)),
-        h('div', { class: 'muted small', style: 'margin-top:2px' }, times.length + ' tee time' + (times.length === 1 ? '' : 's') + ' · ' + st.playing.length + ' of ' + st.spots + ' playing'),
-        h('div', { class: 'rstat' + tone }, status)),
+      dayCol(r.date),
+      h('div', { class: 'rbody' }, h('div', { class: 'title' }, courseName(r.courseId)), h('div', { class: 'rstat' + tone }, status)),
       chev());
   });
-  // Top of the home screen: the group (and its logo), a greeting, and a white card floating over the
-  // header with your next tee time, or the next round you could sign up for, or a note that nothing is posted.
-  const mine = S.rounds.find((r) => roundState(r).inRound);
-  const next = mine || S.rounds[0];
-  let nextCard, todayBtns = null;
+  // Top of the home screen: the group (and its logo), a greeting, and the round that matters now. The day you play, that's
+  // your foursome's scorecard. Other days it's your next tee time (or the next round you could play), who's in, and
+  // what's left for you to do, or a note that nothing is posted.
+  let nextCard;
   if (next) {
-    const st = roundState(next), t = mine ? myTime(next, st) : (next.teeTimes || [])[0], d = parseDay(next.date);
-    const g = mine ? myGroup(next, st) : null;
-    const mates = g ? g.players.filter((u) => u !== S.user.uid) : [];
-    const [hh, mm] = (t || '').split(':').map(Number);
-    const clock = t ? ((hh % 12) || 12) + ':' + String(mm).padStart(2, '0') : '';
-    const left = st.spots - st.playing.length;
-    // In, but no foursome yet: count down to the first tee time, and show the times without picking one for you.
-    const first = t || (next.teeTimes || [])[0], open = !t && first ? ((next.teeTimes || []).length > 1 ? 'from ' : 'at ') + fmtTime(first) : '';
-    // On the day, scoring is one tap from here, and once the round is over so is the result.
-    const res = mine && next.date === todayStr() ? roundResult(next, st) : null, over = !!res?.done;
-    if (res) todayBtns = [
-      over && res.lines.length ? h('div', { class: 'status', role: 'status' }, h('div', { class: 'big' }, res.lines[0]), res.lines[1] ? h('div', null, res.lines[1]) : null) : null,
-      h('div', { class: 'btns' },
-        h('button', { class: over ? 'btn ghost' : 'btn', onClick: () => go('card', { id: next.id }) }, over ? 'Change scores' : 'Enter scores'),
-        res.any ? h('button', { class: over ? 'btn' : 'btn ghost', onClick: () => go('live', { id: next.id }) }, 'Leaderboard') : null)];
-    nextCard = h('button', { class: 'nextcard', onClick: () => go('round', { id: next.id }) },
-      h('div', { class: 'top' }, h('span', null, over ? "Today's round" : mine ? 'Next tee time' : 'Next round'),
-        over ? h('span', null, 'Finished') : h('span', { class: 'countdown', 'data-countdown': next.date + ' ' + (first || '08:00') }, countdownText(next.date, first))),
-      h('div', { class: 'when' }, clock ? h('b', null, clock) : null, clock ? h('span', null, hh < 12 ? 'am' : 'pm') : null,
-        h('span', { class: clock ? 'day' : '' }, d.toLocaleDateString('en-US', { weekday: 'long' }) + (open ? ' ' + open : '') + (mine ? '' : ', ' + d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })))),
-      h('div', { class: 'where' }, courseName(next.courseId)),
-      h('div', { class: 'foot' },
-        h('span', { style: 'display:contents' }, mine ? (mates.length ? [faces(mates), h('span', null, listNames(mates.map(firstOf)))] : h('span', null, st.playing.length + ' of ' + st.spots + ' playing'))
-          : h('span', { style: 'color:var(--green);font-weight:600' }, isClosed(next) ? 'Sign-ups closed' : st.full ? 'Full · join the waitlist' : left + (left === 1 ? ' spot' : ' spots') + ' left · tap to sign up')),
-        wxChip(next, first)));
-  } else nextCard = S.roundsLoaded ? emptyNextCard() : h('div', { class: 'nextcard empty', style: 'min-height:200px' });
+    const st = roundState(next), g = mine ? myGroup(next, st) : null, t = g ? g.time : null, d = parseDay(next.date), today = next.date === todayStr();
+    const times = next.teeTimes || [], first = t || times[0];
+    const open = () => go('round', { id: next.id });
+    const count = h('span', { class: 'countdown', 'data-countdown': next.date + ' ' + (first || '08:00') }, countdownText(next.date, first));
+    const fact = (label, value) => (value ? h('div', { class: 'fact' }, h('span', null, label), h('div', null, value)) : null);
+    const note = next.notes ? h('div', { class: 'clamp' }, next.notes) : null;
+    if (mine && today) {
+      // Scoring is one tap from here, and once the round is over so is the result.
+      const res = roundResult(next, st), over = res.done, { grid, hole } = homeCard(next, g ? g.players : [S.user.uid]);
+      const board = () => go('live', { id: next.id }), score = () => go('card', { id: next.id });
+      nextCard = h('section', { class: 'lead' },
+        h('button', { class: 'leadtop', onClick: open },
+          h('span', { class: 'course' }, courseName(next.courseId)),
+          over ? h('span', { class: 'countdown' }, 'Finished') : hole ? h('span', { class: 'countdown' }, 'On hole ' + hole) : count,
+          h('span', { class: 'sub' }, 'Today' + (first ? (t ? ', ' : ' from ') + fmtTime(first) : ''), wxChip(next, first))),
+        grid,
+        h('div', { class: 'leadbody' },
+          over && res.lines.length ? h('div', { role: 'status' }, h('div', { class: 'title' }, res.lines[0]), res.lines[1] ? h('div', null, res.lines[1]) : null) : null,
+          over ? null : res.any ? (res.now ? h('div', null, res.now) : null) : note,
+          h('div', { class: 'btns' },
+            over ? [h('button', { class: 'btn', onClick: board }, 'Leaderboard'), h('button', { class: 'btn ghost', onClick: score }, 'Change scores')]
+              : [h('button', { class: 'btn', onClick: score }, 'Enter scores'), res.any ? h('button', { class: 'btn ghost', onClick: board }, 'Leaderboard') : holeMapsButton(next.courseId, next.id)])));
+    } else {
+      const uid = S.user.uid, closed = isClosed(next), out = isOut(next), maybe = isMaybe(next);
+      const others = (g ? g.players : st.playing).filter((u) => u !== uid).map(firstOf);
+      const who = others.length > 7 ? others.slice(0, 6).concat(others.length - 6 + ' more') : others;
+      const day = (o) => d.toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', ...o });
+      const status = mine ? (t ? null : "You're in") : st.onWait ? "You're #" + (st.waiting.indexOf(uid) + 1) + ' on the waitlist' : out ? "You can't make it" : closed ? 'Sign-ups closed' : maybe ? 'You said maybe' : null;
+      const ask = !mine && !st.onWait && !closed;
+      nextCard = h('section', { class: 'lead' },
+        h('button', { class: 'leadtop', onClick: open },
+          h('span', { class: 'when' + (t ? '' : ' day') }, t ? fmtTime(t) : day()), count,
+          h('span', { class: 'course' }, courseName(next.courseId)),
+          h('span', { class: 'sub' }, t ? day() : null, t ? wxChip(next, first) : [status || (ask ? 'Are you in?' : null), wxChip(next, first)])),
+        h('div', { class: 'facts' },
+          t ? null : fact(times.length === 1 ? 'Tee time' : 'Tee times', listNames(times.map((x) => fmtTime(x).replace(' ', '\u00a0')))),
+          fact(g ? 'You play with' : "Who's in", g ? listNames(who) : who.length ? listNames(mine ? ['You'].concat(who) : who) + ' · ' + st.playing.length + ' of ' + st.spots : mine ? 'Just you so far' : 'No one yet'),
+          ask && next.deadline ? fact('Sign up by', fmtDeadline(next.deadline)) : null,
+          fact('Notes', note)),
+        h('div', { class: 'leadbody' }, h('div', { class: 'btns' },
+          ask && !out ? h('button', { class: 'btn', onClick: () => join(next, uid) }, st.full ? 'Join the waitlist' : "I'm in") : null,
+          h('button', { class: ask && !out ? 'btn ghost' : 'btn', onClick: open }, 'See the round'),
+          mine ? holeMapsButton(next.courseId, null) : null)));
+    }
+  } else nextCard = S.roundsLoaded ? emptyNextCard() : h('section', { class: 'lead', style: 'min-height:200px' });
   const hr = new Date().getHours();
   const hello = (hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening') + (me()?.name ? ', ' + firstOf(S.user.uid) : '');
   const logo = S.settings.logo ? h('img', { class: 'grouplogo', src: S.settings.logo, alt: (S.settings.groupName || 'Group') + ' logo' }) : null;
   if (!next && S.lastRound === undefined) setTimeout(loadLastRound, 0);
   const last = !next && S.lastRound ? S.lastRound : null;
   const pastRow = h('button', { class: 'round', onClick: () => { S.past = null; go('history'); } }, h('div', { style: 'flex:1;min-width:0' }, h('div', { class: 'title' }, 'Past rounds')), chev());
-  return [header(groupSwitch(), hello, false, logo, 'overlap'), h('main', null,
+  return [header(groupSwitch(), hello, false, logo, 'home flush'), h('main', null,
     nextCard,
-    todayBtns,
     banner,
     newsBox,
     cards.length ? h('h2', null, 'Upcoming') : null,
-    cards.length ? h('div', { class: 'rounds' }, cards, pastRow) : null,
+    next ? h('div', { class: 'rounds' }, cards, pastRow) : null,
     last ? h('h2', null, 'Last time out') : null,
     last ? h('div', { class: 'rounds' }, h('button', { class: 'round', onClick: () => { S.past = null; go('history'); } },
       h('span', { class: 'sr' }, 'Last round: ' + fmtDay(last.date, { weekday: 'long', month: 'short', day: 'numeric' }) + '. '),
@@ -184,7 +197,7 @@ function emptyNextCard() {
     }) }, bell, "Notify me when it's posted"));
     else if (isIOS() && !isStandalone()) body.push(h('button', { class: 'btn', onClick: () => go('install') }, bell, 'Get alerts on my phone'));
   }
-  return h('div', { class: 'nextcard empty' }, body);
+  return h('section', { class: 'lead empty' }, body);
 }
 // The most recent past round, for the empty home screen. Loaded once, only when nothing is upcoming.
 async function loadLastRound() {
