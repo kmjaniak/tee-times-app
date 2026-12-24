@@ -40,7 +40,6 @@
   header { padding: calc(env(safe-area-inset-top) + 16px) 16px 16px; display: flex; gap: 12px; align-items: center;
     background: var(--hero); color: #fff; margin-bottom: 14px;
     position: sticky; top: -100vh; } /* It scrolls away as usual, but iPhones only tint the clock area to match a sticky or fixed element. */
-  header:has(+ main > .pic:first-child) { margin-bottom: 0; }
   header .kicker { color: #C6E3B4; text-transform: none; letter-spacing: 0; }
   header .iconbtn { background: none; border: 2px solid #7FB08B; color: #fff !important; }
   header .starred, #bar .starred { fill: var(--gold); color: var(--gold); }
@@ -70,11 +69,12 @@
   h2 { display: flex; align-items: center; gap: 8px; }
   h2 { margin: 18px 0 0; font-size: 1.36rem; font-weight: 700; color: var(--ink); line-height: 1.2; }
   main { flex: 1; padding: 0 16px 120px; display: flex; flex-direction: column; gap: 12px; }
-  /* The drawn course pictures (js/art.js) run edge to edge. */
-  .pic { position: relative; flex-shrink: 0; margin: 0 -16px 6px; overflow: hidden; background: #5E9A4E; } .pic img { display: block; width: 100%; height: 100%; object-fit: cover; }
-  .card > .pic:first-child { margin-top: -16px; }
-  .pic .credit { position: absolute; right: 6px; bottom: 4px; font-size: 11px; line-height: 1.3; color: #fff; background: rgba(16,32,26,.6); border-radius: 4px; padding: 1px 5px; }
-  .tile { flex-shrink: 0; width: 58px; height: 72px; border-radius: 10px; overflow: hidden; background: #5E9A4E; } .tile img { display: block; }
+  /* Home opens on solid green: the header runs on into your next tee time, with the buttons for the day. */
+  header.home { margin-bottom: 0; }
+  .hero { margin: 0 -16px 6px; padding: 6px 16px 22px; background: var(--hero); color: #fff; display: flex; flex-direction: column; gap: 16px; }
+  .hero .btn { background: #fff; color: var(--ink); } .hero .btn:active { background: var(--tint); }
+  .hero .btn.ghost { background: none; color: #fff; border-color: #7FB08B; }
+  .hero .status, .hero .muted { color: #fff; }
   /* A card is a plain stretch of page. Two in a row get a line between them, and so does one after a list. */
   .card + .card, .list + .card, .card + .list, .rounds + .card { margin-top: 6px; }
   .card + .card { border-top: 1px solid var(--line); padding-top: 18px; }
@@ -240,19 +240,20 @@
   details.faq[open] > summary::after { content: '–'; }
   details.faq .ans { white-space: pre-line; padding: 0 16px 16px; color: var(--muted); line-height: 1.5; }
   /* Home: your next tee time, big, under the picture of its course. */
-  .nextcard { border: 0; background: none; text-align: left; width: 100%; padding: 4px 0 2px; color: var(--ink); display: block; transition: transform .12s ease; }
+  .nextcard { border: 0; background: none; text-align: left; width: 100%; padding: 4px 0 2px; color: #fff; display: block; transition: transform .12s ease; }
   button.nextcard:active { transform: scale(.99); }
-  .nextcard .top { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 1rem; font-weight: 600; color: var(--muted); }
-  .nextcard .countdown { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; color: var(--green); text-align: right; }
+  .nextcard .top { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 1rem; font-weight: 600; color: #C6E3B4; }
+  .nextcard .countdown { display: inline-flex; align-items: center; gap: 6px; font-weight: 700; color: #fff; text-align: right; }
   .nextcard .countdown::before { content: ''; width: 7px; height: 7px; flex-shrink: 0; border-radius: 50%; background: #34B36E; box-shadow: 0 0 0 0 rgba(52,179,110,.6); animation: pulse 2s ease-out infinite; }
   .nextcard .countdown:empty { display: none; }
   .nextcard .when { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 10px; margin-top: 8px; }
-  .nextcard .when b { font-size: min(4rem, 88px); font-weight: 700; line-height: 1; }
+  .nextcard .when b { font-size: min(5.4rem, 112px); letter-spacing: -.02em; font-weight: 700; line-height: 1; }
   .nextcard .when span { font-size: 1.3rem; font-weight: 600; }
-  .nextcard .when span.day { font-weight: 500; color: var(--muted); }
+  .nextcard .when span.day { font-weight: 500; color: #C6E3B4; }
+  .nextcard .spots { font-weight: 600; }
   .nextcard .where { font-size: 1.25rem; font-weight: 700; margin-top: 4px; }
   .nextcard .foot { display: flex; align-items: center; gap: 8px; margin-top: 6px; font-size: 1rem; }
-  .nextcard .wxchip { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 1.05rem; font-weight: 600; color: var(--ink); white-space: nowrap; }
+  .nextcard .wxchip { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 1.05rem; font-weight: 600; white-space: nowrap; } .nextcard .wxchip svg { color: var(--gold); }
   .nextcard .wxchip:empty { display: none; }
   .nextcard.empty { text-align: center; padding: 14px 6px 10px; }
   .nextcard.empty .big { font-size: 1.5rem; font-weight: 700; }
