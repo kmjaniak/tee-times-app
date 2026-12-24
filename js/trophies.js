@@ -1,5 +1,6 @@
 // The trophy case: what a golfer has earned from the scores already in the app. Open to the whole group, from
 // Profile for your own and from the Group tab for anyone's.
+import { birdPicture } from './birds.js';
 import { bestBall, bestBallFinal, earnTrophies } from '../logic.js';
 import { avatar, courseName, firstOf, fmtDay, h, nameOf, nowIs, S, sheet } from './core.js';
 import { header } from './render.js';
@@ -10,8 +11,8 @@ import { foursomesSet } from './pairings.js';
 // [id, on the medal, name, how to get it]. The rules themselves are earnTrophies() in logic.js.
 const TROPHIES = [
   ['rounds1', '⛳', 'First round', 'Get a score in for a round.'],
-  ['birdie', '🐦', 'First birdie', 'One under par on a hole.'],
-  ['eagle', '🦅', 'Eagle', 'Two or more under par on a hole.'],
+  ['birdie', 'bluebird', 'First birdie', 'One under par on a hole.'],
+  ['eagle', 'eagle', 'Eagle', 'Two or more under par on a hole.'],
   ['ace', '🎯', 'Hole-in-one', 'One swing. Drinks are on you.'],
   ['won', '🏆', 'Winning foursome', 'Your foursome wins best ball.'],
   ['low', '👑', 'Low round', 'The lowest 18-hole score of the day, with at least 4 scores in.'],
@@ -61,7 +62,7 @@ export function screenTrophies() {
   const medal = ([id, icon, name, how, goal]) => {
     const t = got[id], have = !!t?.date, times = have && !goal && id !== 'rounds1' && t.count > 1 ? t.count : 0;
     const line = have ? fmtDay(t.date, { month: 'short', day: 'numeric', year: 'numeric' }) : goal ? (t?.have || 0) + ' of ' + goal : null;
-    const pic = () => h('span', { class: 'medal' + (have ? '' : ' locked') + (/^\d/.test(icon) ? ' num' : ''), 'aria-hidden': 'true' }, icon, times ? h('i', null, '×' + times) : null);
+    const pic = () => h('span', { class: 'medal' + (have ? '' : ' locked') + (/^\d/.test(icon) ? ' num' : ''), 'aria-hidden': 'true' }, /^[a-z]/.test(icon) ? birdPicture(icon) : icon, times ? h('i', null, '×' + times) : null);
     return h('button', { class: 'trophy', onClick: () => sheet(name, [], [h('div', { class: 'medalbig' }, pic()), h('div', null, how),
       h('div', { class: 'muted' }, have ? 'First earned ' + line + ' at ' + courseName(t.courseId) + (times ? ', and ' + times + ' rounds in all.' : '.') : goal ? line + ' so far.' : 'Not yet.')]) },
     pic(), h('b', null, name), line ? h('span', { class: 'muted' }, line) : null, have ? null : h('span', { class: 'sr' }, 'Not earned yet'));

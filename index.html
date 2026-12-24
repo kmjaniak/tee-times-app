@@ -352,12 +352,13 @@
   .cheer { position: fixed; inset: 0; z-index: 50; overflow: hidden; }
   .small-cheer { pointer-events: none; }
   .confetti { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-  .cheerpill { position: absolute; left: 50%; top: 34%; transform: translate(-50%, -50%); background: var(--hero); color: #fff; border-radius: 24px; padding: 16px 30px 18px; text-align: center; box-shadow: 0 12px 40px rgba(0,0,0,.35); animation: pop .4s cubic-bezier(.2, 1.5, .4, 1) both, away .35s 2.2s ease-in both; }
+  .cheerpill { position: absolute; left: 50%; top: 47%; transform: translate(-50%, -50%); background: var(--hero); color: #fff; border-radius: 24px; padding: 16px 30px 18px; text-align: center; box-shadow: 0 12px 40px rgba(0,0,0,.35); animation: pop .4s cubic-bezier(.2, 1.5, .4, 1) both, away .35s 2.2s ease-in both; }
   .cheerpill b { display: block; font-size: min(2.2rem, 52px); letter-spacing: -.03em; line-height: 1.15; color: #F0CE85; } .cheerpill span { font-weight: 600; white-space: nowrap; }
-  .flyby { position: absolute; top: 14%; left: 0; font-size: 72px; line-height: 1; animation: flyby 2.4s linear both; }
+  .birdfilm { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  .small-cheer.long .cheerpill { animation-delay: 0s, 3s; }
   .sheet-bg.cheer { z-index: 40; align-items: center; background: #0B2219; color: #fff; overflow-y: auto; }
   .cheerbody { width: 100%; max-width: 440px; margin: auto; padding: calc(env(safe-area-inset-top) + 24px) 24px calc(env(safe-area-inset-bottom) + 24px); display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
-  .cheericon { font-size: 104px; line-height: 1.1; } .cheericon.drop { animation: drop .7s cubic-bezier(.2, 1.4, .4, 1) both; } .cheericon.swoop { animation: swoop 1s cubic-bezier(.2, .8, .3, 1) both; }
+  .cheericon { font-size: 104px; line-height: 1.1; } .cheericon.drop { animation: drop .7s cubic-bezier(.2, 1.4, .4, 1) both; }
   .cheertitle { font-size: min(2.5rem, 56px); font-weight: 700; letter-spacing: -.035em; line-height: 1.1; color: #F0CE85; } .cheertitle:focus { outline: none; }
   .cheersub { font-size: 1.15rem; font-weight: 600; }
   .winfaces { display: flex; justify-content: center; } .winfaces .avatar { width: 72px; height: 72px; font-size: 24px; margin-left: -10px; border: 3px solid var(--gold); } .winfaces .avatar:first-child { margin-left: 0; }
@@ -371,15 +372,14 @@
   @keyframes pop { from { opacity: 0; transform: translate(-50%, -50%) scale(.5); } }
   @keyframes away { to { opacity: 0; } }
   @keyframes drop { from { opacity: 0; transform: translateY(-120px); } }
-  @keyframes swoop { from { opacity: 0; transform: translate(60vw, -30vh) scale(.4); } }
-  @keyframes flyby { from { transform: translate(100vw, 30px); } 50% { transform: translate(45vw, -16px); } to { transform: translate(-90px, 20px); } }
-  @media (prefers-reduced-motion: reduce) { .cheerpill, .cheericon.drop, .cheericon.swoop { animation: none; } .flyby { display: none; } }
+  @media (prefers-reduced-motion: reduce) { .cheerpill, .cheericon.drop { animation: none; } }
   /* Trophy case */
   .casetop { flex-direction: row; align-items: center; gap: 16px; }
   .trophies { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(6.2rem, 45%), 1fr)); gap: 10px; }
   .trophy { background: var(--card); border: 0; border-radius: 18px; box-shadow: var(--lift); padding: 14px 6px 12px; display: flex; flex-direction: column; align-items: center; gap: 3px; text-align: center; color: var(--ink); min-width: 0; }
   .trophy b { font-size: 0.88rem; font-weight: 600; line-height: 1.2; margin-top: 5px; overflow-wrap: anywhere; } .trophy > .muted { font-size: 0.78rem; }
   .medal { position: relative; width: 62px; height: 62px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 30px; line-height: 1; background: radial-gradient(circle at 35% 28%, #FFF3D0, #E9C46F 62%, #C99A35); box-shadow: inset 0 0 0 3px rgba(255,255,255,.55), 0 2px 6px rgba(120,85,10,.35); }
+  .medal img { width: 100%; height: 100%; padding: 4px; border-radius: 50%; }
   .medal.num { font-size: 25px; font-weight: 800; letter-spacing: -.04em; color: #4A3500; }
   .medal.locked { background: #EBE5D8; box-shadow: inset 0 0 0 2px #D5D2C8; color: #7C827E; } .medal.locked:not(.num) { filter: grayscale(1) opacity(.5); }
   .medal i { position: absolute; right: -8px; bottom: -4px; font-style: normal; font-size: 12px; font-weight: 700; line-height: 20px; padding: 0 6px; border-radius: 10px; background: var(--hero); color: #fff; letter-spacing: 0; }
