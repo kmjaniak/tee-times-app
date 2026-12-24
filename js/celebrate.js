@@ -1,7 +1,7 @@
 // Celebrations: birdies and better as they're entered, the winner's moment when a round is over, and the
 // picture of the results for the group text.
 import { goodHole } from '../logic.js';
-import { FLIGHT, flyPast, loadBird } from './birds.js';
+import { FLIGHT, flyPast, loadFilm, picture, turningCup } from './birds.js';
 import { avatar, courseName, fmtDay, firstOf, h, initialsOf, nowIs, S, sheet, toast, todayStr } from './core.js';
 import { roundState } from './data.js';
 import { go } from './render.js';
@@ -49,7 +49,7 @@ export function cheerHole(rid, uid, hole) {
   const key = [rid, uid, hole.n].join('|');
   clearTimeout(settling[key]);
   const soon = goodHole(holesOf(rid, uid)[hole.n], hole.par);
-  if (soon && soon !== 'ace') loadBird(GOOD[soon][1]).catch(() => {});
+  if (soon && soon !== 'ace') loadFilm(GOOD[soon][1]).catch(() => {});
   settling[key] = setTimeout(() => {
     delete settling[key];
     if (!S.user) return;
@@ -78,7 +78,7 @@ function birdCheer(kind, uid, hole, done) {
 // A hole-in-one takes over the screen until it's tapped, or for a few seconds.
 function aceCheer(kind, uid, hole, done) {
   const [title] = GOOD[kind];
-  const d = dialog(title, 'bigcheer', [h('div', { class: 'cheericon drop', 'aria-hidden': 'true' }, '⛳'),
+  const d = dialog(title, 'bigcheer', [h('div', { class: 'cheericon drop', 'aria-hidden': 'true' }, picture('ace')),
     h('div', { class: 'cheertitle', tabindex: '-1' }, title), avatar(uid, 'lg'),
     h('div', { class: 'cheersub' }, firstOf(uid) + ' on hole ' + hole.n + (hole.par ? ', a par ' + hole.par : '')),
     h('button', { class: 'btn cheerbtn' }, 'Keep playing')], () => { clearTimeout(timer); done(); });
@@ -118,7 +118,7 @@ const shareBtn = (w, cls) => h('button', { class: cls, onClick: (e) => { e.stopP
 // The top of the leaderboard once a round is over. own is how you did, in words.
 export function winnerCard(w, own) {
   return h('div', { class: 'card wincard', role: 'status' },
-    h('div', { class: 'winhead' }, h('span', { class: 'wincup', 'aria-hidden': 'true' }, '🏆'),
+    h('div', { class: 'winhead' }, h('span', { class: 'wincup', 'aria-hidden': 'true' }, picture('cup')),
       h('div', { class: 'grow' }, h('div', { class: 'big' }, winTitle(w)), h('div', { class: 'muted' }, (w.mine || w.win.length > 1 ? w.win.map((x) => names(x.uids)).join(' · ') + '. ' : '') + winMargin(w)))),
     own ? h('div', null, own) : null,
     extrasList(w),
@@ -127,7 +127,7 @@ export function winnerCard(w, own) {
 function showWinner(w) {
   makePicture(w).catch(() => {}); // so sharing it is instant
   const faces = w.win.length === 1 ? h('div', { class: 'winfaces' }, w.win[0].uids.map((u) => avatar(u, 'lg'))) : null;
-  const d = dialog(winTitle(w), 'winner', [h('div', { class: 'cheericon drop', 'aria-hidden': 'true' }, '🏆'),
+  const d = dialog(winTitle(w), 'winner', [turningCup(calm()),
     h('div', { class: 'cheertitle', tabindex: '-1' }, winTitle(w)), faces,
     h('div', { class: 'cheersub' }, w.mine || w.win.length > 1 ? w.win.map((x) => names(x.uids)).join(' · ') : null, h('div', null, winMargin(w))),
     winExtras(w).length ? h('div', { class: 'card winextras' }, extrasList(w)) : null,
@@ -173,6 +173,7 @@ function makePicture(w) {
   if (made.sig !== sig) { made = { sig, file: drawPicture(w) }; made.file.catch(() => { made = { sig: null, file: null }; }); }
   return made.file;
 }
+const loadPicture = (src) => new Promise((ok) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = src; });
 async function drawPicture(w) {
   const W = 1080, pad = 72, c = document.createElement('canvas'); c.width = W; c.height = 4000;
   const g = c.getContext('2d');
@@ -189,7 +190,7 @@ async function drawPicture(w) {
   const circle = async (u, x, y, r) => {
     const src = S.members[nowIs(u)]?.photo;
     g.save(); g.beginPath(); g.arc(x, y, r, 0, 7); g.fillStyle = '#E4EEE8'; g.fill(); g.clip();
-    const img = src ? await new Promise((ok) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ok(null); i.src = src; }) : null;
+    const img = src ? await loadPicture(src) : null;
     if (img) g.drawImage(img, x - r, y - r, r * 2, r * 2);
     else { g.fillStyle = '#1F5A3E'; font(r * 0.8, 700); g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(initialsOf(u), x, y + r * 0.04); }
     g.restore();
@@ -199,7 +200,8 @@ async function drawPicture(w) {
   g.fillStyle = '#A9C8B6'; font(38, 500);
   let y = text(fmtDay(w.r.date, { weekday: 'long', month: 'long', day: 'numeric' }), W / 2, 110, W - pad * 2, 50);
   g.fillStyle = '#fff'; font(54, 700); y = text(courseName(w.r.courseId), W / 2, y + 16, W - pad * 2, 64, 'center', 2);
-  font(130); g.textAlign = 'center'; g.fillText('🏆', W / 2, y + 90); y += 130;
+  const cup = await loadPicture('icons/trophies/cup.webp');
+  if (cup) { g.drawImage(cup, W / 2 - 105, y - 32, 210, 210); y += 200; }
   const uids = w.win.length === 1 ? w.win[0].uids : [];
   if (uids.length) { const r = 82, gap = 188; for (let i = 0; i < uids.length; i++) await circle(uids[i], W / 2 + (i - (uids.length - 1) / 2) * gap, y + r, r); y += r * 2 + 88; } else y += 60;
   g.fillStyle = '#fff'; font(68, 700);
