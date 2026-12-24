@@ -271,13 +271,14 @@ export function screenRound() {
       guestBtn ? h('button', { class: 'linkbtn', style: 'text-align:center', onClick: () => go('guest', { id: r.id }) }, '+ Bring a guest') : null);
   }
 
-  // After the deadline, golfers can't drop out themselves, so say why and who to text.
-  const oc = organizerContact(r);
-  const closedNote = closed && !org && (st.inRound || st.onWait) ? h('div', { class: 'notice', style: 'display:flex;flex-direction:column;gap:10px' },
-    h('div', null, 'Sign-ups are closed, so you can\'t drop out in the app. To drop out, text ' + (oc ? oc.name : 'the organizer') + '.'),
-    oc ? h('div', { class: 'btns' },
-      h('a', { class: 'smallbtn', style: 'display:flex;align-items:center;justify-content:center;text-decoration:none', href: smsHref([oc.phone], "I can't make it on " + fmtDay(r.date) + ' at ' + courseName(r.courseId) + '.') }, 'Text ' + oc.name),
-      h('a', { class: 'smallbtn', style: 'display:flex;align-items:center;justify-content:center;text-decoration:none', href: 'tel:' + oc.phone }, 'Call')) : null) : null;
+  // After the deadline, golfers can't drop out themselves. Tapping "Drop out" then says why and who to text.
+  const cantDrop = () => {
+    const oc = organizerContact(r);
+    sheet('Sign-ups are closed', oc ? [
+      { label: 'Text ' + oc.name, cls: 'solid', run: () => { location.href = smsHref([oc.phone], "I can't make it on " + fmtDay(r.date) + ' at ' + courseName(r.courseId) + '.'); } },
+      { label: 'Call ' + oc.name, run: () => { location.href = 'tel:' + oc.phone; } }] : [],
+    'You can\'t ' + (st.inRound ? 'drop out' : 'leave the waitlist') + ' in the app anymore. Text ' + (oc ? oc.name : 'the organizer') + ' instead.');
+  };
 
   const personRow = (u, extra) => h('div', { class: 'row' },
     avatar(u),
@@ -291,7 +292,8 @@ export function screenRound() {
   const maybes = (S.maybes[r.id] || []).filter((u) => !st.playing.includes(u) && !st.waiting.includes(u));
   const menu = org ? h('button', { class: 'iconbtn', 'aria-label': 'Organizer menu', style: 'font-size:1.3rem;font-weight:700;letter-spacing:1px', onClick: () => roundMenu(r, st) }, '•••') : null;
   let leaveBtn = null;
-  if ((st.inRound || st.onWait) && (!closed || org)) leaveBtn = h('button', { class: 'smallbtn red', onClick: () => {
+  if (st.inRound || st.onWait) leaveBtn = h('button', { class: 'smallbtn red', onClick: () => {
+    if (closed && !org) return cantDrop();
     const msg = st.inRound
       ? 'Drop out of ' + fmtDay(r.date) + ' at ' + courseName(r.courseId) + '?' + (st.waiting.length ? ' The next person on the waitlist gets your spot, so if you change your mind you\'ll go to the back of the line.' : '')
       : 'Leave the waitlist for ' + fmtDay(r.date) + '? If you change your mind you\'ll go to the back of the line.';
@@ -305,7 +307,6 @@ export function screenRound() {
   return [header(fmtDay(r.date, { weekday: 'long', month: 'short', day: 'numeric' }), courseName(r.courseId), true, menu), h('main', null,
     status,
     nudge,
-    closedNote,
     livePeek(r, st),
     // Same order for everyone, every time: you, leaderboard, weather, organizer steps, foursomes, who's coming, details.
     weatherCard(r, myTime(r, st) || (r.teeTimes || [])[0] || '08:00'),
