@@ -13,7 +13,6 @@ import { canScoreFor, currentGroups, foursomesSet } from './pairings.js';
 import { hasMap, holeFacts, keepMyHoles } from './holes.js';
 import { myTeesRow, pickRoundTees, scorecardOf, strokesAt, strokesInfo, strokesText, teeStamp } from './courses.js';
 import { infoBtn } from './help.js';
-import { holePic } from './art.js';
 import { cheerHole, winnerCard } from './celebrate.js';
 
 // ---------- Scorecards ----------
@@ -184,8 +183,6 @@ export function scoringGroup(r, st, g) {
   const own = groups.findIndex((x) => x.players.includes(S.user.uid)), gi = groups[g] ? g : Math.max(0, own);
   return { groups, own, gi, people: groups[gi]?.players || [] };
 }
-// The hole's picture is only there when the golfers still fit: not on small phones or at large text sizes.
-const roomForPicture = () => window.innerHeight >= 760 && parseFloat(getComputedStyle(document.documentElement).fontSize) < 21;
 export function screenCard() {
   const info = roundForScores(S.params.id);
   if (!info) return [header('Scores', 'Not found', true), h('main', null, h('div', { class: 'card' }, 'This round was removed.'))];
@@ -258,7 +255,6 @@ export function screenCard() {
   const started = people.some((u) => Object.keys(holesOf(r.id, u)).length);
   const map = hasMap(r.courseId) && S.maps[r.courseId].holes.some((x) => x.n === hole.n) ? h('button', { class: 'iconbtn textbtn', 'aria-label': 'Map of hole ' + hole.n, onClick: () => switchTo('hole', { course: r.courseId, n: hole.n, round: r.id }) }, 'Map') : null;
   return [header(holeFacts(S.courses[r.courseId], hole, playedTee(r, uid)) || courseName(r.courseId), 'Hole ' + hole.n + (hole.par ? ' · Par ' + hole.par : ''), true, map, 'holehead'), h('main', null,
-    roomForPicture() && map ? holePic(r.courseId, hole.n) : null,
     strip,
     groups.length > 1 ? h('div', { class: 'tabs' }, groups.map((g, k) => h('button', { class: 'pill' + (k === gi ? ' on' : ''), 'aria-pressed': k === gi ? 'true' : 'false', onClick: () => { S.params = { id: r.id, g: k, n: hole.n }; render(true); } }, fmtTime(g.time) + (k === own ? ' (yours)' : '')))) : null,
     h('div', { class: 'list' }, rows),

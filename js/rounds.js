@@ -22,7 +22,6 @@ import { livePeek, roundResult, roundTeesRow } from './live.js';
 import { mapUrl, myTeesRow, teeDot, teeFor, teeNames } from './courses.js';
 import { pushKey, turnOnAlerts } from './profile.js';
 import { holeMapsButton } from './holes.js';
-import { coursePic, courseTile, holePic } from './art.js';
 
 // ---------- Rounds ----------
 // "What changed since you last looked": compares each round with what this phone saw last time.
@@ -109,9 +108,9 @@ export function screenRounds() {
         h('div', { class: 'title' }, courseName(r.courseId)),
         h('div', { class: 'muted small', style: 'margin-top:2px' }, times.length + ' tee time' + (times.length === 1 ? '' : 's') + ' · ' + st.playing.length + ' of ' + st.spots + ' playing'),
         h('div', { class: 'rstat' + tone }, status)),
-      courseTile(r.courseId));
+      chev());
   });
-  // Top of the home screen: the group (and its logo), a greeting, and a picture of the course, and
+  // Top of the home screen: the group (and its logo), and a greeting, then on the same green,
   // your next tee time, or the next round you could sign up for, or a note that nothing is posted.
   const mine = S.rounds.find((r) => roundState(r).inRound);
   const next = mine || S.rounds[0];
@@ -140,7 +139,7 @@ export function screenRounds() {
       h('div', { class: 'where' }, courseName(next.courseId)),
       h('div', { class: 'foot' },
         h('span', { style: 'display:contents' }, mine ? (mates.length ? h('span', null, listNames(mates.map(firstOf))) : h('span', null, st.playing.length + ' of ' + st.spots + ' playing'))
-          : h('span', { style: 'color:var(--green);font-weight:600' }, isClosed(next) ? 'Sign-ups closed' : st.full ? 'Full · join the waitlist' : left + (left === 1 ? ' spot' : ' spots') + ' left · tap to sign up')),
+          : h('span', { class: 'spots' }, isClosed(next) ? 'Sign-ups closed' : st.full ? 'Full · join the waitlist' : left + (left === 1 ? ' spot' : ' spots') + ' left · tap to sign up')),
         wxChip(next, first)));
   } else nextCard = S.roundsLoaded ? emptyNextCard() : h('div', { class: 'nextcard empty', style: 'min-height:200px' });
   const hr = new Date().getHours();
@@ -150,9 +149,7 @@ export function screenRounds() {
   const last = !next && S.lastRound ? S.lastRound : null;
   const pastRow = h('button', { class: 'round', onClick: () => { S.past = null; go('history'); } }, h('div', { style: 'flex:1;min-width:0' }, h('div', { class: 'title' }, 'Past rounds')), chev());
   return [header(groupSwitch(), hello, false, logo, 'home'), h('main', null,
-    S.roundsLoaded ? coursePic(next?.courseId) : h('div', { class: 'pic', style: 'aspect-ratio:560 / 290' }),
-    nextCard,
-    todayBtns,
+    h('div', { class: 'hero' }, nextCard, todayBtns),
     banner,
     newsBox,
     cards.length ? h('h2', null, 'Upcoming') : null,
@@ -178,7 +175,7 @@ function emptyNextCard() {
     h('button', { class: 'btn', onClick: () => go('editRound', {}) }, '+ Add a round'));
   else {
     body.push(h('div', { class: 'muted', style: 'margin-top:6px' }, 'When the organizer posts the next round, it shows up right here.'));
-    if (on && me()?.alerts?.newRound !== false) body.push(h('div', { class: 'small', style: 'margin-top:14px;font-weight:600;color:var(--green)' }, "You'll get an alert when it's posted."));
+    if (on && me()?.alerts?.newRound !== false) body.push(h('div', { class: 'small', style: 'margin-top:14px;font-weight:600' }, "You'll get an alert when it's posted."));
     else if (on) body.push(h('button', { class: 'btn', onClick: () => safely(() => updateDoc(gdoc('members', S.user.uid), { 'alerts.newRound': true }), "You'll get an alert when the next round is posted.") }, bell, "Notify me when it's posted"));
     else if (can && S.settings.vapidPublicKey && Notification.permission !== 'denied') body.push(h('button', { class: 'btn', onClick: () => safely(async () => {
       if (await turnOnAlerts()) { if (me()?.alerts?.newRound === false) await updateDoc(gdoc('members', S.user.uid), { 'alerts.newRound': true }); render(true); }
@@ -306,7 +303,6 @@ export function screenRound() {
     h('div', { class: 'grow' }, st.waiting.length + ' people are on the waitlist. Book another tee time?'),
     h('button', { class: 'smallbtn', onClick: () => go('editRound', { id: r.id }) }, 'Add a tee time')) : null;
   return [header(fmtDay(r.date, { weekday: 'long', month: 'short', day: 'numeric' }), courseName(r.courseId), true, menu), h('main', null,
-    holePic(r.courseId, 1),
     status,
     nudge,
     closedNote,
