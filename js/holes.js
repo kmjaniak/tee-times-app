@@ -1,11 +1,11 @@
 // Hole maps from OpenStreetMap, private hole notes and hole-by-hole scores.
 import { doc, getDoc, serverTimestamp, setDoc } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import { db, fmtDay, friendlyError, h, isFormScreen, ownsCourse, runsRound, S, safely, toast } from './core.js';
-import { followHole, go, header, render, switchTo } from './render.js';
+import { behind, go, header, render, switchTo } from './render.js';
 import { coursePosition } from './weather.js';
 import { canScore, roundForScores } from './scores.js';
 import { satMap } from './satellite.js';
-import { holesFor, holesOf, playedTee, watchCards } from './live.js';
+import { holesFor, holesOf, playedTee, scoringGroup, watchCards } from './live.js';
 import { holeYards } from './courses.js';
 
 // ---------- Hole maps ----------
@@ -193,7 +193,7 @@ export function screenHole() {
   const holes = map.holes;
   let i = holes.findIndex((x) => x.n === Number(S.params.n)); if (i < 0) i = 0;
   const hole = holes[i];
-  const to = (k) => { if (k < 0 || k >= holes.length) return; S.params = { ...S.params, n: holes[k].n }; followHole(holes[k].n); render(true); };
+  const to = (k) => { if (k < 0 || k >= holes.length) return; S.params = { ...S.params, n: holes[k].n }; render(true); };
   // Par and ranking from the scorecard first, so this page and the scoring page always agree.
   const listed = holesFor(c.id).find((x) => x.n === hole.n), par = listed?.par || hole.par, hcp = listed?.hcp || hole.hcp;
   const r = S.params.round ? roundForScores(S.params.round) : null, played = r ? playedTee(r.r, S.user.uid) : undefined;
@@ -208,11 +208,15 @@ export function screenHole() {
     h('button', { class: k === i ? 'on' : '', role: 'tab', 'aria-selected': k === i ? 'true' : 'false', 'aria-label': 'Hole ' + x.n, onClick: () => to(k) }, x.n)));
   setTimeout(() => strip.querySelector('.on')?.scrollIntoView({ inline: 'center', block: 'nearest' }), 0);
   const mine = S.mine[c.id];
-  // During a round, the Score button opens the scoring page at this hole.
-  let score = null;
+  // During a round, the Score buttons open the scoring page. They name the hole: this one, unless you came from a hole that
+  // still has scores to enter and are looking around.
+  let score = null, scoreBig = null;
   if (r && canScore(r.r) && (r.playing.includes(S.user.uid) || runsRound(r.r)) && hole.n <= holesFor(c.id).length) {
     watchCards(r.r.id);
-    score = h('button', { class: 'iconbtn textbtn', 'aria-label': 'Score hole ' + hole.n, onClick: () => switchTo('card', { id: r.r.id, n: hole.n }) }, 'Score');
+    const from = behind()?.params, left = from && from.n !== hole.n && scoringGroup(r.r, r.st, from.g).people.some((u) => !holesOf(r.r.id, u)[from.n]);
+    const n = left ? from.n : hole.n, open = () => switchTo('card', { id: r.r.id, n });
+    score = h('button', { class: 'iconbtn textbtn', 'aria-label': 'Score hole ' + n, onClick: open }, 'Score ' + n);
+    scoreBig = h('button', { class: 'btn', onClick: open }, 'Score hole ' + n);
   }
   // Your history on this hole, from every round you scored hole by hole here.
   let hist = null;
@@ -235,6 +239,7 @@ export function screenHole() {
     strip,
     satInfo,
     pic,
+    scoreBig,
     h('div', { class: 'btns' },
       h('button', { class: 'btn quiet', disabled: i === 0, onClick: () => to(i - 1) }, i > 0 ? '‹ Hole ' + holes[i - 1].n : '‹'),
       h('button', { class: 'btn quiet', disabled: i === holes.length - 1, onClick: () => to(i + 1) }, i < holes.length - 1 ? 'Hole ' + holes[i + 1].n + ' ›' : '›')),

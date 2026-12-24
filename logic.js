@@ -339,6 +339,18 @@ export function goodHole(v, par) {
   return ['birdie', 'eagle'][par - v - 1] || 'albatross';
 }
 
+// Where a group is in its round. ns: the course's hole numbers; golfers: [{ u, card: { hole: strokes } }].
+// open is the hole to score next: the first hole, or the one after the last hole scored (after the last hole comes the
+// first, for a group that started in the middle). Null when every hole has a score from someone.
+// gaps are holes the group has passed where someone is blank: [{ n, us }]. Golfers with no scores at all don't count.
+export function roundSpot(ns, golfers) {
+  const at = golfers.filter((g) => Object.keys(g.card).length), any = (n) => at.some((g) => g.card[n]);
+  const open = at.length ? [...ns].reverse().find((n, i, back) => !any(n) && any(back[(i + 1) % ns.length])) || null : ns[0];
+  const ahead = new Set(); // not played yet: from open to the next hole with a score
+  for (let k = ns.indexOf(open); open && !any(ns[k]) && !ahead.has(ns[k]); k = (k + 1) % ns.length) ahead.add(ns[k]);
+  return { open, gaps: ns.filter((n) => !ahead.has(n)).map((n) => ({ n, us: at.filter((g) => !g.card[n]).map((g) => g.u) })).filter((x) => x.us.length) };
+}
+
 // Best ball once it's settled: every foursome has a score on every hole. Null until then. Rows are bestBall()'s.
 export function bestBallFinal(teams, holes, net = false) {
   const rows = bestBall(teams, holes, net);

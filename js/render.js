@@ -16,7 +16,7 @@ import { screenCard, screenLive } from './live.js';
 import { screenStats } from './stats.js';
 import { screenTrophies } from './trophies.js';
 import { cheerWinner } from './celebrate.js';
-import { stopGps } from './satellite.js';
+import { pauseGps } from './satellite.js';
 
 // Tapping a phone alert opens ...?round=ID&group=ID, which goes straight to that round once everything has loaded.
 let openRound = arrival.round;
@@ -76,10 +76,10 @@ export function back() {
   render(true); window.scrollTo(0, 0);
 }
 // Between a hole's map and its scores. Going back and forth doesn't pile up screens: if the other page is the one you
-// came from, this goes back to it, on the hole you're on now. followHole keeps the page behind this one on the same
-// hole too, for the Back arrow.
+// came from, this goes back to it. On the scoring page, followHole keeps the map behind it on the same hole for the Back
+// arrow. Not the other way: looking ahead on the map leaves the scoring page on the hole you were scoring.
 const PAIR = { card: 'hole', hole: 'card' };
-const behind = () => { const p = S.history[S.history.length - 1]; return p && p.screen === PAIR[S.screen] && (S.screen === 'card' ? p.params.round === S.params.id : p.params.id === S.params.round) ? p : null; };
+export const behind = () => { const p = S.history[S.history.length - 1]; return p && p.screen === PAIR[S.screen] && (S.screen === 'card' ? p.params.round === S.params.id : p.params.id === S.params.round) ? p : null; };
 export function followHole(n) { const p = behind(); if (p) p.params = { ...p.params, n }; }
 export function switchTo(screen, params) {
   const p = behind();
@@ -143,7 +143,7 @@ export function render(force) {
   let view = route().flat(Infinity).filter(Boolean);
   matchHistory();
   setTimeout(cheerWinner, 0);
-  if (S.screen !== 'hole' && S.gps.watch != null) stopGps();
+  if (S.screen !== 'hole' && S.gps.watch != null) pauseGps();
   const key = S.screen + '|' + (S.params?.id || S.params?.section || S.params?.topic || '');
   if (key === lastScreenKey) {
     const probe = document.createElement('div');
