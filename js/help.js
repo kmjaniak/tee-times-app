@@ -5,7 +5,7 @@ import { go, header } from './render.js';
 // ---------- Help ----------
 // Short answers to what people ask. The small ⓘ buttons around the app open this page at one answer.
 const HELP = [
-  ['signup', 'How do I sign up for a round?', "Open the round and tap \"I'm in.\" You can drop out yourself until sign-ups close. After that, text the organizer (the round shows a button for it)."],
+  ['signup', 'How do I sign up for a round?', "Open the round and tap \"I'm in.\" You can drop out yourself until sign-ups close. After that, \"Drop out\" shows who to text instead."],
   ['waitlist', 'How does the waitlist work?', 'Once every spot is taken, new sign-ups go on the waitlist in the order they signed up. If someone drops out, the first person on the waitlist moves into the spot automatically, and gets a phone alert if alerts are on.'],
   ['out', 'What does "Can\'t make it" do?', "It tells the organizer you're not coming this time, so they don't wait on you. Tap I'm in if your plans change. An organizer can also mark it for you."],
   ['maybe', 'What does "Maybe" do?', "It tells the organizer you might come. It doesn't hold a spot, so tap \"I'm in\" once you're sure."],
