@@ -358,7 +358,7 @@
   .small-cheer.long .cheerpill { animation-delay: 0s, 3s; }
   .sheet-bg.cheer { z-index: 40; align-items: center; background: #0B2219; color: #fff; overflow-y: auto; }
   .cheerbody { width: 100%; max-width: 440px; margin: auto; padding: calc(env(safe-area-inset-top) + 24px) 24px calc(env(safe-area-inset-bottom) + 24px); display: flex; flex-direction: column; align-items: center; gap: 12px; text-align: center; }
-  .cheericon { font-size: 104px; line-height: 1.1; } .cheericon.drop { animation: drop .7s cubic-bezier(.2, 1.4, .4, 1) both; }
+  .cheericon { position: relative; width: min(40vw, 150px); aspect-ratio: 1; } .cheericon img { width: 100%; height: 100%; } .cheericon.drop { animation: drop .7s cubic-bezier(.2, 1.4, .4, 1) both; }
   .cheertitle { font-size: min(2.5rem, 56px); font-weight: 700; letter-spacing: -.035em; line-height: 1.1; color: #F0CE85; } .cheertitle:focus { outline: none; }
   .cheersub { font-size: 1.15rem; font-weight: 600; }
   .winfaces { display: flex; justify-content: center; } .winfaces .avatar { width: 72px; height: 72px; font-size: 24px; margin-left: -10px; border: 3px solid var(--gold); } .winfaces .avatar:first-child { margin-left: 0; }
@@ -367,7 +367,7 @@
   .cheerbtn { background: #F0CE85; color: var(--hero); margin-top: 4px; } .cheerbtn:active { background: #E0B65A; }
   .cheerghost { background: transparent; border: 1.5px solid rgba(255,255,255,.45); }
   .wincard { box-shadow: inset 0 0 0 2px var(--gold), var(--lift); }
-  .winhead { display: flex; align-items: center; gap: 12px; } .winhead .big { font-size: 1.235rem; font-weight: 700; } .wincup { font-size: 2.4rem; line-height: 1; }
+  .winhead { display: flex; align-items: center; gap: 12px; } .winhead .big { font-size: 1.235rem; font-weight: 700; } .wincup img { display: block; width: 56px; height: 56px; }
   .resultpic { width: 100%; height: auto; border-radius: 12px; display: block; }
   @keyframes pop { from { opacity: 0; transform: translate(-50%, -50%) scale(.5); } }
   @keyframes away { to { opacity: 0; } }
@@ -378,10 +378,9 @@
   .trophies { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(6.2rem, 45%), 1fr)); gap: 10px; }
   .trophy { background: var(--card); border: 0; border-radius: 18px; box-shadow: var(--lift); padding: 14px 6px 12px; display: flex; flex-direction: column; align-items: center; gap: 3px; text-align: center; color: var(--ink); min-width: 0; }
   .trophy b { font-size: 0.88rem; font-weight: 600; line-height: 1.2; margin-top: 5px; overflow-wrap: anywhere; } .trophy > .muted { font-size: 0.78rem; }
-  .medal { position: relative; width: 62px; height: 62px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 30px; line-height: 1; background: radial-gradient(circle at 35% 28%, #FFF3D0, #E9C46F 62%, #C99A35); box-shadow: inset 0 0 0 3px rgba(255,255,255,.55), 0 2px 6px rgba(120,85,10,.35); }
-  .medal img { width: 100%; height: 100%; padding: 4px; border-radius: 50%; }
-  .medal.num { font-size: 25px; font-weight: 800; letter-spacing: -.04em; color: #4A3500; }
-  .medal.locked { background: #EBE5D8; box-shadow: inset 0 0 0 2px #D5D2C8; color: #7C827E; } .medal.locked:not(.num) { filter: grayscale(1) opacity(.5); }
+  .medal { position: relative; width: 62px; height: 62px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 30px; line-height: 1; background: radial-gradient(circle at 35% 28%, #2C7A54, #17452F 70%); box-shadow: 0 0 0 3px #E0B65A, 0 3px 7px rgba(60,45,10,.4); }
+  .medal img { width: 100%; height: 100%; padding: 7px; border-radius: 50%; } .medal img[src*="/eagle"] { padding: 0; } .medal img[src*="/ball"] { padding: 5px; }
+  .medal.locked { background: #EBE5D8; box-shadow: inset 0 0 0 2px #D5D2C8; color: #7C827E; } .medal.locked img { filter: grayscale(1); opacity: .45; }
   .medal i { position: absolute; right: -8px; bottom: -4px; font-style: normal; font-size: 12px; font-weight: 700; line-height: 20px; padding: 0 6px; border-radius: 10px; background: var(--hero); color: #fff; letter-spacing: 0; }
   .medalbig { display: flex; justify-content: center; padding: 8px 0 10px; } .medalbig .medal { transform: scale(1.35); margin: 12px; }
   /* Satellite hole view: photo tiles and outlines in a turned, zoomable layer; pins stay upright on top. */
