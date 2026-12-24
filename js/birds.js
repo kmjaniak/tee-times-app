@@ -3,8 +3,8 @@
 import { h } from './core.js';
 
 const BIRDS = {
-  bluebird: { src: 'icons/birds/bluebird.webp', w: 320, h: 280, cols: 11, still: 26 },
-  eagle: { src: 'icons/birds/eagle.webp', w: 440, h: 330, cols: 9, still: 34 }, // 35 pictures gliding in, then 40 of a slow wingbeat that repeats
+  bluebird: { src: 'icons/birds/bluebird.webp', w: 320, h: 280, cols: 11 },
+  eagle: { src: 'icons/birds/eagle.webp', w: 440, h: 330, cols: 9 }, // 35 pictures gliding, then 40 of a slow wingbeat
 };
 const loaded = {};
 // Gets a bird's pictures ready, so it's there the moment it's needed.
@@ -39,16 +39,11 @@ async function film(name, el, paint) {
   };
   requestAnimationFrame(step);
 }
-// The bluebird comes in from the right, glides past close up and leaves on the left.
-export const flyPast = (el) => film('bluebird', el, (put, t, W, H) => {
-  const u = t / 2.6;
+// Each comes in from the right, passes close up and leaves on the left. The eagle is bigger and takes its time.
+const across = (W, u) => W / 2 + W * (0.8 - 1.65 * (u - 0.05 * Math.sin(u * 2 * Math.PI)));
+export const FLIGHT = { bluebird: 2.6, eagle: 3.4 }; // seconds
+export const flyPast = (name, el) => film(name, el, (put, t, W, H) => {
+  const u = t / FLIGHT[name], near = Math.sin(Math.PI * Math.min(1, u * 1.05)), big = name === 'eagle';
   if (u > 1) return false;
-  const x = W / 2 + Math.min(W, 560) * (0.8 - 1.65 * (u - 0.05 * Math.sin(u * 2 * Math.PI))) * Math.max(1, W / 560);
-  put(Math.round(u * 65), x, H * (0.2 + 0.07 * Math.sin(u * Math.PI) - 0.1 * ease(0.6, 1, u)), Math.min(W, 430) * (0.55 + 0.5 * Math.sin(Math.PI * Math.min(1, u * 1.05))));
-});
-// The eagle glides in to the middle of spot, an empty box in el, and stays there beating its wings. still just shows it.
-export const soarIn = (el, spot, still) => film('eagle', el, (put, t, W, H) => {
-  const at = spot.getBoundingClientRect(), box = el.getBoundingClientRect(), k = still ? 1 : ease(0, 1.4, t), i = still ? BIRDS.eagle.still : Math.floor(t * 25);
-  const x = at.left - box.left + at.width / 2, y = at.top - box.top + at.height / 2;
-  put(i < 35 ? i : 35 + (i - 35) % 40, x + W * 0.6 * (1 - k), y - H * 0.25 * (1 - k), at.height * 1.7 * (0.3 + 0.7 * k));
+  put(Math.round(u * (big ? 74 : 65)), across(W, u), H * (0.2 + 0.07 * Math.sin(u * Math.PI) - 0.1 * ease(0.6, 1, u)), Math.min(W, 430) * (big ? 0.75 + 0.6 * near : 0.55 + 0.5 * near));
 });
