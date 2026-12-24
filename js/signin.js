@@ -32,7 +32,7 @@ async function finishEmailLink(typed) {
 setTimeout(() => { if (isSignInWithEmailLink(auth, location.href)) finishEmailLink(); }, 0);
 export function screenLinkEmail() {
   const email = h('input', { type: 'email', autocomplete: 'email', inputmode: 'email', placeholder: 'you@example.com' });
-  return [h('main', { style: 'padding-top: calc(env(safe-area-inset-top) + 24px)' },
+  return [h('main', null,
     h('div', { class: 'brand' }, h('img', { src: 'icons/icon-192.png', alt: '' }), h('h1', null, 'One more step')),
     h('form', { class: 'card', onSubmit: (e) => { e.preventDefault(); if (email.value.trim()) finishEmailLink(email.value.trim()); } },
       h('div', null, 'You opened the sign-in link on a different phone or browser. Type your email again to finish signing in.'),
@@ -101,7 +101,7 @@ export function screenAuth() {
     catch (e) { err.textContent = friendlyError(e); }
   }
   draw();
-  return [h('main', { style: 'padding-top: calc(env(safe-area-inset-top) + 24px)' },
+  return [h('main', null,
     h('div', { class: 'brand' }, h('img', { src: 'icons/icon-192.png', alt: '' }), h('h1', null, 'Tee Times'),
       h('div', { class: 'muted' }, "See who's playing, sign up in one tap, and get your foursome.")),
     form,

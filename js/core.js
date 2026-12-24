@@ -137,8 +137,6 @@ export const fmtHcp = (uid) => fmtNum(hcpRaw(uid));
 // Who a golfer likes to play with: up to 3 people (older profiles saved just one, as partner).
 export const partnersOf = (m) => (Array.isArray(m?.partners) ? m.partners : m?.partner ? [m.partner] : []);
 export const initialsOf = (uid) => nameOf(uid).split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0].toUpperCase()).join('') || '?';
-// Soft background + darker text pairs, so each golfer's initials get their own steady color.
-const AVATAR_COLORS = [['#DCEBE0', '#1F5A3E'], ['#E8E1F2', '#4F3B7A'], ['#FCE6D4', '#8A4512'], ['#DDE9F6', '#234E7A'], ['#F6DEDF', '#8A2C33'], ['#EFE7CF', '#6B5410'], ['#D9EEEC', '#1D5E58']];
 // Up to four faces in an overlapping row, then "+N".
 export const faces = (uids) => h('span', { class: 'faces', 'aria-hidden': 'true' }, uids.slice(0, 4).map((u) => avatar(u, 'sm')), uids.length > 4 ? h('span', { class: 'avatar sm more' }, '+' + (uids.length - 4)) : null);
 // A member's photo, or their initials in a circle. Photos are small JPEG thumbnails stored on the member's profile.
@@ -147,8 +145,7 @@ export function avatar(uid, size) {
   uid = nowIs(uid);
   const photo = S.members[uid]?.photo;
   if (photo) return h('img', { class: cls, src: photo, alt: '' });
-  const [bg, fg] = AVATAR_COLORS[[...String(uid)].reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) >>> 0, 7) % AVATAR_COLORS.length];
-  return h('span', { class: cls, style: 'background:' + bg + ';color:' + fg, 'aria-hidden': 'true' }, initialsOf(uid));
+  return h('span', { class: cls, 'aria-hidden': 'true' }, initialsOf(uid));
 }
 // Shrink a picked photo to a 160x160 center-cropped JPEG (about 10 KB) so it fits on the profile for free.
 export function shrinkPhoto(file) {

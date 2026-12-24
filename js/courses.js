@@ -15,6 +15,7 @@ import { courseFinder, courseSort, findSpots, lastSpot, locate, locateError, mil
 import { myTime } from './rounds.js';
 import { courseWords, findHoleMaps, hasMap } from './holes.js';
 import { coursePhoto } from './photo.js';
+import { coursePic } from './art.js';
 import { groupSwitch } from './groups.js';
 
 // ---------- Course details from OpenGolfAPI ----------
@@ -315,7 +316,7 @@ export function screenCourse() {
   const link = (label, href, out) => h('a', { class: 'smallbtn', style: 'display:flex;align-items:center;justify-content:center;text-decoration:none', href, target: out ? '_blank' : null, rel: out ? 'noopener' : null }, label);
   return [header('Course', c.name, true, favoriteButton(c)), h('main', null,
     h('div', { class: 'card' },
-      coursePhoto(c),
+      coursePhoto(c) || coursePic(c.id),
       atAGlance(c.og),
       c.address ? h('div', null, c.address) : null,
       h('div', { class: 'btns' }, link('Directions', mapUrl(c), true), c.phone ? link('Call', 'tel:' + digits(c.phone)) : null, site ? link('Website', site, true) : null)),
