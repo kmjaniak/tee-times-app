@@ -1,7 +1,6 @@
 // The rounds list, a round, signing up, guests and adding to calendar.
 import {
-  deleteDoc, deleteField, getDocs, limit, orderBy, query, serverTimestamp, setDoc, Timestamp, updateDoc, where,
-  writeBatch
+  deleteDoc, deleteField, getDocs, serverTimestamp, setDoc, Timestamp, updateDoc, writeBatch
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import {
   avatar, canPost, courseName, db, digits, faces, firstOf, fmtDay, fmtDeadline, fmtHcp, fmtTime, gcol, gdoc, h,
@@ -17,7 +16,7 @@ import { weatherCard, wxChip } from './weather.js';
 import { infoBtn } from './help.js';
 import { jokeCard } from './jokes.js';
 import { copyPairings, currentGroups, foursomesSet, myGroup, pairingsSection, roundStep, stepTrack, textPlayers } from './pairings.js';
-import { canScore } from './scores.js';
+import { canScore, loadLastRound, openPast, pastLine } from './scores.js';
 import { homeCard, livePeek, roundResult, roundTeesRow } from './live.js';
 import { mapUrl, myTeesRow, teeDot, teeFor, teeNames } from './courses.js';
 import { pushKey, turnOnAlerts } from './profile.js';
@@ -68,7 +67,7 @@ export function myTime(r, st, uid = S.user.uid) {
 }
 // The round's tee times, for golfers who don't have their own yet: "Tee times: 9:00 am and 9:10 am".
 const timesLine = (r) => { const t = (r.teeTimes || []).map((x) => fmtTime(x).replace(' ', '\u00a0')); return t.length ? h('div', { style: 'font-weight:600' }, (t.length === 1 ? 'Tee time: ' : 'Tee times: ') + listNames(t)) : null; };
-const listNames = (names) => names.length <= 1 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
+export const listNames = (names) => names.length <= 1 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1];
 
 export function screenRounds() {
   const banner = (!isStandalone() && localStorage.getItem('hideInstall') !== '1')
@@ -82,13 +81,6 @@ export function screenRounds() {
     h('div', { class: 'grow' }, news.map((n) => h('div', null, n.text))),
     h('button', { class: 'smallbtn', onClick: () => { markSeen(); render(true); } }, 'Got it')) : null;
   const chev = () => svgIcon('M9 6l6 6-6 6', 'chev');
-  const dateCol = (date, past) => {
-    const d = parseDay(date);
-    return h('div', { class: 'datebox' + (past ? ' past' : ''), 'aria-hidden': 'true' },
-      h('div', { class: 'm' }, d.toLocaleDateString('en-US', { month: 'short' }).toUpperCase()),
-      h('div', { class: 'n' }, d.getDate()),
-      h('div', { class: 'd' }, d.toLocaleDateString('en-US', { weekday: 'short' })));
-  };
   const dayCol = (date) => h('div', { class: 'dcol' }, h('span', null, fmtDay(date, { weekday: 'short' })), h('b', null, fmtDay(date, { month: 'short', day: 'numeric' })));
   const mine = S.rounds.find((r) => roundState(r).inRound), next = mine || S.rounds[0];
   const cards = S.rounds.filter((r) => r !== next).map((r) => {
@@ -159,23 +151,22 @@ export function screenRounds() {
   const hr = new Date().getHours();
   const hello = (hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening') + (me()?.name ? ', ' + firstOf(S.user.uid) : '');
   const logo = S.settings.logo ? h('img', { class: 'grouplogo', src: S.settings.logo, alt: (S.settings.groupName || 'Group') + ' logo' }) : null;
-  if (!next && S.lastRound === undefined) setTimeout(loadLastRound, 0);
-  const last = !next && S.lastRound ? S.lastRound : null;
-  const pastRow = h('button', { class: 'round', onClick: () => { S.past = null; go('history'); } }, h('div', { style: 'flex:1;min-width:0' }, h('div', { class: 'title' }, 'Past rounds')), chev());
+  // Coming up, then what's behind you, in that order whatever is posted. Adding a round is the last line of what's coming
+  // up (with nothing posted, it's the button at the top).
+  const last = S.lastRound;
+  if (S.roundsLoaded && last?.day !== todayStr()) setTimeout(loadLastRound, 0);
+  const add = canPost() && next ? h('button', { class: 'round addround', onClick: () => go('editRound', {}) }, '+ Add a round') : null;
+  const past = last?.none ? null : [h('h2', null, 'Past rounds'), h('div', { class: 'rounds' },
+    last?.r ? h('button', { class: 'round', onClick: () => go('pastRound', { id: last.r.id }) }, dayCol(last.r.date),
+      h('div', { class: 'rbody' }, h('div', { class: 'title' }, courseName(last.r.courseId)), h('div', { class: 'rstat closed' }, pastLine(last))), chev()) : null,
+    h('button', { class: 'round', onClick: openPast }, h('div', { style: 'flex:1;min-width:0' }, h('div', { class: 'title' }, 'See all past rounds')), chev()))];
   return [header(groupSwitch(), hello, false, logo, 'home flush'), h('main', null,
     nextCard,
     banner,
     newsBox,
-    cards.length ? h('h2', null, 'Upcoming') : null,
-    next ? h('div', { class: 'rounds' }, cards, pastRow) : null,
-    last ? h('h2', null, 'Last time out') : null,
-    last ? h('div', { class: 'rounds' }, h('button', { class: 'round', onClick: () => { S.past = null; go('history'); } },
-      h('span', { class: 'sr' }, 'Last round: ' + fmtDay(last.date, { weekday: 'long', month: 'short', day: 'numeric' }) + '. '),
-      dateCol(last.date, true),
-      h('div', { style: 'flex:1;min-width:0' }, h('div', { class: 'title' }, courseName(last.courseId)), h('div', { class: 'muted small', style: 'margin-top:2px' }, 'See who played and the scores')),
-      chev()), pastRow) : null,
-    canPost() && next ? h('button', { class: 'btn dashed', onClick: () => go('editRound', {}) }, '+ New round') : null,
-    S.roundsLoaded ? jokeCard() : null), navBar('rounds')];
+    S.roundsLoaded ? jokeCard() : null,
+    cards.length || add ? [h('h2', null, 'Upcoming'), h('div', { class: 'rounds' }, cards, add)] : null,
+    past), navBar('rounds')];
 }
 
 // Nothing posted yet: say so, and offer what helps. Organizers get "Add a round"; golfers can turn on
@@ -199,16 +190,6 @@ function emptyNextCard() {
   }
   return h('section', { class: 'lead empty' }, body);
 }
-// The most recent past round, for the empty home screen. Loaded once, only when nothing is upcoming.
-async function loadLastRound() {
-  S.lastRound = null;
-  try {
-    const snap = await getDocs(query(gcol('rounds'), where('date', '<', todayStr()), orderBy('date', 'desc'), limit(1)));
-    S.lastRound = snap.empty ? null : { id: snap.docs[0].id, ...snap.docs[0].data() };
-  } catch (e) { console.error(e); }
-  if (S.screen === 'rounds' || !S.screen) render();
-}
-
 // The organizer to contact about a round: one of its own if they have a phone, otherwise any admin with one.
 function organizerContact(r) {
   const u = organizersOf(r).find((x) => S.members[x]?.phone && !isRoster(x) && roleOf(x) !== 'member')

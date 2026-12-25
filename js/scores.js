@@ -5,13 +5,14 @@ import {
 import { splitSignups } from '../logic.js';
 import {
   avatar, courseName, db, firstOf, fmtDay, fmtTime, friendlyError, gcol, gdoc, h, hcpRaw, isAdmin, isGuest, nameOf,
-  nowIs, runsRound, S, safely, toast, todayStr
+  nowIs, runsRound, S, safely, svgIcon, toast, todayStr
 } from './core.js';
 import { roundState } from './data.js';
 import { back, go, header, render } from './render.js';
 import { myTeesRow, strokesAt, teeFor, teeStamp } from './courses.js';
 import { cappedTotal, cardTotal, roundTeesRow, watchCards } from './live.js';
 import { infoBtn } from './help.js';
+import { listNames } from './rounds.js';
 import { canScoreFor, currentGroups, foursomesSet } from './pairings.js';
 
 // ---------- Scores and standings ----------
@@ -30,7 +31,7 @@ async function loadScores(rid) {
 export function roundForScores(id) {
   const live = S.rounds.find((x) => x.id === id);
   if (live) { const st = roundState(live); return { r: live, playing: st.playing, st }; }
-  const p = S.past?.rounds.find((x) => x.r.id === id);
+  const p = S.past?.rounds.find((x) => x.r.id === id) || (S.lastRound?.r?.id === id ? S.lastRound : null);
   if (!p) return null;
   const spots = (p.r.teeTimes || []).length * 4;
   const { playing, waiting } = splitSignups(p.signups, spots);
@@ -79,12 +80,6 @@ export function screenScores() {
       } }, 'Save')] : null,
     others.length ? [h('h2', null, 'Other scores'), h('div', { class: 'list' }, others.map((u) => h('div', { class: 'row' }, avatar(u), h('span', { class: 'grow' }, nameOf(u)), h('b', null, have[u].gross))))] : null)];
 }
-// A one-line summary of a round's scores, lowest first.
-function scoresSummary(rid) {
-  const sc = Object.entries(scoresOf(rid)).sort((a, b) => a[1].gross - b[1].gross);
-  return sc.length ? sc.map(([u, x]) => firstOf(u) + ' ' + x.gross).join(', ') : '';
-}
-
 // Score differential for one round, if the course has a rating and slope.
 // Score differential, using the course database's rating and slope for the tees the golfer plays
 // (the ones saved with that round). Null if the course has no tee data.
@@ -211,26 +206,52 @@ export function screenStandings() {
 }
 
 // ---------- Past rounds ----------
-// Loaded when opened (not kept live): the last 20 rounds (more on request), who played, and the foursomes.
-async function loadPast(count = 20) {
-  S.past = { loading: true, rounds: [] }; render(true);
+// Loaded when opened (not kept live). The newest show right away and the rest follow, because the filters are only
+// right with all of them. Older rounds hardly change, so they're looked up once and kept until Refresh.
+const NEWEST = 20;
+async function fetchPast(...when) {
+  const snap = await getDocs(query(gcol('rounds'), ...when));
+  const rounds = await Promise.all(snap.docs.map(async (d) => {
+    const r = { id: d.id, ...d.data() };
+    const [ss] = await Promise.all([getDocs(query(gcol('rounds', d.id, 'signups'), orderBy('createdAt'))), loadScores(d.id).catch(() => {})]);
+    const signups = ss.docs.map((x) => {
+      const data = x.data();
+      if (isGuest(x.id)) S.guests[x.id] = { name: data.name, handicap: data.handicap, tee: data.tee, host: data.host, phone: data.phone || '' };
+      return { uid: x.id, at: data.createdAt ? data.createdAt.toMillis() : 0 };
+    });
+    return { r, signups };
+  }));
+  fixGroups(rounds);
+  return rounds;
+}
+async function loadPast(fresh) {
+  const old = fresh ? null : S.past, mine = S.past = { rounds: old?.rounds || [], loading: true, all: false };
+  const show = () => { if (S.past === mine && (S.screen === 'history' || S.screen === 'pastRound')) render(true); };
+  show();
   try {
-    const snap = await getDocs(query(gcol('rounds'), where('date', '<', todayStr()), orderBy('date', 'desc'), limit(count)));
-    const rounds = await Promise.all(snap.docs.map(async (d) => {
-      const r = { id: d.id, ...d.data() };
-      const ss = await getDocs(query(gcol('rounds', d.id, 'signups'), orderBy('createdAt')));
-      const signups = ss.docs.map((x) => {
-        const data = x.data();
-        if (isGuest(x.id)) S.guests[x.id] = { name: data.name, handicap: data.handicap, tee: data.tee, host: data.host, phone: data.phone || '' };
-        return { uid: x.id, at: data.createdAt ? data.createdAt.toMillis() : 0 };
-      });
-      await loadScores(d.id).catch(() => {});
-      return { r, signups };
-    }));
-    S.past = { loading: false, rounds, count, more: rounds.length === count };
-    fixGroups(rounds);
-  } catch (e) { console.error(e); S.past = { loading: false, rounds: [], error: true }; }
-  if (S.screen === 'history') render(true);
+    const top = await fetchPast(where('date', '<', todayStr()), orderBy('date', 'desc'), limit(NEWEST));
+    const last = top[top.length - 1], ids = new Set(top.map((x) => x.r.id)), rest = (xs) => xs.filter((x) => x.r.date <= last.r.date && !ids.has(x.r.id));
+    if (top.length < NEWEST) mine.rounds = top;
+    else if (old?.all) mine.rounds = top.concat(rest(old.rounds));
+    else {
+      mine.rounds = top; show();
+      mine.rounds = top.concat(rest(await fetchPast(where('date', '<=', last.r.date), orderBy('date', 'desc'))));
+    }
+    mine.all = true;
+  } catch (e) { console.error(e); mine.error = true; }
+  mine.loading = false;
+  show();
+}
+export function openPast() { loadPast(); go('history'); }
+// The latest past round, for the Home screen. Looked up once a day.
+export async function loadLastRound() {
+  const day = todayStr(), last = S.lastRound = { day, loading: true };
+  try {
+    const [x] = await fetchPast(where('date', '<', day), orderBy('date', 'desc'), limit(1));
+    Object.assign(last, x || { none: true });
+  } catch (e) { console.error(e); }
+  last.loading = false;
+  if (S.lastRound === last && S.screen === 'rounds') render();
 }
 // Someone added after the foursomes were approved gets a group worked out from today's handicaps. Once the round is
 // over, an organizer's phone saves where they ended up, so it stays put.
@@ -243,32 +264,77 @@ async function fixGroups(rounds) {
     try { await updateDoc(gdoc('rounds', r.id), { 'pairings.groups': groups }); r.pairings.groups = groups; } catch (e) { console.error(e); }
   }
 }
+// What a row needs to know about a past round: who played, who you played with, and the scores. Golfers go by the login
+// they have now.
+function pastFacts({ r, signups }) {
+  const uid = S.user.uid, { playing } = splitSignups(signups, (r.teeTimes || []).length * 4), who = playing.map(nowIs);
+  // Foursomes nobody approved were only a draft, so everyone who played counts as playing together.
+  const groups = foursomesSet(r) ? currentGroups(r, { playing }).filter((g) => g.players.length) : [];
+  const own = groups.map((g) => g.players.map(nowIs)).find((g) => g.includes(uid)) || who;
+  const scores = Object.entries(scoresOf(r.id)).map(([k, x]) => ({ u: nowIs(k), gross: x.gross })).sort((a, b) => a.gross - b.gross);
+  return { r, playing, who, groups, scores, played: who.includes(uid), mates: own.filter((u) => u !== uid), gross: scores.find((x) => x.u === uid)?.gross };
+}
+// The line about a past round: your score if you played, otherwise the low one.
+export function pastLine(x) {
+  const f = pastFacts(x), low = f.scores[0];
+  return f.gross ? 'You shot ' + f.gross : f.played ? 'Add your score' : low ? firstOf(low.u) + ' shot ' + low.gross : '';
+}
 export function screenHistory() {
-  if (!S.past) { setTimeout(loadPast, 0); return [header('History', 'Past rounds', true), h('main', null, h('div', { class: 'center' }, 'Loading…'))]; }
-  const p = S.past;
-  if (p.loading) return [header('History', 'Past rounds', true), h('main', null, h('div', { class: 'center' }, 'Loading…'))];
-  const cards = p.rounds.map(({ r, signups }) => {
-    const spots = (r.teeTimes || []).length * 4;
-    const { playing, waiting } = splitSignups(signups, spots);
-    const st = { spots, playing, waiting, inRound: playing.includes(S.user.uid), onWait: false, full: playing.length >= spots };
-    // Foursomes nobody approved were only a draft, so just list who played.
-    const groups = foursomesSet(r) ? currentGroups(r, st).filter((g) => g.players.length) : [];
-    const played = playing.some((u) => nowIs(u) === S.user.uid);
-    return h('div', { class: 'card' },
-      h('div', { class: 'title' }, fmtDay(r.date, { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) + ' · ' + courseName(r.courseId)),
-      played ? h('div', null, h('span', { class: 'badge in' }, 'You played')) : null,
-      groups.length ? groups.map((g) => h('div', { class: 'muted' }, h('b', { style: 'color:var(--ink)' }, fmtTime(g.time) + ': '), g.players.map(nameOf).join(', ')))
-        : h('div', { class: 'muted' }, playing.length ? playing.map(nameOf).join(', ') : 'Nobody signed up.'),
-      scoresSummary(r.id) ? h('div', null, h('b', null, 'Scores: '), scoresSummary(r.id)) : null,
-      (st.inRound || runsRound(r)) && playing.length ? h('button', { class: 'smallbtn', style: 'align-self:flex-start', onClick: () => go('scores', { id: r.id }) },
-        'Enter 18-hole totals') : null,
-      playing.length ? h('div', { class: 'btns' },
-        st.inRound || runsRound(r) ? h('button', { class: 'smallbtn', onClick: () => go('card', { id: r.id }) }, 'Hole by hole') : null,
-        h('button', { class: 'smallbtn', onClick: () => go('live', { id: r.id }) }, 'Leaderboard')) : null);
-  });
-  return [header('History', 'Past rounds', true), h('main', null,
-    p.error ? h('div', { class: 'card' }, "Couldn't load past rounds. Check your connection and try again.") : null,
-    cards.length ? cards : (p.error ? null : h('div', { class: 'card' }, h('div', { class: 'muted' }, 'No past rounds yet.'))),
-    p.more ? h('button', { class: 'btn ghost', onClick: () => loadPast(p.count + 20) }, 'Show older rounds') : null,
-    h('button', { class: 'btn quiet', onClick: () => loadPast(p.count) }, 'Refresh'))];
+  if (!S.past) setTimeout(loadPast, 0);
+  const p = S.past || { rounds: [], loading: true }, head = header('History', 'Past rounds', true);
+  const retry = h('button', { class: 'btn quiet', onClick: () => loadPast(true) }, p.error ? 'Try again' : 'Refresh');
+  const failed = p.error ? h('div', { class: 'card' }, p.rounds.length ? "Couldn't load every round, so some may be missing." : "Couldn't load past rounds. Check your connection and try again.") : null;
+  if (!p.rounds.length) return [head, h('main', null, p.loading ? h('div', { class: 'center' }, 'Loading…') : [failed || h('div', { class: 'card' }, h('div', { class: 'muted' }, 'No past rounds yet.')), retry])];
+
+  // Filters live in the screen's params, so they're still set when you come back from a round.
+  const all = p.rounds.map(pastFacts), f = S.params, set = (x) => { S.params = { ...S.params, ...x }; render(true); };
+  const mine = f.view ? f.view === 'mine' : p.loading || all.some((x) => x.played), base = mine ? all.filter((x) => x.played) : all;
+  const people = (x) => (mine ? x.mates : x.who).filter((u) => !isGuest(u));
+  const uniq = (xs) => [...new Set(xs)], byName = (name) => (a, b) => name(a).localeCompare(name(b));
+  const pick = (key, any, label, values, name) => (values.length < 2 && !f[key] ? null : h('select', { class: f[key] ? 'on' : '', 'aria-label': label, onChange: (e) => set({ [key]: e.target.value || null }) },
+    h('option', { value: '' }, any), uniq(f[key] ? values.concat(f[key]) : values).map((v) => h('option', { value: v, selected: f[key] === v || null }, name(v)))));
+  const filters = [
+    pick('course', 'Any course', 'Course', uniq(base.map((x) => x.r.courseId)).sort(byName(courseName)), courseName),
+    pick('year', 'Any year', 'Year', uniq(base.map((x) => x.r.date.slice(0, 4))), (y) => y),
+    pick('who', mine ? 'Played with anyone' : 'Any golfer', mine ? 'Played with' : 'Golfer', uniq(base.flatMap(people)).sort(byName(nameOf)), (u) => (mine ? 'With ' : '') + nameOf(u))].filter(Boolean);
+  const list = base.filter((x) => (!f.course || x.r.courseId === f.course) && (!f.year || x.r.date.startsWith(f.year)) && (!f.who || people(x).includes(f.who)));
+  const tab = (view, label) => h('button', { class: 'pill' + (mine === (view === 'mine') ? ' on' : ''), 'aria-pressed': String(mine === (view === 'mine')), onClick: () => set({ view }) }, label);
+  const tile = (value, label) => h('div', null, h('b', null, value), h('span', null, label));
+  const gross = list.map((x) => x.gross).filter(Boolean);
+  const row = (x) => h('button', { class: 'round', onClick: () => go('pastRound', { id: x.r.id }) },
+    h('div', { class: 'dcol' }, h('span', null, fmtDay(x.r.date, { weekday: 'short' })), h('b', null, fmtDay(x.r.date, { month: 'short', day: 'numeric' }))),
+    h('div', { style: 'flex:1;min-width:0' }, h('div', { class: 'title' }, courseName(x.r.courseId)),
+      h('div', { class: 'muted small' }, mine ? (x.mates.length ? 'With ' + (x.mates.length > 3 ? x.mates.length + ' others' : listNames(x.mates.map(firstOf))) : 'On your own')
+        : x.who.length + (x.who.length === 1 ? ' golfer' : ' golfers') + (x.scores[0] ? ' · low score ' + firstOf(x.scores[0].u) + ' ' + x.scores[0].gross : ''))),
+    !mine ? null : x.gross ? h('b', { class: 'pscore' }, h('span', { class: 'sr' }, 'You shot '), x.gross) : h('span', { class: 'rstat warn', style: 'margin:0' }, 'Add score'),
+    svgIcon('M9 6l6 6-6 6', 'chev'));
+  return [head, h('main', null,
+    h('div', { class: 'pills' }, tab('mine', 'My rounds'), tab('all', "Everyone's")),
+    filters.length ? h('div', { class: 'filters' }, filters) : null,
+    mine && gross.length ? h('div', { class: 'card' }, h('div', { class: 'histline' },
+      tile(list.length, list.length === 1 ? 'Round' : 'Rounds'), tile((gross.reduce((a, b) => a + b, 0) / gross.length).toFixed(1), 'Average'), tile(Math.min(...gross), 'Best'))) : null,
+    list.length ? uniq(list.map((x) => x.r.date.slice(0, 4))).map((y) => [h('h2', null, y), h('div', { class: 'rounds' }, list.filter((x) => x.r.date.startsWith(y)).map(row))])
+      : p.loading ? null : h('div', { class: 'card' }, h('div', { class: 'muted' }, base.length ? 'No rounds match these filters.' : "You haven't played in a round yet."),
+        base.length ? h('button', { class: 'smallbtn', style: 'align-self:flex-start', onClick: () => set({ course: null, year: null, who: null }) }, 'Clear filters') : null),
+    p.loading ? h('div', { class: 'center', role: 'status' }, p.rounds.length <= NEWEST ? 'Loading older rounds…' : 'Checking for changes…') : [failed, retry])];
+}
+// One past round: how you did, then each foursome with its scores.
+export function screenPastRound() {
+  const info = roundForScores(S.params.id);
+  if (!info) {
+    if (!S.past) setTimeout(loadPast, 0);
+    return [header('Past rounds', 'Round', true), h('main', null, !S.past || S.past.loading ? h('div', { class: 'center' }, 'Loading…') : h('div', { class: 'card' }, 'This round was removed.'))];
+  }
+  const { r, st } = info, f = pastFacts({ r, signups: st.playing.map((uid) => ({ uid })) }), may = (st.inRound || runsRound(r)) && f.playing.length;
+  const row = (u) => { const g = f.scores.find((x) => x.u === nowIs(u))?.gross, me = nowIs(u) === S.user.uid;
+    return h('div', { class: 'row' }, avatar(u), h('span', { class: 'grow', style: me ? 'font-weight:700' : '' }, nameOf(u), isGuest(u) ? h('span', { class: 'muted small' }, ' (guest)') : null), h('b', { class: 'pscore' }, g || '–')); };
+  const scored = f.scores.length > 0;
+  return [header(fmtDay(r.date, { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }), courseName(r.courseId), true), h('main', null,
+    h('div', { class: 'card' },
+      f.gross ? h('div', { class: 'statlede' }, h('b', null, f.gross), h('span', null, 'your score')) : h('div', { class: 'title' }, f.played ? "Your score isn't in yet" : scored ? 'You sat this one out' : 'No scores yet'),
+      h('div', { class: 'btns' },
+        scored || !may ? h('button', { class: 'btn', onClick: () => go('live', { id: r.id }) }, 'Leaderboard') : null,
+        may ? h('button', { class: scored ? 'btn ghost' : 'btn', onClick: () => go('scores', { id: r.id }) }, f.gross ? 'Change scores' : 'Enter scores') : null)),
+    f.groups.length ? f.groups.map((g) => [h('h2', null, fmtTime(g.time)), h('div', { class: 'list' }, g.players.map(row))])
+      : f.playing.length ? [h('h2', null, 'Who played'), h('div', { class: 'list' }, f.playing.map(row))] : h('div', { class: 'card' }, h('div', { class: 'muted' }, 'Nobody signed up.')))];
 }

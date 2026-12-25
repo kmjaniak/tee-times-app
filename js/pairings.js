@@ -266,7 +266,7 @@ export function screenEditRound() {
       back();
     }, r ? 'Round updated.' : 'Round posted. Everyone can sign up now.');
   };
-  return [header(r ? 'Edit round' : 'New round', r ? courseName(r.courseId) : 'Post a round', true), h('main', null,
+  return [header(r ? 'Edit round' : 'Rounds', r ? courseName(r.courseId) : 'Add a round', true), h('main', null,
     h('div', { class: 'card' },
       h('label', null, 'Date', date),
       h('label', null, 'Course', course),
