@@ -3,7 +3,7 @@
 import { holeStats } from '../logic.js';
 import { courseName, fmtDay, h, nowIs, S } from './core.js';
 import { go, header } from './render.js';
-import { diffsOf, handicapEstimate, loadStandings } from './scores.js';
+import { diffsOf, handicapEstimate, loadStandings, openPast } from './scores.js';
 import { holesFor } from './live.js';
 import { svgEl } from './holes.js';
 import { infoBtn } from './help.js';
@@ -27,7 +27,7 @@ export function screenStats() {
   if (!rounds.length && !holes.count) return [header('Past year', 'My stats', true), h('main', null,
     h('div', { class: 'card' }, h('div', { class: 'title' }, 'No scores yet'),
       h('div', { class: 'muted' }, 'Your average, best round and scoring show up here once you have a score in. To add one from an earlier round, open Past rounds.')),
-    h('button', { class: 'btn ghost', onClick: () => go('history') }, 'Past rounds'), reload('Refresh'))];
+    h('button', { class: 'btn ghost', onClick: openPast }, 'Past rounds'), reload('Refresh'))];
   return [header('Past year', 'My stats', true), h('main', null,
     rounds.length ? summary(rounds) : null,
     rounds.length > 1 ? trend(rounds) : null,

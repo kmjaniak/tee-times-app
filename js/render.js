@@ -7,7 +7,7 @@ import { screenGuest, screenRound, screenRounds } from './rounds.js';
 import { screenCourse, screenCourses, screenEditCourse } from './courses.js';
 import { screenHelp } from './help.js';
 import { screenEditRound, screenFoursomes } from './pairings.js';
-import { screenHistory, screenScores, screenStandings } from './scores.js';
+import { screenHistory, screenPastRound, screenScores, screenStandings } from './scores.js';
 import { screenFeedback, screenProfile } from './profile.js';
 import { autoMergeRoster, screenOrganizers } from './organizer.js';
 import { screenEditGolfer, screenGroup } from './group.js';
@@ -205,6 +205,7 @@ function route() {
     case 'createGroup': return screenCreateGroup();
     case 'install': return screenInstall();
     case 'history': return screenHistory();
+    case 'pastRound': return screenPastRound();
     case 'feedback': return screenFeedback();
     case 'help': return screenHelp();
     case 'scores': return screenScores();

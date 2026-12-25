@@ -100,11 +100,6 @@
   .round .rstat.warn { color: #8A5D0A; } .round .rstat.closed { color: var(--muted); }
   .round:active { background: #F1F4ED; }
   @media (hover: hover) { .round:hover { background: #F8FAF5; } }
-  .datebox { min-width: 44px; flex-shrink: 0; text-align: center; }
-  .datebox .m { color: #2F7A52; font-size: 0.8rem; font-weight: 700; letter-spacing: .08em; }
-  .datebox .n { font-size: 1.6rem; font-weight: 700; letter-spacing: -.02em; line-height: 1.05; color: var(--ink); }
-  .datebox .d { font-size: 0.8rem; color: var(--muted); }
-  .datebox.past .m, .datebox.past .n { color: #7A847E; }
   .rfoot { display: flex; align-items: center; gap: 10px; margin-top: 4px; white-space: nowrap; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .faces { display: inline-flex; }
@@ -250,6 +245,9 @@
   .lead.empty .btn { margin-top: 18px; display: flex; align-items: center; justify-content: center; gap: 8px; }
   header.home ~ main .rounds { background: none; box-shadow: none; border-radius: 0; margin: -4px -16px 0; border: 1px solid var(--rule2); border-width: 1px 0; } header.home ~ main .lead + .rounds { margin-top: 8px; }
   header.home ~ main .round { padding: 12px 16px; border-color: var(--rule2); }
+  .addround { color: var(--green); font-weight: 600; }
+  .filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: 8px; } .filters select { font-size: .941rem; font-weight: 600; text-overflow: ellipsis; } .filters select.on { background-color: var(--tint); border: 1.5px solid var(--green); }
+  .filters select:last-child:nth-child(odd) { grid-column: 1 / -1; } .pscore { font-size: 1.2rem; font-variant-numeric: tabular-nums; }
   .dcol { flex: 0 0 max(56px, 3.6rem); line-height: 1.25; } .dcol span { display: block; font-size: .82rem; color: var(--muted); } .dcol b { font-size: .95rem; font-weight: 600; white-space: nowrap; }
   .rbody { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 12px; } .round .rbody .rstat { margin: 0; font-size: .88rem; }
   /* A foursome's scorecard, on Home and where scores are entered: holes across, golfers down, names staying put. */
