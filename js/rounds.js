@@ -119,14 +119,14 @@ export function screenRounds() {
     const note = next.notes ? h('div', { class: 'clamp' }, next.notes) : null;
     if (mine && today) {
       // Scoring is one tap from here, and once the round is over so is the result.
-      const res = roundResult(next, st), over = res.done, { grid, hole } = homeCard(next, g ? g.players : [S.user.uid]);
+      const res = roundResult(next, st), over = res.done, { grid, hole, note: key } = homeCard(next, g ? g.players : [S.user.uid]);
       const board = () => go('live', { id: next.id }), score = () => go('card', { id: next.id });
       nextCard = h('section', { class: 'lead' },
         h('button', { class: 'leadtop', onClick: open },
           h('span', { class: 'course' }, courseName(next.courseId)),
           over ? h('span', { class: 'countdown' }, 'Finished') : hole ? h('span', { class: 'countdown' }, 'On hole ' + hole) : count,
           h('span', { class: 'sub' }, 'Today' + (first ? (t ? ', ' : ' from ') + fmtTime(first) : ''), wxChip(next, first))),
-        grid,
+        grid, key,
         h('div', { class: 'leadbody' },
           over && res.lines.length ? h('div', { role: 'status' }, h('div', { class: 'title' }, res.lines[0]), res.lines[1] ? h('div', null, res.lines[1]) : null) : null,
           over ? null : res.any ? (res.now ? h('div', null, res.now) : null) : note,
