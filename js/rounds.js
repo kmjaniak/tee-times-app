@@ -164,9 +164,9 @@ export function screenRounds() {
     nextCard,
     banner,
     newsBox,
+    S.roundsLoaded ? jokeCard() : null,
     cards.length || add ? [h('h2', null, 'Upcoming'), h('div', { class: 'rounds' }, cards, add)] : null,
-    past,
-    S.roundsLoaded ? jokeCard() : null), navBar('rounds')];
+    past), navBar('rounds')];
 }
 
 // Nothing posted yet: say so, and offer what helps. Organizers get "Add a round"; golfers can turn on
