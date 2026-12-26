@@ -105,8 +105,9 @@ export const me = () => S.members[S.user?.uid];
 //  - Members are everyone else. The database rules check all of this too.
 export const listedAdmin = () => !!(S.user && S.settings && (S.settings.organizers || []).includes((S.user.email || '').toLowerCase()));
 export const isAdmin = () => listedAdmin() && !!S.user.emailVerified;
-// Course facts are shared by every group in courseLibrary, but only admins of the group that added one can change it.
-export const ownsCourse = (c) => isAdmin() && c.group === S.groupId;
+// Course facts are shared by every group in courseLibrary, but only the group that added one can change it:
+// its admins, or the organizer who added it (by).
+export const ownsCourse = (c) => c.group === S.groupId && (isAdmin() || (canPost() && c.by === S.user.uid));
 export const roleOf = (uid) => {
   const m = S.members[uid];
   if (!m) return 'member';

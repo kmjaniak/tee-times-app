@@ -98,6 +98,29 @@ test('shared courses: any group reads them, only the group that added one change
   b.set(ref, { name: 'New', group: 'red' }); b.set(doc(red, 'groups/red/courses/' + ref.id), { notes: 'n' }); await yes(b.commit());
 });
 
+test('organizers add courses and change only the ones they added', async () => {
+  const add = (who, id, own = { notes: 'n', by: uid('red', who) }, facts = { name: 'New', group: 'red' }) => {
+    const db = as('red', who), b = writeBatch(db);
+    b.set(doc(db, 'courseLibrary/' + id), facts); if (own) b.set(doc(db, 'groups/red/courses/' + id), own);
+    return b.commit();
+  };
+  const map = { data: '{}', osm: 'way/2', at: serverTimestamp() };
+  await yes(add('org', 'n1')); await no(add('ann', 'n2')); await no(add('org', 'n3', null)); await no(add('org', 'n4', { notes: '', by: uid('red', 'admin') })); await no(add('org', 'n5', undefined, { name: 'New', group: 'blue' }));
+  const org = as('red', 'org');
+  // Theirs: facts, map and notes. Not deleting it, handing it over, or hiding it.
+  await yes(updateDoc(doc(org, 'courseLibrary/n1'), { phone: '1' })); await yes(setDoc(doc(org, 'courseMaps/n1'), map)); await yes(updateDoc(doc(org, 'groups/red/courses/n1'), { notes: 'x' }));
+  await no(updateDoc(doc(org, 'groups/red/courses/n1'), { by: uid('red', 'ann') })); await no(updateDoc(doc(org, 'groups/red/courses/n1'), { hidden: true }));
+  await no(deleteDoc(doc(org, 'groups/red/courses/n1'))); await no(deleteDoc(doc(org, 'courseLibrary/n1'))); await no(updateDoc(doc(org, 'courseLibrary/n1'), { group: 'blue' }));
+  // Anyone else's: nothing, and signing one that's already there doesn't make it theirs.
+  await no(updateDoc(doc(org, 'courseLibrary/red-course'), { phone: '1' })); await no(setDoc(doc(org, 'courseMaps/red-course'), map)); await no(updateDoc(doc(org, 'groups/red/courses/red-course'), { notes: 'x' }));
+  await no(updateDoc(doc(org, 'groups/red/courses/red-course'), { by: uid('red', 'org') })); await no(setDoc(doc(org, 'groups/red/courses/blue-course'), { notes: '', by: uid('red', 'org') }));
+  await no(updateDoc(doc(as('red', 'ann'), 'courseLibrary/n1'), { phone: '1' })); await no(updateDoc(doc(as('blue', 'org'), 'courseLibrary/n1'), { phone: '1' }));
+  await yes(updateDoc(doc(as('red', 'admin'), 'courseLibrary/n1'), { phone: '2' }));
+  // Losing the role ends it.
+  await yes(updateDoc(doc(as('red', 'admin'), 'groups/red'), { roundOrganizers: [] }));
+  await no(updateDoc(doc(org, 'courseLibrary/n1'), { phone: '3' })); await no(add('org', 'n6'));
+});
+
 test('a member can do what the app does in their own group, and no more', async () => {
   const db = as('red', 'ann'), g = (...p) => ['groups', 'red', ...p].join('/'), now = serverTimestamp;
   for (const c of ['members', 'courses', 'rounds/r1/signups', 'rounds/r1/cards', 'rounds/r1/scores', 'rounds/r1/maybes', 'rounds/r1/outs']) await yes(getDocs(collection(db, g(c))));

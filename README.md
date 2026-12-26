@@ -36,7 +36,7 @@ A golf group app: who's playing, where, and with whom. Plain JavaScript with no 
 ## How the data is laid out
 
 - `groups/{id}`: one group's name, roles and settings. Inside it: `members`, `access`, `invites`, `linkInvites`, `joinCode` (the invite code), `feedback`, `courses` (which courses are on the group's list, and its notes), `alertState`, and `rounds`, each with its `signups`, `maybes`, `outs`, `cards` and `scores`.
-- `courseLibrary` and `courseMaps`: facts about each course and its hole maps, shared by every group. Only admins of the group that added a course can change it.
+- `courseLibrary` and `courseMaps`: facts about each course and its hole maps, shared by every group. Only the group that added a course can change it: its admins, or the organizer who added it.
 - `people/{uid}`: which groups a login is in, which one it has open, and which ones it created (that's what caps it at 3).
 - `joinCodes/{code}`: which group an invite code is for. Nobody can list these, and the group checks the code itself.
 - `myHoles` and `pushDevices`: a golfer's own hole notes, and their phones.

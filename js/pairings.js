@@ -235,7 +235,7 @@ export function screenEditRound() {
   if (r ? !runsRound(r) : !canPost()) return [header('Round', 'Not allowed', true), h('main', null, h('div', { class: 'card' }, r ? 'Only the organizer of this round or an admin can change it.' : 'Only organizers can post rounds. An admin can make you one.'))];
   const courses = Object.values(S.courses).filter((c) => !c.hidden || c.id === r?.courseId).sort((a, b) => a.name.localeCompare(b.name));
   const date = h('input', { type: 'date', value: r?.date || '' });
-  const course = h('select', null, h('option', { value: '' }, courses.length ? 'Choose a course' : isAdmin() ? 'Add a course on the Courses tab first' : 'Ask an admin to add a course first'),
+  const course = h('select', null, h('option', { value: '' }, courses.length ? 'Choose a course' : canPost() ? 'Add a course on the Courses tab first' : 'Ask an admin to add a course first'),
     courses.map((c) => h('option', { value: c.id, selected: r?.courseId === c.id ? true : null }, c.name)));
   const timesBox = h('div', { style: 'display:flex;flex-direction:column;gap:8px' });
   const addTime = (v) => {

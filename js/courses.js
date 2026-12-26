@@ -4,7 +4,7 @@ import {
   updateDoc, where, writeBatch
 } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import {
-  db, digits, firstOf, fmtDay, fmtTime, gcol, gdoc, h, hcpRaw, isIOS, isAdmin, me, nowIs, ownsCourse, S, safely, sheet, svgIcon,
+  canPost, db, digits, firstOf, fmtDay, fmtTime, gcol, gdoc, h, hcpRaw, isIOS, isAdmin, me, nowIs, ownsCourse, S, safely, sheet, svgIcon,
   TEE_COLOR, teeOf, TEES, toast, todayStr
 } from './core.js';
 import { roundState } from './data.js';
@@ -203,7 +203,7 @@ function aboutTheHoles(c) {
   return [h('h2', null, 'The course'),
     t ? teePicker(c, tees, t, my, n) : null,
     holes.length ? null : h('div', { class: 'card' }, h('div', { class: 'title' }, 'No scorecard yet'),
-      h('div', { class: 'muted' }, "The app doesn't have this course's " + (tees.length ? 'hole-by-hole pars and yards' : 'pars, yards and tees') + ' on file.' + (isAdmin() ? ' To look for them, tap Edit course and pick it from the search again.' : ''))),
+      h('div', { class: 'muted' }, "The app doesn't have this course's " + (tees.length ? 'hole-by-hole pars and yards' : 'pars, yards and tees') + ' on file.' + (ownsCourse(c) ? ' To look for them, tap Edit course and pick it from the search again.' : ''))),
     holes.length || maps ? h('div', { class: 'list' },
       holes.length ? fold('card:' + c.id, 'Scorecard', t ? 'From the ' + teeName(t) + ' tees' : 'Pars and the hardest holes', scorecard(holes, t, tees, n)) : null,
       maps ? h('button', { class: 'row hubrow', onClick: () => go('hole', { course: c.id, n: 1, round: null }) },
@@ -309,8 +309,8 @@ export function screenCourses() {
       onClick: () => { localStorage.setItem('courseSort', key); if (key === 'near') findNearest(); render(true); } }, label))) : null,
     how === 'near' && !from && list.length > 1 ? h('div', { class: 'muted small', role: 'status' }, 'Finding you…') : null,
     list.length ? groups.map((g) => [g.title ? h('h2', null, g.title) : null, h('div', { class: 'list' }, g.items.map(row))])
-      : h('div', { class: 'card' }, h('div', { class: 'muted' }, isAdmin() ? 'Add the courses your group plays.' : 'No courses added yet.')),
-    isAdmin() ? h('button', { class: 'btn dashed', onClick: () => go('editCourse', {}) }, '+ Add a course') : null), navBar('courses')];
+      : h('div', { class: 'card' }, h('div', { class: 'muted' }, canPost() ? 'Add the courses your group plays.' : 'No courses added yet.')),
+    canPost() ? h('button', { class: 'btn dashed', onClick: () => go('editCourse', {}) }, '+ Add a course') : null), navBar('courses')];
 }
 export const mapUrl = (c) => (isIOS() ? 'https://maps.apple.com/?q=' : 'https://www.google.com/maps/search/?api=1&query=') + encodeURIComponent(c.address || c.name);
 export function screenCourse() {
@@ -329,7 +329,7 @@ export function screenCourse() {
     scoresHere(c.id),
     aboutTheHoles(c),
     goodToKnow(c),
-    isAdmin() ? h('button', { class: 'btn quiet', onClick: () => go('editCourse', { id: c.id }) }, 'Edit course') : null,
+    isAdmin() || ownsCourse(c) ? h('button', { class: 'btn quiet', onClick: () => go('editCourse', { id: c.id }) }, 'Edit course') : null,
     c.og ? h('div', { class: 'muted small' }, OG_CREDIT + '. Community data, so it may be incomplete.') : null)];
 }
 function upcomingAt(courseId) {
@@ -384,10 +384,10 @@ export function screenEditCourse() {
     safely(async () => {
       const shared = c ? doc(db, 'courseLibrary', c.id) : doc(collection(db, 'courseLibrary')), id = shared.id, b = writeBatch(db);
       if (!c) b.set(shared, { ...data, group: S.groupId }); else if (mine) b.update(shared, data);
-      b.set(gdoc('courses', id), { notes: notes.value.trim() }, { merge: true }); // the group's notes stay in the group
+      b.set(gdoc('courses', id), { notes: notes.value.trim(), ...(c ? {} : { by: S.user.uid }) }, { merge: true }); // the group's notes stay in the group
       await b.commit();
       if (mine) {
-        const saved = { id, ...data, group: S.groupId };
+        const saved = { id, ...data, group: S.groupId, by: c ? c.by : S.user.uid };
         if (!data.og) autoMatchCourse(saved);
         if (!S.maps[id]) findHoleMaps(saved, true);
       }
@@ -403,7 +403,7 @@ export function screenEditCourse() {
       ogNote,
       err,
       save,
-      c ? h('button', { class: 'btn danger', onClick: () => { if (confirm('Delete ' + c.name + '?')) safely(() => removeCourse(c)); } }, 'Delete course') : null),
+      c && isAdmin() ? h('button', { class: 'btn danger', onClick: () => { if (confirm('Delete ' + c.name + '?')) safely(() => removeCourse(c)); } }, 'Delete course') : null),
     c && mine ? holeMapsCard(c) : null)];
 }
 // This only changes the group's own list; the shared facts stay for other groups. A course that has rounds is only taken off the list, because those rounds need its name, pars and tees.

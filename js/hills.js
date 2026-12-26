@@ -2,7 +2,7 @@
 // ground along the hole, for a golfer out on it.
 // Heights are the US Geological Survey's, which measure the ground itself: worldwide height maps count treetops and
 // roofs, and show hills on flat holes. US only, so elsewhere nothing is shown. The service is slow and sometimes down,
-// so golfers' phones never ask it: the phone of an admin whose group added the course does, once, and saves the answers
+// so golfers' phones never ask it: the phone of someone who can change the course does, once, and saves the answers
 // for everyone in courseMaps. map.up has the rise in yards from each set of tees, by where the hole's line starts and
 // ends. map.ground has heights in meters by hole line: the green's, then the ones at groundSpots (see tees.js).
 import { doc, serverTimestamp, updateDoc } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
@@ -50,7 +50,7 @@ export function fillHills(courseId) {
   tried.add(versionOf(c));
   line = line.then(() => fillOne(c));
 }
-// Every course an admin's group added, as the app opens, so nobody has to visit each one. This phone remembers which ones
+// Every course this golfer can change, as the app opens, so nobody has to visit each one. This phone remembers which ones
 // are done, to not load their maps again for this.
 const DONE = 'hills-done', done = () => { try { return JSON.parse(localStorage.getItem(DONE)) || {}; } catch { return {}; } };
 export function fillAllHills(loadMap) {
