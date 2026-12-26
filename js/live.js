@@ -146,7 +146,7 @@ export function cardTotal(r, uid) {
   return list.length === 18 && list.every((x) => card[x.n]) ? list.reduce((t, x) => t + card[x.n], 0) : null;
 }
 // A golfer's handicap for a round: the one saved with their scores, else the one they have now.
-function hcpFor(r, uid) {
+export function hcpFor(r, uid) {
   const v = parseFloat(hcpRaw(uid));
   return S.cards[r.id]?.[uid]?.hcp ?? S.scores[r.id]?.[uid]?.hcp ?? (isNaN(v) ? null : v);
 }
@@ -188,7 +188,7 @@ export function scoringGroup(r, st, g) {
 }
 // The strokes a golfer gets on each hole: all of them, so taking them off gives their score "with handicaps" on the
 // leaderboard and in Standings. (Best ball can count only part of them; see teamsIn.)
-const strokesOn = (r, u, holes) => strokesByHole(strokesAt(S.courses[r.courseId], u, hcpFor(r, u), holes.length, 1, playedTee(r, u)), holes) || {};
+export const strokesOn = (r, u, holes) => strokesByHole(strokesAt(S.courses[r.courseId], u, hcpFor(r, u), holes.length, 1, playedTee(r, u)), holes) || {};
 // Like on a paper card, a dot in the corner of the box for each stroke a golfer gets there. A golfer with a plus
 // handicap gives strokes back, marked with a plus. Scores stay as they were played.
 const corner = (n) => (!n ? null : h('span', { class: 'corner' }, h('span', { class: 'sr' }, n > 0 ? 'Gets ' + (n === 1 ? 'a stroke' : n + ' strokes') : 'Gives a stroke back'),
