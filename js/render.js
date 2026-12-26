@@ -14,6 +14,7 @@ import { screenEditGolfer, screenGroup } from './group.js';
 import { screenHole } from './holes.js';
 import { screenCard, screenLive } from './live.js';
 import { screenStats } from './stats.js';
+import { screenExport } from './export.js';
 import { screenTrophies } from './trophies.js';
 import { cheerWinner } from './celebrate.js';
 import { resumeGps } from './satellite.js';
@@ -213,6 +214,7 @@ function route() {
     case 'live': return screenLive();
     case 'standings': return screenStandings();
     case 'stats': return screenStats();
+    case 'export': return screenExport();
     case 'trophies': return screenTrophies();
     case 'hole': return screenHole();
     default: return screenRounds();

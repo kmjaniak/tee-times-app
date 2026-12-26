@@ -7,6 +7,7 @@ import { diffsOf, handicapEstimate, loadStandings, openPast } from './scores.js'
 import { holesFor } from './live.js';
 import { svgEl } from './holes.js';
 import { infoBtn } from './help.js';
+import { exportRow } from './export.js';
 
 const avg = (xs) => xs.reduce((a, b) => a + b, 0) / xs.length;
 const plural = (n, w) => n + ' ' + w + (n === 1 ? '' : 's');
@@ -35,6 +36,7 @@ export function screenStats() {
     rounds.length ? byCourse(rounds) : null,
     rounds.length > 1 ? h('div', { class: 'list' }, h('details', { class: 'faq' }, h('summary', null, 'All ' + rounds.length + ' scores'), h('div', { class: 'ans' },
       rounds.slice().reverse().map(({ r, gross }) => h('div', { class: 'sumline' }, h('span', null, fmtDay(r.date, { month: 'short', day: 'numeric', year: 'numeric' }) + ' · ' + courseName(r.courseId)), h('b', null, gross)))))) : null,
+    rounds.length ? exportRow() : null,
     h('div', { class: 'muted small' }, 'From rounds scored in this app. Only you see this page, but the group can see your scores on the leaderboard and Standings.'),
     reload('Refresh'))];
 }

@@ -115,9 +115,9 @@ async function fetchStandings() {
 async function roundsWithScores(...when) {
   const snap = await getDocs(query(gcol('rounds'), ...when, orderBy('date', 'desc')));
   return Promise.all(snap.docs.map(async (x) => { const r = { id: x.id, ...x.data() }; const [scores, cs] = await Promise.all([loadScores(r.id), getDocs(gcol('rounds', r.id, 'cards'))]);
-      const cards = {}; cs.forEach((d) => { cards[d.id] = d.data().holes; }); return { r, scores, cards }; }));
+      const cards = {}, tees = {}; cs.forEach((d) => { cards[d.id] = d.data().holes; tees[d.id] = d.data().tee; }); return { r, scores, cards, tees }; }));
 }
-// Every round there has ever been, for the trophy case: the past year's, plus the older ones Standings leaves out.
+// Every round there has ever been, for the trophy case and the export: the past year's, plus the older ones Standings leaves out.
 let olderRounds = null;
 export async function loadAllRounds() {
   S.allRounds = { loading: true }; render(true);
@@ -130,7 +130,7 @@ export async function loadAllRounds() {
   } catch (e) { console.error(e); }
   if (S.user?.uid !== me) return;
   S.allRounds = all;
-  if (S.screen === 'trophies') render(true);
+  if (S.screen === 'trophies' || S.screen === 'export') render(true);
 }
 // Fills in what older rounds are missing, once, from an admin's phone, so later changes leave them alone: the
 // tees and handicap each golfer has now, and which login a hand-added golfer from back then has today.

@@ -331,6 +331,20 @@ export function holeStats(rounds) {
   return out;
 }
 
+// ---------- Exporting scores ----------
+// A golfer's rounds as a CSV file, one line each. The columns through Total are the ones Squabbit's import asks for; it
+// wants hole scores or a Total on a line, not both, so Gross Score is the one that's always filled in. The last four are
+// what handicap programs ask for.
+// rounds, oldest first: [{ date, course, tee, rating, slope, holes: [strokes] or null, gross, adjusted }]
+export function scoresCsv(name, rounds) {
+  // Text that starts like a formula would run as one in a spreadsheet.
+  const cell = (v) => { const s = typeof v === 'string' ? v.replace(/^[\s=+@-]+/, '') : String(v ?? ''); return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+  const [first, ...last] = name.trim().split(/\s+/), nums = Array.from({ length: 18 }, (_, i) => i);
+  const lines = [['First', 'Last', 'Round', 'Date', 'Course', 'Tee', ...nums.map((i) => 'Hole' + (i + 1)), 'Total', 'Gross Score', 'Adjusted Gross Score', 'Course Rating', 'Course Slope'],
+    ...rounds.map((x, i) => [first, last.join(' '), i + 1, x.date, x.course, x.tee, ...nums.map((n) => x.holes?.[n]), x.holes ? null : x.gross, x.gross, x.adjusted, x.rating, x.slope])];
+  return lines.map((l) => l.map(cell).join(',') + '\r\n').join('');
+}
+
 // ---------- Celebrations, winners and trophies ----------
 // What a good score on a hole is called, or null for par and worse. Without a par only a 1 is sure to be good.
 export function goodHole(v, par) {
