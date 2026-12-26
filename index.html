@@ -310,6 +310,7 @@
   .holestrip b { font-size: min(1rem, 23px); font-weight: 700; }
   .holestrip span { font-size: min(.82rem, 19px); font-weight: 500; color: var(--muted); }
   .cardstrip .lab span, .holestrip span { border-top: var(--cell); }
+  .holestrip b, .cardstrip .lab b { padding-top: 6px; } .holestrip button { position: relative; } .holestrip .strokedots { position: absolute; right: 3px; top: 3px; margin: 0; gap: 2px; } .holestrip .strokedots i { width: 6px; height: 6px; } .holestrip .on .strokedots i { background: #fff; }
   .holestrip button:focus-visible { outline-offset: -3px; }
   .holestrip button.on { background: var(--hero); color: #fff; } .holestrip .on span { color: #C5DACD; border-color: rgba(255,255,255,.25); }
   .holemap { position: relative; border-radius: 20px; overflow: hidden; box-shadow: var(--float); background: #CFE3C1; touch-action: pan-y; }
@@ -445,18 +446,15 @@
   .satgps .gdot { width: 8px; height: 8px; border-radius: 50%; background: #9AA49E; }
   .satgps.on { background: rgba(14,47,33,.9); color: #fff; } .satgps.on .gdot { background: #5BB0FF; }
   .satcredit { position: absolute; right: 8px; bottom: 6px; font-size: 10px; color: rgba(255,255,255,.85); text-shadow: 0 1px 2px #000; pointer-events: none; }
-  .satinfo { gap: 10px; }
-  .satbig { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
-  .satbig b { font-size: 3.2rem; font-weight: 700; letter-spacing: -.05em; line-height: 1; }
-  .satbig > div > span { font-size: 1.05rem; font-weight: 600; color: var(--muted); }
-  .satbig .you b, .satbig .you .muted { color: var(--green); } .satbig .you .muted { font-weight: 600; }
-  .satbig .fb { display: flex; gap: 16px; text-align: center; padding-bottom: 4px; }
-  .satbig .fb small { display: block; font-size: 0.8rem; font-weight: 700; color: var(--muted); letter-spacing: .04em; }
-  .satbig .fb b { font-size: 1.35rem; letter-spacing: -.02em; }
-  .satchips { display: flex; gap: 8px; flex-wrap: wrap; }
-  .satchips:empty { display: none; }
-  .satchips span { background: var(--tint); color: var(--green); border-radius: 999px; padding: 6px 12px; font-size: 0.85rem; font-weight: 600; }
-  .satchips span.up { background: #FFF3DD; color: #8A5D0A; }
+  /* The map with its numbers in a green bar under it. */
+  .holeview { border-radius: 20px; overflow: hidden; box-shadow: var(--float); flex-shrink: 0; } .holeview > .satmap, .holeview > .holemap { border-radius: 0; box-shadow: none; }
+  .holebar { background: var(--hero); color: #fff; padding: 12px 16px 13px; display: grid; gap: 8px; font-variant-numeric: tabular-nums; }
+  .holebar small { display: block; font-size: .8rem; font-weight: 600; color: #C5DACD; }
+  .holebar .top { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 6px 14px; }
+  .holebar .far { font-weight: 600; } .holebar .far b { font-size: 3rem; font-weight: 700; letter-spacing: -.05em; line-height: 1; }
+  .holebar .beside { display: flex; gap: 20px; text-align: center; } .holebar .beside b { font-size: 1.4rem; line-height: 1.2; }
+  .holebar .foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 14px; border-top: 1px solid rgba(255,255,255,.22); padding-top: 8px; font-size: .95rem; font-weight: 600; }
+  .holebar .strokedots { margin: 0 6px 0 0; } .holebar .strokedots i { background: #fff; }
   /* The picture fills the top of the course page's first card. */
   .coursepic { position: relative; margin: -18px -18px 8px; aspect-ratio: 16 / 9; border-radius: 14px 14px 0 0; overflow: hidden; background: var(--tint); }
   .coursepic img { width: 100%; height: 100%; object-fit: cover; display: block; }

@@ -1,14 +1,15 @@
 // Satellite hole view with GPS yardages (Mapbox tiles).
 import { h, S, svgIcon, toast } from './core.js';
 import { render } from './render.js';
-import { holeLength, svgEl } from './holes.js';
+import { holeBar, svgEl } from './holes.js';
+import { riseFrom } from './hills.js';
 import { greenOf, metersBetween, YDS } from './tees.js';
 
 // ---------- Satellite hole view ----------
 // With a Mapbox key (pasted by an admin in the group's Settings, kept in the database), each hole is shown
 // on satellite photos, turned so the tee is at the bottom and the green at the top, with pinch zoom and drag.
 // Our OpenStreetMap hole data is drawn on top. With GPS on and you near the hole, it shows yards from where
-// you stand to the front, middle and back of the green. Elevation (free, from the US Geological Survey) says how much higher or lower the green is.
+// you stand to the front, middle and back of the green. Saved heights (see hills.js) say how far uphill or downhill it is from there.
 const TILE_Z = 17;
 const mercX = (lng, z) => (lng + 180) / 360 * 256 * 2 ** z;
 const mercY = (lat, z) => { const s = Math.sin(lat * Math.PI / 180); return (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * 256 * 2 ** z; };
@@ -22,40 +23,6 @@ function greenYards(from, g) {
   const m = 111320 * YDS;
   return { front: Math.min(...along) * m, mid, back: Math.max(...along) * m };
 }
-// Uphill or downhill: how much higher or lower the green is than the tee, in yards. Heights are the US Geological
-// Survey's, which measure the ground itself: worldwide height maps count treetops and roofs, and show hills on flat
-// holes. US only, so elsewhere (or with no signal) it's null and nothing is shown. The service can take 15 seconds, so
-// one request covers every hole of the course, and this phone keeps the answers, since hills don't move.
-const HEIGHTS = 'https://elevation.nationalmap.gov/arcgis/rest/services/3DEPElevation/ImageServer/getSamples';
-const riseKey = (p) => 'rise|' + [p[0], p[p.length - 1]].flat().map((x) => x.toFixed(5)).join();
-const savedRise = (k) => { const v = localStorage.getItem(k); return v == null ? null : Number(v); };
-async function lookUpRises(lines) {
-  const points = lines.flatMap((p) => [p[0], p[p.length - 1]]).map(([la, lo]) => [Number(lo.toFixed(6)), Number(la.toFixed(6))]);
-  const url = HEIGHTS + '?' + new URLSearchParams({ geometry: JSON.stringify({ points, spatialReference: { wkid: 4326 } }), geometryType: 'esriGeometryMultipoint', returnFirstValueOnly: 'true', f: 'json' });
-  for (let tries = 1; ; tries++) {
-    try {
-      const res = await fetch(url), d = res.ok ? await res.json() : null;
-      if (!d?.samples) throw new Error('heights ' + res.status);
-      const at = {};
-      for (const x of d.samples) { const v = parseFloat(x.value); if (v > -500 && v < 9000) at[x.locationId] = v; }
-      lines.forEach((p, i) => { const a = at[2 * i], b = at[2 * i + 1]; if (a != null && b != null) localStorage.setItem(riseKey(p), ((b - a) * YDS).toFixed(2)); });
-      return;
-    } catch (e) { if (tries === 3) throw e; await new Promise((r) => setTimeout(r, 1500 * tries)); }
-  }
-}
-// p is this hole's line from tee to green, and all has the course's others, looked up along with it.
-const risesAsked = {};
-function holeRise(p, all) {
-  const k = riseKey(p), saved = savedRise(k);
-  if (saved != null) return Promise.resolve(saved);
-  if (!risesAsked[k]) {
-    const lines = [p, ...all().filter((q) => riseKey(q) !== k && !risesAsked[riseKey(q)] && savedRise(riseKey(q)) == null)], keys = lines.map(riseKey);
-    const asked = lookUpRises(lines).catch((e) => { console.error(e); keys.forEach((x) => delete risesAsked[x]); });
-    keys.forEach((x) => { risesAsked[x] = asked.then(() => savedRise(x)); });
-  }
-  return risesAsked[k];
-}
-const elevText = (dy) => dy == null ? '' : Math.abs(dy) < 2 ? 'Green is about level with the tee' : 'Green is about ' + Math.round(Math.abs(dy)) + ' yds ' + (dy > 0 ? 'higher' : 'lower') + ' than the tee';
 // GPS: one watch for the whole app. Once a golfer turns it on, this phone remembers: it starts by itself with the first
 // scoring page or hole map, and stays on through every page until the app closes or they turn it off.
 export function resumeGps() { if (localStorage.getItem('gps')) startGps(); }
@@ -76,9 +43,8 @@ function stopGps() { endWatch(); S.gps.on = false; S.gps.pos = null; localStorag
 // Back from the lock screen or another app, a phone can leave the old watch silent, and the last spot is out of date.
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && S.gps.on) { endWatch(); S.gps.pos = null; S.gps.listeners.forEach((f) => f()); startGps(); } });
 
-// card is the hole's length on the scorecard from your tees, { yards, tee }, or null. start is the line from your tee and
-// how it was found (see tees.js), and all() gives the lines of every hole on the course.
-export function satMap(map, hole, key, card, start, all) {
+// facts is what the bar under the map says from the tee (see holeBar). start is the line from your tee (see tees.js).
+export function satMap(map, hole, key, facts, start) {
   const Z = TILE_Z;
   const g = greenOf(map, hole);
   const path = start.p, tee = path[0];
@@ -223,31 +189,17 @@ export function satMap(map, hole, key, card, start, all) {
   const gpsBtn = h('button', { class: 'satgps' + (S.gps.on ? ' on' : ''), onClick: () => { if (S.gps.on) { stopGps(); } else startGps(); gpsBtn.classList.toggle('on', S.gps.on); gpsBtn.lastChild.textContent = S.gps.on ? 'GPS on' : 'Use my location'; draw(); info.update(); } },
     h('span', { class: 'gdot' }), S.gps.on ? 'GPS on' : 'Use my location');
   box.append(gpsBtn, h('div', { class: 'satcredit' }, '© Mapbox © OpenStreetMap'));
-  // The card above the map: yards to the green from where you are (with GPS), or from the tee.
-  const info = h('div', { class: 'card satinfo' });
-  let dy = null;
+  // The numbers under the map: from where you are when you're on the hole with GPS, or else from the tee.
+  const info = h('div', { class: 'holebar' });
   info.update = () => {
-    const chips = h('div', { class: 'satchips' }, dy != null ? h('span', { class: dy > 2 ? 'up' : '' }, (dy > 2 ? '↗ ' : dy < -2 ? '↘ ' : '') + elevText(dy)) : null);
-    if (near()) {
-      const gy = greenYards(S.gps.pos, g);
-      info.replaceChildren(
-        h('div', { class: 'satbig' }, h('div', { class: 'you' }, h('div', { class: 'muted small' }, 'From you to the middle'), h('b', null, Math.round(gy.mid)), h('span', null, ' yds')),
-          gy.front != null ? h('div', { class: 'fb' }, h('div', null, h('small', null, 'FRONT'), h('b', null, Math.round(gy.front))), h('div', null, h('small', null, 'BACK'), h('b', null, Math.round(gy.back)))) : null),
-        chips);
-    } else {
-      const gy = greenYards(tee, g);
-      info.replaceChildren(
-        h('div', { class: 'satbig' }, h('div', null, h('div', { class: 'muted small' }, card ? 'From the ' + card.tee + ' tees' : 'From the tee, measured on the map'), h('b', null, card ? card.yards : holeLength(hole)), h('span', null, ' yds')),
-          gy.front != null ? h('div', { class: 'fb' }, h('div', null, h('small', null, 'GREEN DEPTH'), h('b', null, Math.max(0, Math.round(gy.back - gy.front))))) : null),
-        chips,
-        start.at === 'line' ? h('div', { class: 'muted small' }, "Your tee box isn't on the map, so the line starts where the scorecard's yards put it.") : '',
-        S.gps.on ? h('div', { class: 'muted small' }, S.gps.pos ? "You're not on this hole, so yards are from the tee." : 'Finding where you are…') : ''); // replaceChildren would print null
-    }
+    const on = near(), gy = on ? greenYards(S.gps.pos, g) : null;
+    info.replaceChildren(...holeBar(on
+      ? { ...facts, far: ['To the middle', Math.round(gy.mid)], beside: [['Front', gy.front && Math.round(gy.front)], ['Back', gy.back && Math.round(gy.back)], ['Par', facts.par]], rise: riseFrom(map, hole, S.gps.pos), note: null }
+      : { ...facts, note: S.gps.on && !S.gps.pos ? 'Finding where you are…' : facts.note }));
   };
   info.update();
-  holeRise(path, all).then((v) => { dy = v; if (v != null) info.update(); });
   const onPos = () => { if (!box.isConnected) { S.gps.listeners.delete(onPos); return; } draw(); info.update(); };
   S.gps.listeners.add(onPos);
   requestAnimationFrame(fit);
-  return [box, info];
+  return h('div', { class: 'holeview' }, box, info);
 }

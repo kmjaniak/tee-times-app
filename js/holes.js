@@ -1,12 +1,13 @@
 // Hole maps from OpenStreetMap, private hole notes and hole-by-hole scores.
 import { doc, getDoc, serverTimestamp, setDoc } from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-firestore.js';
 import { db, fmtDay, friendlyError, h, hcpRaw, isFormScreen, ownsCourse, runsRound, S, safely, toast } from './core.js';
-import { behind, go, header, render, switchTo, tab } from './render.js';
+import { behind, go, header, render, switchTo } from './render.js';
 import { coursePosition } from './weather.js';
 import { canScore, roundForScores } from './scores.js';
 import { satMap } from './satellite.js';
 import { cardStrip, hcpFor, holeCell, holesFor, holesOf, playedTee, scoringGroup, watchCards } from './live.js';
-import { holeYards, strokesAt, strokesInfo } from './courses.js';
+import { holeYards, strokesAt } from './courses.js';
+import { fillHills, hillsChanged, riseOf } from './hills.js';
 import { lineFrom } from './tees.js';
 import { strokesByHole } from '../logic.js';
 
@@ -14,7 +15,7 @@ import { strokesByHole } from '../logic.js';
 // Hole-by-hole maps come from OpenStreetMap, where volunteers map golf courses: each hole's line from tee
 // to green (with its number and par), and the tees, greens, bunkers, fairways and water around it.
 // An admin's phone looks the course up and saves what it finds in courseMaps/{courseId} as one JSON
-// text: { v, holes: [{ n, par, hcp, p: [[lat, lng], ...] }], f: [{ t, p }] }. Everyone else just reads it.
+// text: { v, holes: [{ n, par, hcp, p: [[lat, lng], ...] }], f: [{ t, p }], up, ground }. Everyone else just reads it.
 // Nothing about a course is built in: a course nobody has mapped simply has no hole maps.
 // Two public map servers: if the first is busy, try the other.
 const OVERPASS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter'];
@@ -85,10 +86,11 @@ export async function findHoleMaps(c, quiet) {
   try {
     const got = await fetchHoleMap(c);
     if (!got) { if (!quiet) toast("No hole maps found for " + c.name + ". Nobody has mapped its holes in OpenStreetMap yet."); return; }
+    for (const k of ['up', 'ground']) if (S.maps[c.id]?.[k]) got.data[k] = S.maps[c.id][k]; // heights already looked up, for the holes that haven't moved
     let text = JSON.stringify(got.data);
     if (text.length > 850000) { got.data.f = got.data.f.filter((x) => x.t !== 'bunker'); text = JSON.stringify(got.data); }
     await setDoc(doc(db, 'courseMaps', c.id), { data: text, osm: got.outline.type + '/' + got.outline.id, at: serverTimestamp() });
-    S.maps[c.id] = got.data;
+    S.maps[c.id] = got.data; hillsChanged(c.id);
     toast('Hole maps saved for ' + c.name + ': ' + got.data.holes.length + ' holes.');
   } catch (e) { console.error(e); if (!quiet) toast(e.message?.startsWith('The map server') ? e.message : friendlyError(e)); }
   finally { S.mapBusy[c.id] = false; if (!isFormScreen()) render(true); }
@@ -101,7 +103,7 @@ function ensureMap(courseId) {
     try { S.maps[courseId] = d.exists() ? JSON.parse(d.data().data) : null; } catch (e) { S.maps[courseId] = null; }
   }, (e) => { console.error(e); S.maps[courseId] = null; }).finally(() => { S.mapLoading[courseId] = false; if (!isFormScreen() || S.screen === 'hole') render(true); });
 }
-export const hasMap = (courseId) => { ensureMap(courseId); return !!S.maps[courseId]?.holes?.length; };
+export const hasMap = (courseId) => { ensureMap(courseId); if (S.maps[courseId]) fillHills(courseId); return !!S.maps[courseId]?.holes?.length; };
 
 // Your own notes and score history at a course, in myHoles/{uid}_{courseId}. Only you can read them.
 // null means it couldn't be loaded: then nothing is saved either, so a bad connection can't wipe it.
@@ -185,20 +187,17 @@ export function holeFacts(c, hole, played) {
   return [card ? card.yards + ' yds · ' + card.tee : drawn ? 'About ' + holeLength(drawn) + ' yds' : null, hole.hcp ? 'Ranking ' + hole.hcp : null].filter(Boolean).join(' · ');
 }
 
-// How hard the hole is and what that means for you: its ranking on the scorecard, your course handicap, and the strokes
-// you get here. In a round they're the ones on its scorecard. "Hcp" in the app always means a golfer's handicap.
-function strokesCard(c, r, hole, played) {
-  const holes = holesFor(c.id), uid = S.user.uid, hcp = r ? hcpFor(r, uid) : hcpRaw(uid), n = strokesAt(c, uid, hcp, holes.length, 1, played);
-  const here = n == null ? null : strokesByHole(n, holes)?.[hole.n];
-  if (!hole.hcp && n == null) return null;
-  const tile = (v, label, info) => h('div', null, h('b', null, v, info), h('span', null, label));
-  return h('div', { class: 'card' },
-    h('div', { class: 'histline' },
-      hole.hcp ? tile(hole.hcp, 'hole ranking') : null,
-      n != null ? tile(n < 0 ? '+' + -n : n, 'your course handicap', strokesInfo(c, uid, hcp, holes.length, 100, played)) : null,
-      here != null ? tile(Math.abs(here), here < 0 ? (here === -1 ? 'stroke' : 'strokes') + ' you give back here' : (here === 1 ? 'stroke' : 'strokes') + ' you get here') : null),
-    hole.hcp ? h('div', { class: 'muted small' }, 'Ranking 1 is the hardest hole.') : null,
-    n == null ? h('button', { class: 'linkbtn', onClick: () => tab('profile') }, 'Add your handicap to see your strokes here') : null);
+// The numbers under the map: yards, par, and what the hole does to your shot and your score. far is the big number and
+// what it measures, beside is a list of [label, number], and rise is how much higher the green is, in yards.
+const strokesHere = (n) => (n == null ? null : h('span', null, n > 0 ? h('span', { class: 'strokedots', 'aria-hidden': 'true' }, Array.from({ length: n }, () => h('i'))) : null,
+  n > 0 ? 'You get ' + n + (n === 1 ? ' stroke' : ' strokes') : n < 0 ? 'You give ' + -n + ' back' : 'No stroke here'));
+const hillText = (dy) => (Math.abs(dy) < 2 ? 'About level' : (dy > 0 ? '↗ ' : '↘ ') + Math.round(Math.abs(dy)) + ' yds ' + (dy > 0 ? 'uphill' : 'downhill'));
+export function holeBar({ far, beside, rise, strokes, note }) {
+  return [
+    h('div', { class: 'top' }, far ? h('div', { class: 'far' }, h('small', null, far[0]), h('b', null, far[1]), ' yds') : null,
+      h('div', { class: 'beside' }, beside.filter((x) => x[1] != null).map(([label, v]) => h('div', null, h('small', null, label), h('b', null, v))))),
+    rise != null || strokes != null ? h('div', { class: 'foot' }, rise != null ? h('span', null, hillText(rise)) : null, strokesHere(strokes)) : null,
+    note ? h('small', null, note) : null].filter(Boolean);
 }
 export function screenHole() {
   const c = S.courses[S.params.course];
@@ -216,17 +215,22 @@ export function screenHole() {
   const r = S.params.round ? roundForScores(S.params.round) : null, played = r ? playedTee(r.r, S.user.uid) : undefined;
   const key = S.settings.mapboxKey;
   // The line starts at the tee box you play from, found by how far the scorecard says it is.
-  const cardOf = (x) => holeYards(c, S.user.uid, x.n, played), startOf = (x) => lineFrom(map, x, cardOf(x)?.yards);
-  const start = startOf(hole);
-  const [satPic, satInfo] = key ? satMap(map, hole, key, cardOf(hole), start, () => holes.map((x) => startOf(x).p)) : [null, null];
+  const card = holeYards(c, S.user.uid, hole.n, played), start = lineFrom(map, hole, card?.yards);
+  const list = holesFor(c.id), myHcp = r ? hcpFor(r.r, S.user.uid) : hcpRaw(S.user.uid);
+  const total = strokesAt(c, S.user.uid, myHcp, list.length, 1, played), gets = total == null ? null : strokesByHole(total, list);
+  const facts = { par, far: card ? [card.tee + ' tees', card.yards] : ['From the tee, measured on the map', holeLength({ p: start.p })], beside: [['Par', par], ['Ranking', hcp]],
+    rise: riseOf(map, start.p), strokes: gets?.[hole.n],
+    note: start.at === 'line' ? "Your tee box isn't on the map, so the line starts where the scorecard's yards put it." : null };
+  const satPic = key ? satMap(map, hole, key, facts, start) : null;
   // Swipe left or right on the drawn map to change holes.
-  const pic = satPic || h('div', { class: 'holemap' }, holeSvg(map, { ...hole, p: start.p }));
+  const pic = satPic || h('div', { class: 'holeview' }, h('div', { class: 'holemap' }, holeSvg(map, { ...hole, p: start.p })), h('div', { class: 'holebar' }, holeBar(facts)));
   let sx = null;
   if (!satPic) pic.addEventListener('touchstart', (e) => { sx = e.touches[0].clientX; }, { passive: true });
   if (!satPic) pic.addEventListener('touchend', (e) => { if (sx == null) return; const dx = e.changedTouches[0].clientX - sx; sx = null; if (Math.abs(dx) > 50) to(i + (dx < 0 ? 1 : -1)); });
   const parOf = (x) => holesFor(c.id).find((y) => y.n === x.n)?.par || x.par;
   const strip = h('div', { class: 'holestrip', role: 'tablist', 'aria-label': 'Holes' }, holes.map((x, k) =>
-    h('button', { class: k === i ? 'on' : '', role: 'tab', 'aria-selected': k === i ? 'true' : 'false', 'aria-label': 'Hole ' + x.n + (parOf(x) ? ', par ' + parOf(x) : ''), onClick: () => to(k) }, holeCell(x.n, parOf(x)))));
+    h('button', { class: k === i ? 'on' : '', role: 'tab', 'aria-selected': k === i ? 'true' : 'false', 'aria-label': 'Hole ' + x.n + (parOf(x) ? ', par ' + parOf(x) : '') + (gets?.[x.n] > 0 ? ', you get ' + gets[x.n] : ''), onClick: () => to(k) },
+      holeCell(x.n, parOf(x)), gets?.[x.n] > 0 ? h('i', { class: 'strokedots', 'aria-hidden': 'true' }, Array.from({ length: gets[x.n] }, () => h('i'))) : null)));
   setTimeout(() => strip.querySelector('.on')?.scrollIntoView({ inline: 'center', block: 'nearest' }), 0);
   const mine = S.mine[c.id];
   // During a round, the Score buttons open the scoring page. They name the hole: this one, unless you came from a hole that
@@ -258,8 +262,6 @@ export function screenHole() {
   }
   return [header(holeFacts(c, { n: hole.n }, played) || c.name, 'Hole ' + hole.n + (par ? ' · Par ' + par : ''), true, score, 'holehead'), h('main', null,
     cardStrip(strip),
-    satInfo,
-    strokesCard(c, r?.r, { n: hole.n, hcp }, played),
     pic,
     scoreBig,
     h('div', { class: 'btns' },

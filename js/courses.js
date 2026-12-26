@@ -216,6 +216,12 @@ function yardsKey(holes, tees, t) {
   const named = (x) => keys.find((k) => plain(k) === plain(x.name));
   return named(t) || keys.find((k) => t.color && plain(k) === plain(t.color) && !tees.some((x) => named(x) === k));
 }
+// For each set of tees with yards on the scorecard, how long every hole is: { hole number: yards }.
+export function yardsByTee(c) {
+  const holes = scorecardOf(c).filter((x) => x.yards);
+  return (c.og?.tees || []).map((t) => yardsKey(holes, c.og.tees, t)).filter((k, i, a) => k && a.indexOf(k) === i)
+    .map((k) => Object.fromEntries(holes.map((x) => [x.n, Number(x.yards[k]) || null])));
+}
 // How long a hole is from the tees a golfer plays there (or played that day), from the course's scorecard:
 // { yards, tee: 'White' }. Null when the scorecard doesn't have them.
 export function holeYards(c, uid, n, played) {

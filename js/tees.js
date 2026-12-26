@@ -14,6 +14,17 @@ export function greenOf(map, hole) {
   return { mid: best ? middle(best) : end, poly: best };
 }
 
+// A line in flat meters around its start: xy() turns a spot into meters and back() returns it, L is the line's points,
+// and left is how far each still is from the end.
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+function flat(p) {
+  const [la, lo] = p[0], ky = 6371000 * Math.PI / 180, kx = ky * Math.cos(la * Math.PI / 180);
+  const xy = (q) => [(q[1] - lo) * kx, (q[0] - la) * ky], back = ([x, y]) => [la + y / ky, lo + x / kx];
+  const L = p.map(xy), n = L.length, left = L.map(() => 0);
+  for (let k = n - 2; k >= 0; k--) left[k] = left[k + 1] + dist(L[k], L[k + 1]);
+  return { L, n, left, xy, back };
+}
+
 const SIDE = 35; // meters: a tee box farther than this from the hole's line belongs to another hole
 const SLACK = 15; // yards: how far outside a box the scorecard's distance can land and still mean that box
 // yards is the hole's length on the scorecard from the golfer's tees, or null.
@@ -22,11 +33,7 @@ const SLACK = 15; // yards: how far outside a box the scorecard's distance can l
 export function lineFrom(map, hole, yards) {
   const mid = greenOf(map, hole).mid, p = [...hole.p.slice(0, -1), mid];
   if (!yards) return { p, at: 'map' };
-  // Flat meters around the tee.
-  const [la, lo] = p[0], ky = 6371000 * Math.PI / 180, kx = ky * Math.cos(la * Math.PI / 180);
-  const xy = (q) => [(q[1] - lo) * kx, (q[0] - la) * ky], back = ([x, y]) => [la + y / ky, lo + x / kx];
-  const L = p.map(xy), n = L.length, dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
-  const left = L.map(() => 0); for (let k = n - 2; k >= 0; k--) left[k] = left[k + 1] + dist(L[k], L[k + 1]);
+  const { L, n, left, xy, back } = flat(p);
   // How a spot plays: which part of the line it's beside (the first part also reaches back behind its start), how far
   // to the side, and the yards to the green from there, going around the bends still ahead.
   const plays = (q) => {
@@ -56,4 +63,32 @@ export function lineFrom(map, hole, yards) {
   let k = 0; while (k < n - 2 && left[k + 1] >= m) k++;
   const a = L[k + 1], b = L[k], s = (m - left[k + 1]) / (dist(a, b) || 1);
   return { p: [back([a[0] + (b[0] - a[0]) * s, a[1] + (b[1] - a[1]) * s]), ...p.slice(k + 1)], at: 'line' };
+}
+
+// ---------- The ground along a hole ----------
+// Its heights are saved every STEP meters from the green back past the farthest tee, on the hole's line and WIDE meters
+// to each side of it, so the app can tell how high a golfer is standing anywhere on the hole.
+const STEP = 20, WIDE = 30;
+export function groundSpots(p, longest) {
+  const { L, n, left, back } = flat(p), rows = Math.ceil((Math.max(left[0], (longest || 0) / YDS) + 10) / STEP) + 1, out = [];
+  for (let i = 0; i < rows; i++) {
+    let k = 0; while (k < n - 2 && left[k + 1] > i * STEP) k++;
+    const a = L[k + 1], len = dist(a, L[k]) || 1, u = [(L[k][0] - a[0]) / len, (L[k][1] - a[1]) / len], m = i * STEP - left[k + 1]; // u points back to the tee
+    for (const side of [-WIDE, 0, WIDE]) out.push(back([a[0] + u[0] * m - u[1] * side, a[1] + u[1] * m + u[0] * side]));
+  }
+  return out;
+}
+// The height at a spot, from the ones saved for groundSpots (three to a row), or null off the end of them.
+export function groundAt(p, heights, q) {
+  const { L, n, left, xy } = flat(p), [x, y] = xy(q);
+  let best = null;
+  for (let k = 0; k < n - 1; k++) {
+    const a = L[k + 1], len = dist(a, L[k]) || 1, u = [(L[k][0] - a[0]) / len, (L[k][1] - a[1]) / len], m = (x - a[0]) * u[0] + (y - a[1]) * u[1];
+    const on = Math.max(0, k ? Math.min(len, m) : m), off = Math.hypot(x - a[0] - u[0] * on, y - a[1] - u[1] * on);
+    if (!best || off < best.off) best = { off, along: left[k + 1] + on, side: (y - a[1]) * u[0] - (x - a[0]) * u[1] };
+  }
+  const i = best.along / STEP, r = Math.floor(i), s = Math.max(-1, Math.min(1, best.side / WIDE)) + 1, c = Math.min(1, Math.floor(s));
+  const row = (j) => { const a = heights[3 * j + c], b = heights[3 * j + c + 1]; return a == null || b == null ? null : a + (b - a) * (s - c); };
+  const a = row(r), b = i === r ? a : row(r + 1);
+  return a == null || b == null ? null : a + (b - a) * (i - r);
 }
