@@ -7,7 +7,7 @@ import { holeLength, svgEl } from './holes.js';
 // With a Mapbox key (pasted by an admin in the group's Settings, kept in the database), each hole is shown
 // on satellite photos, turned so the tee is at the bottom and the green at the top, with pinch zoom and drag.
 // Our OpenStreetMap hole data is drawn on top. With GPS on and you near the hole, it shows yards from where
-// you stand to the front, middle and back of the green. Elevation (free, from Open-Meteo) says if it plays uphill.
+// you stand to the front, middle and back of the green. Elevation (free, from Open-Meteo) says how much higher or lower the green is.
 const TILE_Z = 17;
 const mercX = (lng, z) => (lng + 180) / 360 * 256 * 2 ** z;
 const mercY = (lat, z) => { const s = Math.sin(lat * Math.PI / 180); return (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * 256 * 2 ** z; };
@@ -31,7 +31,7 @@ function greenYards(from, g) {
   const m = 111320 * YDS;
   return { front: Math.min(...along) * m, mid, back: Math.max(...along) * m };
 }
-// Uphill or downhill, tee to green, in yards. Looked up once per hole.
+// Uphill or downhill: how much higher or lower the green is than the tee, in yards. Looked up once per hole.
 const elevCache = {};
 function holeElevation(key, tee, green, done) {
   if (key in elevCache) return elevCache[key];
@@ -41,7 +41,7 @@ function holeElevation(key, tee, green, done) {
     .catch(() => { elevCache[key] = null; });
   return undefined;
 }
-const elevText = (dy) => dy == null ? '' : Math.abs(dy) < 2 ? 'Plays flat' : 'Plays ' + Math.round(Math.abs(dy)) + ' yds ' + (dy > 0 ? 'uphill' : 'downhill');
+const elevText = (dy) => dy == null ? '' : Math.abs(dy) < 2 ? 'Green is about level with the tee' : 'Green is about ' + Math.round(Math.abs(dy)) + ' yds ' + (dy > 0 ? 'higher' : 'lower') + ' than the tee';
 // GPS: one watch for the whole app. Once a golfer turns it on, this phone remembers: it starts by itself with the first
 // scoring page or hole map, and stays on through every page until the app closes or they turn it off.
 export function resumeGps() { if (localStorage.getItem('gps')) startGps(); }
@@ -130,7 +130,6 @@ export function satMap(map, hole, key, courseId, card) {
   const pin = (cls, html) => { const e = h('div', { class: 'satpin ' + cls }); if (html != null) e.textContent = html; pins.append(e); return e; };
   const teePin = pin('tee'), flagPin = pin('flag'), youPin = pin('you'), shotPill = pin('pill');
   const markers = [100, 150, 200, 250].map((yd) => ({ yd, el: pin('mark', String(yd)), at: null }));
-  const bendPill = pin('pill dark');
   // Points along the line at a given distance back from the green.
   const backAlong = (m) => {
     const pts = hole.p.slice().reverse(); let acc = metersBetween(g.mid, pts[0]);
@@ -143,8 +142,6 @@ export function satMap(map, hole, key, courseId, card) {
     return null;
   };
   markers.forEach((mk) => { const q = backAlong(mk.yd / YDS); mk.at = q && metersBetween(q, tee) > 40 ? W(q) : null; });
-  const bend = hole.p.length > 2 ? hole.p[Math.floor(hole.p.length / 2)] : null;
-  if (bend) { let m = 0; for (let k = 1; k <= Math.floor(hole.p.length / 2); k++) m += metersBetween(hole.p[k - 1], hole.p[k]); bendPill.textContent = Math.round(m * YDS); }
   // "On this hole": within about 70 m of its tee-to-green line, or near its green.
   const offLine = (q) => {
     const kx = Math.cos(q[0] * Math.PI / 180) * 111320, ky = 110540;
@@ -166,7 +163,6 @@ export function satMap(map, hole, key, courseId, card) {
     place(youPin, you);
     holeLine.style.display = gpsHere ? 'none' : '';
     markers.forEach((mk) => place(mk.el, mk.at, !gpsHere));
-    place(bendPill, bend ? W(bend) : null, !gpsHere && !!bend);
     if (you) {
       shot.setAttribute('x1', you[0]); shot.setAttribute('y1', you[1]); shot.setAttribute('x2', gw[0]); shot.setAttribute('y2', gw[1]);
       walked.setAttribute('x1', line[0][0]); walked.setAttribute('y1', line[0][1]); walked.setAttribute('x2', you[0]); walked.setAttribute('y2', you[1]);
