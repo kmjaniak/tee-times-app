@@ -123,7 +123,7 @@ function drawBar() {
   const head = app.querySelector('header'), h1 = head?.querySelector('h1');
   if (!head) { bar.replaceChildren(); showBar(); return; }
   const copy = (btn, cls) => btn && h('button', { class: cls, tabindex: '-1', onClick: () => btn.click() }, [...btn.childNodes].map((n) => n.cloneNode(true)));
-  const btns = [...head.querySelectorAll('button:not(.switch)')], back = btns.find((b) => b.getAttribute('aria-label') === 'Back'), right = btns.find((b) => b !== back);
+  const btns = [...head.querySelectorAll('button:not(.switch):not(.logobtn)')], back = btns.find((b) => b.getAttribute('aria-label') === 'Back'), right = btns.find((b) => b !== back);
   // Home's title is a greeting, so there the bar shows the group's name.
   const title = (head.classList.contains('home') ? head.querySelector('.kicker') : h1).textContent;
   bar.replaceChildren(h('div', { class: 'inner' }, copy(back, 'l'), h('div', { class: 't' }, title), copy(right, 'r')));

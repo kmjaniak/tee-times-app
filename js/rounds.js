@@ -150,7 +150,7 @@ export function screenRounds() {
   } else nextCard = S.roundsLoaded ? emptyNextCard() : h('section', { class: 'lead', style: 'min-height:200px' });
   const hr = new Date().getHours();
   const hello = (hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening') + (me()?.name ? ', ' + firstOf(S.user.uid) : '');
-  const logo = S.settings.logo ? h('img', { class: 'grouplogo', src: S.settings.logo, alt: (S.settings.groupName || 'Group') + ' logo' }) : null;
+  const logo = S.settings.logo ? h('button', { class: 'logobtn', 'aria-label': 'Open the Group page', onClick: () => tab('group') }, h('img', { class: 'grouplogo', src: S.settings.logo, alt: '' })) : null;
   // Coming up, then what's behind you, in that order whatever is posted. Adding a round is the last line of what's coming
   // up (with nothing posted, it's the button at the top).
   const last = S.lastRound;
