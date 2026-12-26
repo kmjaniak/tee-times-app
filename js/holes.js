@@ -90,18 +90,25 @@ export async function findHoleMaps(c, quiet) {
     let text = JSON.stringify(got.data);
     if (text.length > 850000) { got.data.f = got.data.f.filter((x) => x.t !== 'bunker'); text = JSON.stringify(got.data); }
     await setDoc(doc(db, 'courseMaps', c.id), { data: text, osm: got.outline.type + '/' + got.outline.id, at: serverTimestamp() });
-    S.maps[c.id] = got.data; hillsChanged(c.id);
+    S.maps[c.id] = got.data; hillsChanged(c.id); fillHills(c.id);
     toast('Hole maps saved for ' + c.name + ': ' + got.data.holes.length + ' holes.');
   } catch (e) { console.error(e); if (!quiet) toast(e.message?.startsWith('The map server') ? e.message : friendlyError(e)); }
   finally { S.mapBusy[c.id] = false; if (!isFormScreen()) render(true); }
 }
-// Load a course's saved hole maps once (null when there are none).
-function ensureMap(courseId) {
-  if (!courseId || S.maps[courseId] !== undefined || S.mapLoading[courseId]) return;
+// Load a course's saved hole maps once (null when there are none). When they can't be read, like on a weak signal, it
+// tries again, more slowly each time: until then they're undefined, not null, which would hide the course's maps.
+function ensureMap(courseId, tries = 0) {
+  if (!courseId || S.maps[courseId] !== undefined || (S.mapLoading[courseId] && !tries)) return;
   S.mapLoading[courseId] = true;
   getDoc(doc(db, 'courseMaps', courseId)).then((d) => {
-    try { S.maps[courseId] = d.exists() ? JSON.parse(d.data().data) : null; } catch (e) { S.maps[courseId] = null; }
-  }, (e) => { console.error(e); S.maps[courseId] = null; }).finally(() => { S.mapLoading[courseId] = false; if (!isFormScreen() || S.screen === 'hole') render(true); });
+    if (S.maps[courseId] === undefined) try { S.maps[courseId] = d.exists() ? JSON.parse(d.data().data) : null; } catch (e) { console.error(e); S.maps[courseId] = null; }
+    S.mapLoading[courseId] = false; fillHills(courseId);
+    if (!isFormScreen() || S.screen === 'hole') render(true);
+  }, (e) => {
+    console.error(e);
+    if (e.code === 'permission-denied') { S.maps[courseId] = null; S.mapLoading[courseId] = false; return; }
+    setTimeout(() => ensureMap(courseId, tries + 1), Math.min(30000, 2000 * 2 ** tries));
+  });
 }
 export const hasMap = (courseId) => { ensureMap(courseId); if (S.maps[courseId]) fillHills(courseId); return !!S.maps[courseId]?.holes?.length; };
 

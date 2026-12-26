@@ -20,7 +20,7 @@ rules_version = '2';
 //    and can add or remove guests they bring (until the deadline).
 //  - Admins (organizers on the group, by email) manage golfers, courses, settings, roles and every round.
 //  - Organizers (roundOrganizers on the group, by uid or email) can post rounds, and manage only the rounds that list them:
-//    details, foursomes, anyone's sign-up and scores.
+//    details, foursomes, anyone's sign-up and scores. They can also add courses, and change the ones they added.
 //  - The alerts job's own records (alertState, serverOnly) have no rules here, so no app user can read them.
 //  - Admin powers need a confirmed email. Otherwise someone could create a password account
 //    with the email of an admin who hasn't signed up yet, and get their powers.
@@ -50,6 +50,14 @@ service cloud.firestore {
         && request.auth.token.email_verified == true
         && request.auth.token.email.lower() in get(/databases/$(database)/documents/groups/$(id)).data.organizers
         && !('deletedAt' in get(/databases/$(database)/documents/groups/$(id)).data);
+    }
+    // Someone an admin made an organizer of that group, who's still in it. The same check as hasOrganizerRole below.
+    function isOrganizerOf(id) {
+      let group = get(/databases/$(database)/documents/groups/$(id)).data;
+      return signedIn() && inGroupNamed(id) && !('deletedAt' in group)
+        && (request.auth.uid in group.get('roundOrganizers', [])
+            || (request.auth.token.email != null && request.auth.token.email_verified == true
+                && request.auth.token.email.lower() in group.get('roundOrganizers', [])));
     }
     // Ids are put into paths above, so they can't hold a slash.
     function isGroupId(id) {
@@ -93,22 +101,29 @@ service cloud.firestore {
       allow delete: if isAdminOf(resource.data.group);
     }
 
-    // Facts about each course (address, scorecard, tees), shared by every group. Only admins of the group that added a
-    // course can change it, and nobody can delete one, since other groups may play there. Notes stay in each group.
+    // Facts about each course (address, scorecard, tees), shared by every group. Only the group that added a course can
+    // change it: its admins, or the organizer who added it (by, on the group's own list, which other groups can't see).
+    // Nobody can delete one, since other groups may play there. Notes stay in each group.
     match /courseLibrary/{courseId} {
       allow read: if inAGroup();
-      allow create: if courseOk() && isAdminOf(request.resource.data.group);
-      allow update: if courseOk() && request.resource.data.group == resource.data.group && isAdminOf(resource.data.group);
+      allow create: if courseOk() && (isAdminOf(request.resource.data.group)
+        || (isOrganizerOf(request.resource.data.group) && listedAfter(request.resource.data.group, courseId).data.by == request.auth.uid));
+      allow update: if courseOk() && request.resource.data.group == resource.data.group && ownsCourse(courseId);
       function courseOk() {
         return isGroupId(request.resource.data.group)
           && request.resource.data.keys().hasOnly(['name', 'address', 'phone', 'website', 'lat', 'lng', 'og', 'placeId', 'group']);
       }
     }
+    function listedAfter(group, courseId) {
+      return getAfter(/databases/$(database)/documents/groups/$(group)/courses/$(courseId));
+    }
     function ownsCourse(courseId) {
-      return isAdminOf(get(/databases/$(database)/documents/courseLibrary/$(courseId)).data.group);
+      let group = get(/databases/$(database)/documents/courseLibrary/$(courseId)).data.group;
+      return isAdminOf(group)
+        || (isOrganizerOf(group) && get(/databases/$(database)/documents/groups/$(group)/courses/$(courseId)).data.get('by', '') == request.auth.uid);
     }
 
-    // Hole maps for a course, looked up in OpenStreetMap by the phone of an admin whose group added the course, and
+    // Hole maps for a course, looked up in OpenStreetMap by the phone of someone who can change the course, and
     // saved as one JSON text.
     match /courseMaps/{courseId} {
       allow read: if inAGroup();
@@ -350,6 +365,12 @@ service cloud.firestore {
       match /courses/{courseId} {
         allow read: if isApproved();
         allow write: if isAdmin();
+        // An organizer lists a course as they add it to courseLibrary, signed with their uid, and can change its notes.
+        allow create: if hasOrganizerRole()
+          && request.resource.data.keys().hasOnly(['notes', 'by']) && request.resource.data.by == request.auth.uid
+          && !exists(/databases/$(database)/documents/courseLibrary/$(courseId))
+          && getAfter(/databases/$(database)/documents/courseLibrary/$(courseId)).data.group == groupId;
+        allow update: if hasOrganizerRole() && resource.data.get('by', '') == request.auth.uid && onlyChanges(['notes']);
       }
 
       match /rounds/{roundId} {
