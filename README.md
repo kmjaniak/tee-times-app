@@ -17,6 +17,7 @@ A golf group app: who's playing, where, and with whom. Plain JavaScript with no 
 - **More than one group**: tap the group's name on Home, Courses or Group to switch, join another or create one (up to 3 each; the creator is its admin). Groups can't see each other. People get in with an invite: the group's QR code or invite code, which admins make, replace or turn off under Group > Invites, an invited email, or a one-time link by text. Anyone can leave from the bottom of the Group tab, except the last admin. Admins can delete a group; it closes at once, can be brought back for 30 days, and is then erased by the alerts job. A golfer's name, photo, phone, handicap and usual tees are the same in every group they're in.
 - **Alerts**: each says which group it's from. Optional phone alerts when you come off the waitlist, foursomes are set, a new round is posted, or the evening before you play.
 - **Dad joke of the day**: on the home screen, the same joke for everyone each day. Tap for the punchline, or for another one. There are 365, so none repeats within a year. Add your own in `js/joke-list.js`.
+- **On a computer**: the app works in any web browser at https://kmjaniak.github.io/tee-times-app/. Profile shows the address, with a button to copy it.
 - **Help and feedback**: a help page in the app, and a feedback form for the group's admins. The first group's feedback is also filed as a GitHub issue, without the sender's name.
 
 ## Files

@@ -9,6 +9,7 @@ import {
 } from './core.js';
 import { confirmAdminCard } from './data.js';
 import { saveToOtherGroups } from './groups.js';
+import { appUrl } from './invites.js';
 import { back, go, header, navBar, tab } from './render.js';
 import { estimateLine } from './scores.js';
 
@@ -89,9 +90,23 @@ export function screenProfile(firstTime) {
     firstTime ? null : h('button', { class: 'btn ghost', onClick: () => go('help') }, 'Help'),
     firstTime ? null : h('button', { class: 'btn ghost', onClick: () => go('feedback') }, 'Send feedback or report a problem'),
     !firstTime && !isStandalone() ? h('button', { class: 'btn ghost', onClick: () => go('install') }, 'Add this app to your Home Screen') : null,
+    firstTime ? null : computerCard(),
     !firstTime && listedAdmin() && !isAdmin() ? confirmAdminCard() : null,
     !firstTime ? h('div', { class: 'muted small', style: 'text-align:center' }, 'Signed in as ' + (S.user.email || '')) : null,
     h('button', { class: 'btn quiet', onClick: () => signOut(auth) }, 'Sign out')), firstTime ? null : navBar('profile')];
+}
+
+// The app's web address, for opening it on a computer.
+const shortUrl = () => appUrl().replace(/^https?:\/\//, '').replace(/\/(index\.html)?$/, '');
+function computerCard() {
+  return h('div', { class: 'card' },
+    h('div', { class: 'title' }, 'Use it on a computer'),
+    h('div', null, 'Type this address into any web browser, then sign in the same way you do here.'),
+    h('a', { href: appUrl(), style: 'font-weight:600;overflow-wrap:anywhere' }, shortUrl()),
+    h('button', { class: 'btn ghost', type: 'button', onClick: async () => {
+      try { await navigator.clipboard.writeText(appUrl()); toast('Link copied.'); }
+      catch (e) { console.error(e); toast("Couldn't copy it. Press and hold the address instead."); }
+    } }, 'Copy the link'));
 }
 
 // ---------- Feedback ----------

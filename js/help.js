@@ -34,6 +34,7 @@ const HELP = [
   ['roles', 'What can members, organizers and admins do?', "Members sign up for rounds, bring guests, and enter scores for themselves and their foursome.\n\nOrganizers can do all that and post rounds. On their own rounds they set the foursomes, manage sign-ups, enter anyone's scores, and can add a co-organizer from ••• on the round.\n\nAdmins can do all that on every round. They also manage golfers, invites, courses, settings and roles. To change someone's role, an admin goes to the Group tab, taps ••• and then Roles."],
   ['privacy', 'Who can see my phone number?', 'Only members of the group. Nobody can see anything without an invite from an admin, and phone numbers on invites stay with the admins.'],
   ['install', 'How do I put the app on my phone?', 'On Profile, tap "Add this app to your Home Screen" for two quick steps. Then it opens like any other app.'],
+  ['computer', 'Can I use the app on a computer?', 'Yes. The web address is on Profile, under "Use it on a computer." Type it into any web browser, or copy the link and email it to yourself. Sign in the same way you do on your phone, and everything is there.'],
   ['feedback', 'Something is wrong, or I have an idea', 'On Profile, tap "Send feedback or report a problem." The admins see it.'],
 ];
 // A small round ⓘ button that opens Help at one answer.
