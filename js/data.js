@@ -12,6 +12,8 @@ import {
 } from './core.js';
 import { render, sendWithReturn } from './render.js';
 import { autoMatchCourse } from './courses.js';
+import { hasMap } from './holes.js';
+import { fillAllHills } from './hills.js';
 import { recheckAlerts } from './profile.js';
 import { stopCards, watchCards } from './live.js';
 import { bringProfile, groupKey, isIn, joinWithCode, personDoc, rememberGroup, sayLater, takeMessage } from './groups.js';
@@ -225,6 +227,7 @@ function fillCourses() {
   for (const [id, own] of Object.entries(courseList)) if (library[id]) S.courses[id] = { id, ...library[id], ...own };
   render();
   Object.values(S.courses).forEach((c) => { autoMatchCourse(c); }); // fill in tees for courses added before, and fix half-filled ones
+  fillAllHills(hasMap); // and look up uphill and downhill for the ones that don't have it yet
 }
 // "Last opened" on the Group tab: the app notes when you open it, at most every few hours.
 function stampSeen() {
